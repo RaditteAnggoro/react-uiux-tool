@@ -160,10 +160,7 @@ export const en = {
   previewUrl: "Existing local preview URL",
   useUrl: "Use URL",
   design: "Design",
-  interact: "Interact",
   code: "Code",
-  interactWarning:
-    "Interact mode: the application can run handlers and make network requests.",
   desktop: "Desktop",
   tablet: "Tablet",
   mobile: "Mobile",
@@ -447,7 +444,7 @@ export const en = {
     "Next.js App/Pages projects can be read from source, but a working Next preview is not included yet.",
   guidePreviewTitle: "Inspect the rendered interface",
   guidePreviewBody:
-    "Start a trusted local preview and select an object on the picture. A separate component Design uses an empty local response; App Preview and Interact can run real application actions.",
+    "Start a trusted local preview and select an object on the picture. A separate component Design uses an empty local response; App preview runs the application itself and can contact real systems.",
   guidePreviewBullet: "Use App preview to return from a separate menu component to the normal application start page.",
   guideSelectTitle: "Select the exact object you want to change",
   guideSelectBody:
@@ -455,9 +452,9 @@ export const en = {
   guideSelectVisual:
     "The inspector and path below the picture show the selected React component, file, line, and editing status.",
   guideSelectMultiple:
-    "Hold Ctrl/Command while clicking to select multiple objects; their additional outlines are dashed.",
+    "Hold Ctrl/Command or Shift while clicking to select multiple objects; their additional outlines are dashed.",
   guideSelectModes:
-    "Use Design to select. Interact runs application actions and may call a real backend. Code only shows source.",
+    "Use Design to select and edit. Clicks there select objects and do not run application actions. Code only shows source.",
   guideDragTitle: "Add a component with drag and drop",
   guideDragBody:
     "Select an area, open Components, then click once or drag a project component directly onto the picture.",
@@ -502,7 +499,7 @@ export const en = {
   guideSafetyUtf8:
     "Non-UTF-8 files are reported and skipped without conversion so their original bytes are not corrupted.",
   guideSafetyPreview:
-    "Isolated Design mocks supported fetch/XHR service calls; App Preview, Interact, WebSocket, assets, and mount effects can still reach real systems.",
+    "Isolated Design mocks supported fetch/XHR service calls; App preview, WebSocket, assets, and mount effects can still reach real systems.",
   guideSafetyTroubleshoot:
     "If preview is blank or an edit is locked, read Problems/Console and the editability reason, verify aliases/providers/environment, then use normal source editing when needed.",
   guideReviewTitle: "Use source control for review",
@@ -777,10 +774,7 @@ export const id: Record<Key, string> = {
   previewUrl: "URL preview lokal yang sudah berjalan",
   useUrl: "Gunakan URL",
   design: "Design",
-  interact: "Interact",
   code: "Code",
-  interactWarning:
-    "Mode Interact: aplikasi dapat menjalankan handler dan request jaringan.",
   desktop: "Desktop",
   tablet: "Tablet",
   mobile: "Mobile",
@@ -1066,17 +1060,17 @@ export const id: Record<Key, string> = {
     "Project Next.js App/Pages dapat dibaca dari source, tetapi preview Next yang berjalan belum tersedia.",
   guidePreviewTitle: "Periksa tampilan yang dirender",
   guidePreviewBody:
-    "Jalankan preview lokal tepercaya dan pilih objek pada gambar. Design component terpisah memakai jawaban lokal kosong; App Preview dan Interact dapat menjalankan aksi aplikasi nyata.",
-  guidePreviewBullet: "Gunakan App preview untuk kembali dari component menu terpisah ke halaman awal aplikasi.",
+    "Jalankan preview lokal tepercaya dan pilih objek pada gambar. Design component terpisah memakai jawaban lokal kosong; Preview aplikasi menjalankan aplikasi sebenarnya dan dapat mengakses sistem nyata.",
+  guidePreviewBullet: "Gunakan Preview aplikasi untuk kembali dari component menu terpisah ke halaman awal aplikasi.",
   guideSelectTitle: "Pilih objek yang benar-benar ingin diubah",
   guideSelectBody:
     "Dalam mode Design, arahkan mouse untuk melihat garis putus-putus. Setelah diklik, garis ungu tebal, warna tipis, bayangan, dan label DIPILIH membuat objek aktif mudah terlihat.",
   guideSelectVisual:
     "Inspector dan lokasi di bawah gambar menampilkan component React, file, baris, dan status edit objek terpilih.",
   guideSelectMultiple:
-    "Tahan Ctrl/Command saat klik untuk memilih beberapa objek; pilihan tambahan memakai garis putus-putus.",
+    "Tahan Ctrl/Command atau Shift saat klik untuk memilih beberapa objek; pilihan tambahan memakai garis putus-putus.",
   guideSelectModes:
-    "Gunakan Design untuk memilih. Interact menjalankan aksi aplikasi dan dapat memanggil backend nyata. Code hanya menampilkan source.",
+    "Gunakan Design untuk memilih dan mengedit. Klik di sana memilih objek dan tidak menjalankan aksi aplikasi. Code hanya menampilkan source.",
   guideDragTitle: "Tambahkan component dengan drag and drop",
   guideDragBody:
     "Pilih area, buka Components, lalu klik sekali atau tarik component langsung ke gambar.",
@@ -1121,7 +1115,7 @@ export const id: Record<Key, string> = {
   guideSafetyUtf8:
     "File non-UTF-8 dilaporkan dan dilewati tanpa konversi agar byte aslinya tidak rusak.",
   guideSafetyPreview:
-    "Design component terpisah memberi jawaban lokal kosong untuk fetch/XHR yang didukung; App Preview, Interact, WebSocket, asset, dan aksi saat halaman dibuka tetap dapat mengakses sistem nyata.",
+    "Design component terpisah memberi jawaban lokal kosong untuk fetch/XHR yang didukung; Preview aplikasi, WebSocket, asset, dan aksi saat halaman dibuka tetap dapat mengakses sistem nyata.",
   guideSafetyTroubleshoot:
     "Jika preview kosong atau edit dikunci, baca Problems/Console dan alasan editability, periksa alias/provider/environment, lalu gunakan edit source normal bila diperlukan.",
   guideReviewTitle: "Review melalui source control",
