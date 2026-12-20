@@ -69,7 +69,7 @@ Review [known limitations](KNOWN_LIMITATIONS.md) before expanding a support clai
 | Windows folder selection | Tested browser/API subset | Launcher, cancellation/fallback simulation, saved folder and nested Unicode reports are exercised. The latest candidate still needs evidence for the interactive Explorer dialog, selection and focus return on the target machine. |
 | Native table editing and PDF cells | Tested subset | Configure columns, static rows or dataset binding, numeric format, header and border; PDF draws individual cells and warns on estimated text clipping. Complex merged cells and vendor parity are not covered. |
 | Native Code tab | Tested subset | Selection jumps to its object by ID and focuses the JSON editor. Validation preserves the last valid report. |
-| `.yrf` inspector + experimental writer | Tested subset | Existing scalar object values and supported geometry can be edited; the palette adds objects and static table/form layouts. Save replaces the opened original after a content-hash check. Code Save copy uses the same unique-key and protected-field checks. Design can select explicit pages and flag stacked sections beyond the paper height. Selected format fields are editable. Explicit Code 128/QR values, basic RTF and same-folder .yrf link navigation work in Design. Creation has fidelity warnings. Code reveals the selected object's path. Participating Studio processes coordinate with a sibling lock. Print parity with vendor output is unverified. |
+| `.yrf` inspector + experimental writer | Tested subset | Existing scalar object values and supported geometry can be edited; the palette adds objects and static table/form layouts. Save replaces the opened original after a content-hash check. Code Save copy uses the same unique-key and protected-field checks. Design can select explicit pages, grow sections to hold their objects, hide non-printed items, use landscape pages and flag stacked sections beyond the paper height. Groups of objects can be moved and aligned together. Selected format fields are editable. Explicit Code 128/QR values, basic RTF and same-folder .yrf link navigation work in Design. Creation has fidelity warnings. Code reveals the selected object's path. Participating Studio processes coordinate with a sibling lock. Print parity with vendor output is unverified. |
 
 React Design has a Chromium touch regression for canceled and completed moves. Cancellation restores the canvas and only a completed move stages a draft.
 
@@ -163,6 +163,11 @@ Native images support contain/cover positioning and an editable crop rectangle f
 Native Layers supports selecting, searching and changing object order within one
 section as an undoable draft. Synthetic HTML/PDF checks verify drawing in object order;
 cross-section and vendor YRF stacking are not verified.
+
+YRF page layout increment: unit tests cover growing sections, sections without height, landscape size,
+object visibility and 600 changes in one save. A Playwright journey on a synthetic landscape file covers
+page fit, zoom, hidden items, group drag with a negative position, and aligning 45 objects.
+Vendor output remains uncompared.
 
 YRF in-place Save supports bounded caption/geometry patches with hash-conflict detection
 and no backup. Structural and raw source changes use the same in-place Save path.

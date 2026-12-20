@@ -28,12 +28,17 @@ export interface YrfObjectRef {
   hasScript: boolean;
   supported: boolean;
   capability: ReturnType<typeof yrfObjectCapability>;
+  /** WaiReport skips objects whose `visible` is "0", 0 or false. */
+  visible: boolean;
+  /** Label and field backgrounds are painted only when `backStyle` is 1. */
+  filled: boolean;
 }
 
 export interface YrfBandRef {
   path: string;
   type: string;
   height: number;
+  canGrow: boolean;
   objects: YrfObjectRef[];
 }
 
@@ -57,19 +62,67 @@ export interface YrfInspection {
   sha256: string;
 }
 
-export function yrfPageLayout(inspection: YrfInspection, pageIndex: number) {
+/** 300 dpi sheet sizes. Margins use the same pixels; paper width covers the area between them. */
+const SHEETS: Record<string, { short: number; long: number }> = {
+  A4: { short: 2480, long: 3508 },
+  LETTER: { short: 2550, long: 3300 },
+};
+
+/** Printable page in report units. Landscape files still store portrait paper dimensions. */
+export function yrfPageSize(inspection: YrfInspection): { width: number; height: number; cssWidth: number } {
+  const { width, height, type } = inspection.paper;
+  const sheet = SHEETS[(type ?? "").toUpperCase()] ?? SHEETS.A4!;
+  const landscape = inspection.orientation === 1;
+  const cssWidth = (landscape ? sheet.long : sheet.short) * 96 / 300;
+  if (!landscape || width <= 0 || height <= width) return { width, height, cssWidth };
+  const { top, right, bottom, left } = inspection.margins;
+  const across = sheet.long - left - right, down = sheet.short - top - bottom;
+  return { width, height: Math.round(width * (across > 0 && down > 0 ? down / across : sheet.short / sheet.long)), cssWidth };
+}
+
+export interface YrfBandPlacement {
+  band: YrfBandRef;
+  top: number;
+  height: number;
+  /** A band without height is not printed; it is placed only when hidden items are shown. */
+  hidden: boolean;
+}
+
+/**
+ * Stack bands the way WaiReport prints them: a band with `canGrow` grows to hold its
+ * objects, and a band without height is skipped (a growing group footer is the exception).
+ */
+export function yrfPageLayout(
+  inspection: YrfInspection,
+  pageIndex: number,
+  options: { showHidden?: boolean; boxOf?: (object: YrfObjectRef) => YrfObjectRef["box"] } = {},
+) {
   const bands = [
     ...(pageIndex === 0 ? inspection.sideBands.filter(band => band.path === "layout.reportHeader") : []),
     ...(inspection.pages[pageIndex]?.bands ?? []),
     ...(pageIndex === Math.max(0, inspection.pages.length - 1) ? inspection.sideBands.filter(band => band.path === "layout.reportFooter") : []),
   ];
-  let height = 0;
-  const placements = bands.map(band => {
-    const top = height;
-    height += Math.max(0, band.height);
-    return { band, top };
-  });
-  return { placements, overflow: inspection.paper.height > 0 && height > inspection.paper.height };
+  const boxOf = options.boxOf ?? ((object: YrfObjectRef) => object.box);
+  const contentHeight = (band: YrfBandRef, lines: boolean) => band.objects.reduce((bottom, object) => {
+    if (object.lineEndpoints && !lines) return bottom;
+    const box = boxOf(object);
+    return Math.max(bottom, Math.trunc(box.y + box.height));
+  }, 0);
+  const size = yrfPageSize(inspection);
+  const placements: YrfBandPlacement[] = [];
+  let height = 0, printed = 0, hiddenCount = 0;
+  for (const band of bands) {
+    const grows = band.canGrow && (band.height > 0 || band.type === "groupFooter");
+    const own = Math.max(0, band.height, grows ? contentHeight(band, false) : 0);
+    const hidden = own === 0;
+    hiddenCount += hidden ? band.objects.length : band.objects.filter(object => !object.visible).length;
+    printed += own;
+    if (hidden && band.objects.length > 0 && !options.showHidden) continue;
+    const placed = hidden && options.showHidden ? contentHeight(band, true) : own;
+    placements.push({ band, top: height, height: placed, hidden });
+    height += placed;
+  }
+  return { placements, height, size, hiddenCount, overflow: size.height > 0 && printed > size.height };
 }
 
 export interface YrfInspectResult {
@@ -137,6 +190,8 @@ function inspectObject(
     hasScript,
     supported: capability === "visual" && !hasScript,
     capability,
+    visible: !(object.visible === false || object.visible === 0 || object.visible === "0"),
+    filled: String(object.backStyle ?? "0") === "1",
   };
 }
 
@@ -162,6 +217,7 @@ function inspectBand(
     path,
     type: stringValue(band.type) ?? "unknown",
     height: num(band.height),
+    canGrow: band.canGrow === true || band.canGrow === 1 || band.canGrow === "1",
     objects,
   };
 }
@@ -197,6 +253,7 @@ export function parseYrfDocument(text: string): { ok: boolean; value?: unknown; 
   if (new TextEncoder().encode(text).length > YRF_MAX_BYTES) {
     return { ok: false, error: `File exceeds the ${YRF_MAX_BYTES} byte limit` };
   }
+  if (text.replace(/^\uFEFF/, "").trim() === "") return { ok: false, error: "The file is empty" };
   if (text.includes("\u0000")) return { ok: false, error: "Binary content is not a .yrf JSON document" };
   try {
     return { ok: true, value: JSON.parse(text.replace(/^\uFEFF/, "")) };

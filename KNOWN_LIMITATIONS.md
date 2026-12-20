@@ -188,7 +188,13 @@ External processes may still edit source or build inputs.
   export but do not block output; users must check values. Expression names must use
   identifier syntax.
 - YRF Design shows explicit pages with raw geometry and warns when stacked sections
-  exceed the paper height. It does not paginate repeating data. The local field allowlist
+  exceed the paper height. It stacks growing sections, skips hidden objects and sections
+  without height, and sizes text and landscape pages by rules read from the WaiReport
+  renderer source. It was not compared with WaiReport output. Fonts come from this
+  computer, so line breaks can differ. Growth uses the stored object boxes, not the final
+  data, and scripts that change visibility or size are not run. Landscape height is
+  calculated for A4 and Letter; other paper types use the A4 ratio.
+  It does not paginate repeating data. The local field allowlist
   covers AR.DataControl visibility, AR.XML visibility and recordset patterns, raw geometry
   for barcode, QR, rtf and subReport, explicit Code 128/QR values, plain rtf text, and
   local .yrf/.rpx reference names. Design previews bold, italic and underline for

@@ -21,7 +21,7 @@ import {
 } from "../reports/index.js";
 import type { StyleFamilyId } from "../reports/index.js";
 import { inspectYrf, YRF_MAX_BYTES } from "../reports/formats/yrf/inspect.js";
-import { applyYrfChanges, parseUniqueJson, type YrfChange } from "../reports/formats/yrf/patch.js";
+import { applyYrfChanges, parseUniqueJson, YRF_MAX_CHANGES, type YrfChange } from "../reports/formats/yrf/patch.js";
 import { createYrfFromNative } from "../reports/formats/yrf/create.js";
 import { hasYrfScriptField, isYrfLocalField, yrfObjectCapability } from "../reports/formats/yrf/capabilities.js";
 import { parameterWarnings } from "../reports/core/parameters.js";
@@ -275,6 +275,9 @@ async function loadYrfFile(target: unknown): Promise<{ file: string; text: strin
     throw new ReportApiError(403, "PATH_RESOLUTION_CHANGED", "Resolved path is not a .yrf file");
   }
   const text = await readReportFile(real);
+  if (text.replace(/^\uFEFF/, "").trim() === "") {
+    throw new ReportApiError(422, "EMPTY_FILE", "This YRF file is empty; restore it from a backup or the original source");
+  }
   if (!text.replace(/^\uFEFF/, "").trimStart().startsWith("{")) {
     throw new ReportApiError(415, "UNSUPPORTED_ENCODING", "YRF must be a JSON document");
   }
@@ -357,7 +360,7 @@ async function saveYrfInPlace(file: string, expectedHash: string, text: string):
 
 function readYrfChanges(data: Record<string, unknown>): YrfChange[] {
   if (Array.isArray(data.changes)) {
-    if (data.changes.length > 40) throw new ReportApiError(400, "TOO_MANY_CHANGES", "At most 40 changes are allowed");
+    if (data.changes.length > YRF_MAX_CHANGES) throw new ReportApiError(400, "TOO_MANY_CHANGES", `At most ${YRF_MAX_CHANGES} changes are allowed`);
     return data.changes.map((entry, index) => {
       const record = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : {};
       return {

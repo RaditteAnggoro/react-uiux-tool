@@ -1366,6 +1366,82 @@ test("YRF previews formatted text and explicit symbols and guards linked-report 
   } finally { await rm(folder, { recursive: true, force: true }); }
 });
 
+test("YRF Design opens the whole page without stacked sections and edits a group of objects", async ({ page }) => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-yrf-canvas-"));
+  const file = path.join(folder, "sample.yrf");
+  try {
+    const document = JSON.parse(await readFile(path.resolve("fixtures/reports/synthetic/yrf/minimal.yrf"), "utf8"));
+    const label = (name: string, left: number, top: number, extra = {}) => ({ type: "label", name, left, top, width: 300, height: 70, caption: name, style: "font-size: 9pt; vertical-align: middle", ...extra });
+    document.pageSetting.orientation = 1;
+    document.layout.reportHeader = null;
+    document.layout.reportFooter = null;
+    document.layout.pages = [{ bands: [
+      { type: "pageHeader", height: 80, canGrow: true, objects: [label("Alpha", -3, 10), label("Beta", 500, 60), label("Gamma", 900, 120), label("Secret", 10, 10, { visible: "0" })] },
+      { type: "groupHeader", height: 0, canGrow: true, objects: [label("Unprinted", 10, 0)] },
+      { type: "detail", height: 600, canGrow: true, objects: Array.from({ length: 45 }, (_, index) => label(`Row${index}`, 20 + index % 5 * 400, 10 + Math.floor(index / 5) * 60, { height: 50 })) },
+    ] }];
+    await writeFile(file, JSON.stringify(document, null, 2));
+    await page.goto("/");
+    await page.getByRole("button", { name: /Report Studio/ }).click();
+    await openYrfFile(page, file);
+    const object = (name: string) => page.locator(`.yrf-object[title="label ${name}"]`);
+    const box = async (name: string) => (await object(name).boundingBox())!;
+    const paper = page.locator(".yrf-page");
+
+    // The full landscape page is visible on open and the growing header pushes the detail down.
+    const visible = await page.locator(".yrf-canvas-scroll").evaluate((element) => ({ overflowX: element.scrollWidth - element.clientWidth, overflowY: element.scrollHeight - element.clientHeight }));
+    expect(visible.overflowX).toBeLessThanOrEqual(0);
+    expect(visible.overflowY).toBeLessThanOrEqual(0);
+    const sheet = (await paper.boundingBox())!;
+    expect(sheet.width).toBeGreaterThan(sheet.height);
+    const gamma = await box("Gamma");
+    expect((await box("Row0")).y).toBeGreaterThanOrEqual(gamma.y + gamma.height);
+
+    // Text keeps its proportion to the page at every zoom level.
+    const ratio = async () => await object("Beta").evaluate((element) => parseFloat(getComputedStyle(element).fontSize)) / (await paper.boundingBox())!.width;
+    const before = await ratio();
+    for (let step = 0; step < 3; step++) await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+    expect((await paper.boundingBox())!.width).toBeGreaterThan(sheet.width);
+    expect(Math.abs(await ratio() / before - 1)).toBeLessThan(0.02);
+    await page.getByRole("button", { name: "Fit page" }).click();
+
+    // Items that are not printed stay out of the page until they are asked for.
+    await expect(object("Secret")).toHaveCount(0);
+    await expect(object("Unprinted")).toHaveCount(0);
+    await page.getByRole("button", { name: "Show hidden (2)" }).click();
+    await expect(object("Secret")).toBeVisible();
+    await expect(object("Unprinted")).toBeVisible();
+    await page.getByRole("button", { name: "Show hidden (2)" }).click();
+
+    // Selecting more objects must not move the page, and dragging one moves them all.
+    await object("Alpha").click();
+    await object("Beta").click({ modifiers: ["Shift"] });
+    await object("Gamma").click({ modifiers: ["Shift"] });
+    await expect(page.locator(".yrf-object.on")).toHaveCount(3);
+    expect((await paper.boundingBox())!.y).toBe(sheet.y);
+    const start = await box("Beta");
+    await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(start.x + start.width / 2 - 60, start.y + start.height / 2 + 12, { steps: 6 });
+    await page.mouse.up();
+    await expect(page.locator(".yrf-object.on")).toHaveCount(3);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText(/Original updated/)).toBeVisible();
+    const [alpha, beta, third] = JSON.parse(await readFile(file, "utf8")).layout.pages[0].bands[0].objects;
+    expect(alpha.left).toBe(-3);
+    expect([beta.left, third.left]).toEqual([500, 900]);
+    expect(beta.top - 60).toBeGreaterThan(0);
+    expect([alpha.top - 10, third.top - 120]).toEqual([beta.top - 60, beta.top - 60]);
+
+    // Aligning more than forty objects is saved, including the last one selected.
+    for (let index = 0; index < 45; index++) await object(`Row${index}`).click(index ? { modifiers: ["Shift"] } : {});
+    await expect(page.locator(".yrf-object.on")).toHaveCount(45);
+    await page.getByRole("button", { name: "Align left" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(async () => JSON.parse(await readFile(file, "utf8")).layout.pages[0].bands[2].objects.filter((entry: any) => entry.left === 20).length).toBe(45);
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
 test("YRF objects can be dragged and resized before saving the original", async ({ page }) => {
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-yrfdrag-"));
   const file = path.join(folder, "sample.yrf");

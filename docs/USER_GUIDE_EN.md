@@ -721,6 +721,15 @@ Design to reverse draft actions such as a property edit or a drag. **Save** writ
 the opened original after a hash check. Verify the output in WaiReport before
 business use.
 
+### YRF: view the page and edit several objects
+
+A YRF report opens with the whole page in view. Use **Fit page**, **Fit width** or the
+zoom buttons. An orange dashed line marks the end of the paper. **Show hidden** displays
+objects and sections that WaiReport does not print; they appear faded.
+
+Shift-click objects to select several, then drag one of them to move the group or use the
+align buttons. Choose **Save** to write the changes.
+
 ### YRF: image and static layouts
 
 In YRF Design, select a band and choose **Image**. Select the image and use

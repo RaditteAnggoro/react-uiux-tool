@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { inspectYrf, yrfPageLayout, type YrfInspection, type YrfObjectRef } from "../../../../src/reports/formats/yrf/inspect";
+import { inspectYrf, yrfPageLayout, yrfPageSize, type YrfInspection, type YrfObjectRef } from "../../../../src/reports/formats/yrf/inspect";
 import { appendYrfObject, applyYrfChanges, moveYrfObject, parseYrfPath, removeYrfObject, setYrfObjectScalar, valueAtPath, type YrfChange } from "../../../../src/reports/formats/yrf/patch";
 import { hasYrfScriptField, isYrfLocalField } from "../../../../src/reports/formats/yrf/capabilities";
 import "./yrf-inspector.css";
@@ -74,6 +74,39 @@ function geometryFields(object: YrfObjectRef, box: Box): Array<[string, number, 
     ["y2", line.y2, line.y1 <= line.y2 ? box.y + box.height : box.y],
   ];
   return [["left", object.box.x, box.x], ["top", object.box.y, box.y], ["width", object.box.width, box.width], ["height", object.box.height, box.height]];
+}
+
+/** WaiReport draws one typographic point as 3.97 report units, whatever the paper width. */
+const UNITS_PER_POINT = 3.97;
+const DEFAULT_FONT_UNITS = 39;
+const TEXT_PADDING_UNITS = 4;
+const ZOOM_MIN = 0.1;
+const ZOOM_MAX = 3;
+/** Space around the page, including the rulers and a possible scrollbar. */
+const CANVAS_PADDING = 28;
+
+/** Labels stay on one line and fields wrap, unless the style says otherwise. */
+function textWrap(kind: string, declared: string | undefined): string {
+  return (declared ? /nowrap/i.test(declared) : kind === "label") ? "nowrap" : "pre-wrap";
+}
+
+function LineStroke({ object, box, scale }: { object: YrfObjectRef; box: Box; scale: number }) {
+  const line = object.lineEndpoints;
+  const rises = !!line && (line.x2 - line.x1) * (line.y2 - line.y1) < 0;
+  const width = box.width * scale, height = box.height * scale;
+  return <svg className="yrf-line" width={Math.max(1, width)} height={Math.max(1, height)} aria-hidden="true">
+    <line x1={0} y1={rises ? height : 0} x2={width} y2={rises ? 0 : height} />
+  </svg>;
+}
+
+function fontUnits(declared: string | undefined): number {
+  const size = parseFloat(declared ?? "");
+  return Number.isFinite(size) && size > 0 ? size * UNITS_PER_POINT : DEFAULT_FONT_UNITS;
+}
+
+/** Keep an object that already starts outside the page where it is, without pushing it further out. */
+function lowestStart(start: number): number {
+  return Math.min(0, start);
 }
 
 const YRF_HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const;
@@ -165,6 +198,11 @@ const dict = {
     rawUnits: "raw units",
     styleAlign: "Alignment",
     multiSelected: "{count} objects selected",
+    multiSelectHint: "Shift-click to select several",
+    fitPage: "Fit page",
+    fitWidth: "Fit width",
+    showHidden: "Show hidden ({count})",
+    paperEnd: "End of paper",
     layers: "Layers",
     layersHint: "Topmost first; select a row to edit that object.",
     alignment: "Alignment",
@@ -178,7 +216,7 @@ const dict = {
     alignTop: "Align top",
     alignMiddleV: "Center vertically",
     alignBottom: "Align bottom",
-    alignQueued: "Alignment staged; Save copy to apply",
+    alignQueued: "Alignment added to the draft; Save to apply",
 
     objectPropertiesHint: "Edit a value and leave the field to apply it to the draft.",
     removeObject: "Remove object",
@@ -284,6 +322,11 @@ const dict = {
     rawUnits: "unit mentah",
     styleAlign: "Perataan",
     multiSelected: "{count} objek dipilih",
+    multiSelectHint: "Shift-klik untuk pilih beberapa",
+    fitPage: "Pas halaman",
+    fitWidth: "Pas lebar",
+    showHidden: "Tampilkan tersembunyi ({count})",
+    paperEnd: "Batas kertas",
     layers: "Lapisan",
     layersHint: "Paling atas lebih dulu; pilih baris untuk mengedit objek.",
     alignment: "Perataan",
@@ -297,7 +340,7 @@ const dict = {
     alignTop: "Rata atas",
     alignMiddleV: "Tengah vertikal",
     alignBottom: "Rata bawah",
-    alignQueued: "Perataan disiapkan; simpan salinan untuk menerapkan",
+    alignQueued: "Perataan masuk ke draft; Simpan untuk menerapkan",
 
     objectPropertiesHint: "Ubah nilai lalu pindah dari kolom untuk menerapkannya ke draft.",
     removeObject: "Hapus objek",
@@ -369,7 +412,22 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
   const tr = dict[language];
   const [filePath, setFilePath] = useState("");
   const [report, setReport] = useState<OpenResult | null>(null);
-  const [zoom, setZoom] = useState(1);
+  const [zoomMode, setZoomMode] = useState<number | "page" | "width">("page");
+  const [canvasElement, setCanvasElement] = useState<HTMLDivElement | null>(null);
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    if (!canvasElement) return;
+    const measure = () => {
+      // The border box does not change with a scrollbar, so fitting cannot oscillate.
+      const { width, height } = canvasElement.getBoundingClientRect();
+      if (width > 0 && height > 0) setCanvasSize((current) => current.width === width && current.height === height ? current : { width, height });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(canvasElement);
+    return () => observer.disconnect();
+  }, [canvasElement]);
+  const [showHidden, setShowHidden] = useState(false);
   const [narrowPanel, setNarrowPanel] = useState<"canvas" | "palette" | "properties">("canvas");
   const [showGrid, setShowGrid] = useState(false);
   const [showRuler, setShowRuler] = useState(false);
@@ -451,6 +509,8 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
   imageTarget.current = { file: report?.file ?? "", path: selected?.path ?? "" };
   const imageUpdate = useRef<(value: string) => void>(() => {});
   const [leaveAction, setLeaveAction] = useState<{ run: () => void } | null>(null);
+  /** Set when a drag moved something, so the click that follows does not change the selection. */
+  const movedByGesture = useRef(false);
   const gestureRef = useRef<{
     pointerId: number;
     mode: "move" | "resize";
@@ -460,6 +520,12 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     startY: number;
     box: Box;
     latest: Box;
+    scale: number;
+    /** Every object that moves with the pointer, including the pressed one. */
+    members: Array<{ path: string; box: Box }>;
+    primary: string;
+    /** The draft changed at least once, even if the pointer later returned to the start. */
+    touched: boolean;
     before: ReturnType<typeof snapshotDraft>;
   } | null>(null);
 
@@ -565,8 +631,11 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
       setReport(result);
       setFilePath(result.file);
       const firstPage = result.inspection.pages[0]?.bands ?? [];
-      const firstBand = firstPage.find(band => band.objects.some(object => object.editableCaption));
-      const first = firstBand?.objects.find(object => object.editableCaption);
+      const printed = yrfPageLayout(result.inspection, 0).placements.filter(({ hidden }) => !hidden).map(({ band }) => band);
+      const onPage = (object: YrfObjectRef) => object.editableCaption && object.visible;
+      const firstBand = firstPage.find(band => printed.includes(band) && band.objects.some(onPage));
+      const first = firstBand?.objects.find(onPage);
+      setShowHidden(false);
       setSelectedPaths([]);
       setExpandedBands(firstBand ? new Set([firstBand.path]) : new Set());
       setSelected(first ?? null);
@@ -626,8 +695,18 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     return { x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) };
   };
 
-  const pageLayout = report ? yrfPageLayout(report.inspection, pageIndex) : null;
-  const bands = pageLayout?.placements.map(({ band }) => band) ?? [];
+  const pageLayout = report ? yrfPageLayout(report.inspection, pageIndex, {
+    showHidden,
+    boxOf: (object) => geometryChanges[object.path] ?? object.box,
+  }) : null;
+  const allBands = report ? yrfPageLayout(report.inspection, pageIndex, { showHidden: true }).placements : [];
+  const bands = allBands.map(({ band }) => band);
+  const selectedIsHidden = !!selected && (!selected.visible ||
+    allBands.some(({ band, hidden }) => hidden && band.objects.some((object) => object.path === selected.path)));
+  useEffect(() => {
+    // Choosing a hidden object in Structure or Layers has to make it visible on the page.
+    if (selectedIsHidden) setShowHidden(true);
+  }, [selectedIsHidden, selected?.path]);
   const layerGroups = bands.filter(band => band.objects.length > 0);
   useEffect(() => { setPageIndex(0); }, [report?.file]);
 
@@ -698,7 +777,8 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
       const original = findObject(report.inspection, path);
       if (!original) continue;
       for (const [field, expected, value] of geometryFields(original, box)) {
-        if (value !== expected) list.push({ objectPath: path, field, expected, value });
+        // Unchanged values stay in the list so they replace an older draft of the same field.
+        list.push({ objectPath: path, field, expected, value });
       }
     }
     return list;
@@ -732,9 +812,7 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     const maxBottom = Math.max(...boxes.map((box) => box.y + box.height));
     const centerX = boxes.reduce((sum, box) => sum + box.x + box.width / 2, 0) / boxes.length;
     const centerY = boxes.reduce((sum, box) => sum + box.y + box.height / 2, 0) / boxes.length;
-    setGeometryChanges((current) => {
-      const next = { ...current };
-      selectedObjects.forEach((object, index) => {
+    const aligned = selectedObjects.map((object, index) => {
         const box = { ...boxes[index]! };
         if (mode === "left") box.x = minX;
         if (mode === "right") box.x = maxRight - box.width;
@@ -742,10 +820,11 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
         if (mode === "top") box.y = minY;
         if (mode === "bottom") box.y = maxBottom - box.height;
         if (mode === "middleV") box.y = Math.round(centerY - box.height / 2);
-        next[object.path] = box;
-      });
-      return next;
+        return [object.path, box] as const;
     });
+    setGeometryChanges((current) => ({ ...current, ...Object.fromEntries(aligned) }));
+    const primary = aligned.find(([path]) => path === selected?.path)?.[1];
+    if (primary) setGeometry({ left: primary.x, top: primary.y, width: primary.width, height: primary.height });
     setError("");
     setMessage(tr.alignQueued);
   };
@@ -759,7 +838,9 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
       if (value === null || value === "") delete base[key];
       else base[key] = value;
     }
-    setObjectProperty("style", serializeStyleDeclarations(base));
+    // WaiReport paints a label or field background only when backStyle is on.
+    const fill = updates["background-color"] && !selected.filled && (selected.kind === "label" || selected.kind === "textbox");
+    setObjectProperties([["style", serializeStyleDeclarations(base)], ...(fill ? [["backStyle", "1"] as [string, string]] : [])]);
   };
 
   const scalarProperties = useMemo(() => {
@@ -814,6 +895,7 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
       : { ok: true as const, text: base };
     if (!patched.ok) {
       const failure = "error" in patched ? patched.error : undefined;
+      setMessage("");
       setError(failure || "Invalid YRF structure");
       return false;
     }
@@ -914,13 +996,14 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     } catch (caught) { setError((caught as Error).message); }
   };
 
-  const setObjectProperty = (field: string, value: string | number | boolean) => {
-    if (!report?.source || !selected || selected.hasScript || hasYrfScriptField(field)) return;
+  const setObjectProperty = (field: string, value: string | number | boolean) => setObjectProperties([[field, value]]);
+  const setObjectProperties = (fields: Array<[string, string | number | boolean]>) => {
+    if (!report?.source || !selected || selected.hasScript || fields.some(([field]) => hasYrfScriptField(field))) return;
     try {
       const base = structuralDraft ?? report.source;
       const patched = pendingAll.length ? applyYrfChanges(base, pendingAll as YrfChange[]) : null;
       if (patched && !patched.ok) throw new Error(patched.error);
-      const next = setYrfObjectScalar(patched?.ok ? patched.text : base, selected.path, field, value);
+      const next = fields.reduce((text, [field, value]) => setYrfObjectScalar(text, selected.path, field, value), patched?.ok ? patched.text : base);
       const inspected = inspectYrf(next, report.hash);
       if (!inspected.inspection) throw new Error(inspected.error ?? "Invalid report");
       const updated = findObject(inspected.inspection, selected.path);
@@ -995,8 +1078,22 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     } catch (caught) { setError((caught as Error).message); }
   };
 
-  const scaleFor = (source: YrfInspection) =>
-    source.paper.width > 0 ? 640 / source.paper.width * zoom : 0.25 * zoom;
+  const pageSize = report ? yrfPageSize(report.inspection) : null;
+  // 100% is the printed size at 96 dpi.
+  const fullScale = pageSize && pageSize.width > 0 ? pageSize.cssWidth / pageSize.width : 0.25;
+  const fitTo = (mode: "page" | "width") => {
+    if (!pageSize || !pageSize.width || !pageSize.height || !canvasSize.width) return 1;
+    const across = (canvasSize.width - CANVAS_PADDING * 2 - 16) / (pageSize.width * fullScale);
+    const down = (canvasSize.height - CANVAS_PADDING * 2) / (pageSize.height * fullScale);
+    return Math.max(ZOOM_MIN, Math.min(1.5, mode === "width" ? across : Math.min(across, down)));
+  };
+  const zoom = typeof zoomMode === "number" ? zoomMode : fitTo(zoomMode);
+  const scale = fullScale * zoom;
+  const stepZoom = (direction: 1 | -1) => {
+    const tenths = zoom * 10;
+    const next = direction > 0 ? Math.floor(tenths + 1.001) : Math.ceil(tenths - 1.001);
+    setZoomMode(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, next / 10)));
+  };
 
   const beginGesture = (
     object: YrfObjectRef,
@@ -1004,10 +1101,14 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     mode: "move" | "resize",
     handle?: YrfHandle,
   ) => {
+    movedByGesture.current = false;
     if (!object.editableGeometry || !report || !event.isPrimary || event.button !== 0) return;
+    // A modifier click changes the selection on click; starting a drag here would collapse it first.
+    if (mode === "move" && (event.shiftKey || event.metaKey || event.ctrlKey)) return;
     event.stopPropagation();
     event.preventDefault();
-    if (selected?.path !== object.path) selectObject(object);
+    const grouped = mode === "move" && selectedPaths.length > 1 && selectedPaths.includes(object.path);
+    if (!grouped && selected?.path !== object.path) selectObject(object);
     const previousBox = draftBox(object);
     const box = selected?.path === object.path
       ? { x: geometry.left, y: geometry.top, width: geometry.width, height: geometry.height }
@@ -1026,6 +1127,17 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
       startY: event.clientY,
       box: { ...box },
       latest: box,
+      scale,
+      members: grouped
+        ? selectedObjects.filter((member) => member.editableGeometry).map((member) => ({
+            path: member.path,
+            box: member.path === selected?.path
+              ? { x: geometry.left, y: geometry.top, width: geometry.width, height: geometry.height }
+              : draftBox(member),
+          }))
+        : [{ path: object.path, box: { ...box } }],
+      primary: grouped && selected ? selected.path : object.path,
+      touched: false,
       before: snapshotDraft(),
     };
 
@@ -1035,32 +1147,40 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     const move = (event: PointerEvent) => {
       const gesture = gestureRef.current;
       if (!gesture || gesture.pointerId !== event.pointerId || !report) return;
-      const scale = scaleFor(report.inspection);
-      if (!scale) return;
-      const dx = (event.clientX - gesture.startX) / scale;
-      const dy = (event.clientY - gesture.startY) / scale;
+      if (!gesture.scale) return;
+      const dx = (event.clientX - gesture.startX) / gesture.scale;
+      const dy = (event.clientY - gesture.startY) / gesture.scale;
 
       const round = (value: number) => Math.round(value);
-      let box: Box = { ...gesture.box };
+      const box: Box = { ...gesture.box };
       if (gesture.mode === "move") {
-        box = {
-          ...box,
-          x: Math.max(0, round(gesture.box.x + dx)),
-          y: Math.max(0, round(gesture.box.y + dy)),
-        };
+        // One offset for the whole group keeps the spacing between its objects.
+        const offsetX = Math.max(round(dx), ...gesture.members.map((member) => lowestStart(member.box.x) - member.box.x));
+        const offsetY = Math.max(round(dy), ...gesture.members.map((member) => lowestStart(member.box.y) - member.box.y));
+        if (!offsetX && !offsetY && !gesture.touched) return;
+        gesture.touched = true;
+        box.x += offsetX;
+        box.y += offsetY;
+        gesture.latest = box;
+        const moved = gesture.members.map((member) => [member.path, { ...member.box, x: member.box.x + offsetX, y: member.box.y + offsetY }] as const);
+        setGeometryChanges((current) => ({ ...current, ...Object.fromEntries(moved) }));
+        const primary = moved.find(([path]) => path === gesture.primary)?.[1];
+        if (primary) setGeometry({ left: primary.x, top: primary.y, width: primary.width, height: primary.height });
+        return;
       } else {
         const handle = gesture.handle ?? "se";
         if (handle.includes("e")) box.width = Math.max(2, round(gesture.box.width + dx));
         if (handle.includes("s")) box.height = Math.max(2, round(gesture.box.height + dy));
         if (handle.includes("w")) {
-          box.x = Math.max(0, Math.min(round(gesture.box.x + dx), gesture.box.x + gesture.box.width - 2));
+          box.x = Math.max(lowestStart(gesture.box.x), Math.min(round(gesture.box.x + dx), gesture.box.x + gesture.box.width - 2));
           box.width = gesture.box.x + gesture.box.width - box.x;
         }
         if (handle.includes("n")) {
-          box.y = Math.max(0, Math.min(round(gesture.box.y + dy), gesture.box.y + gesture.box.height - 2));
+          box.y = Math.max(lowestStart(gesture.box.y), Math.min(round(gesture.box.y + dy), gesture.box.y + gesture.box.height - 2));
           box.height = gesture.box.y + gesture.box.height - box.y;
         }
       }
+      gesture.touched = true;
       gesture.latest = box;
       setGeometryChanges((current) => ({ ...current, [gesture.path]: box }));
       setGeometry({ left: box.x, top: box.y, width: box.width, height: box.height });
@@ -1071,8 +1191,11 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
       gestureRef.current = null;
       if (gesture && (gesture.latest.x !== gesture.box.x || gesture.latest.y !== gesture.box.y ||
         gesture.latest.width !== gesture.box.width || gesture.latest.height !== gesture.box.height)) {
+        // The browser sends the matching click in the same task, before this timer runs.
+        movedByGesture.current = true;
+        setTimeout(() => { movedByGesture.current = false; }, 0);
         pushHistory(gesture.before);
-      } else if (gesture && gesture.latest !== gesture.box) {
+      } else if (gesture.touched) {
         restoreDraft(gesture.before);
       }
     };
@@ -1093,7 +1216,7 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
       window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("keydown", cancel);
     };
-  }, [report, geometryChanges, zoom]);
+  }, [report, geometryChanges]);
 
   const createFile = async () => {
     setBusy(true);
@@ -1125,7 +1248,10 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
   };
 
   const inspection = report?.inspection;
-  const scale = inspection ? scaleFor(inspection) : 0.25 * zoom;
+  const paperWidth = pageSize?.width ?? 0, paperHeight = pageSize?.height ?? 0;
+  const canvasHeight = Math.max(paperHeight, pageLayout?.height ?? 0);
+  // Objects may start left of the paper; leave room so they stay reachable by scrolling.
+  const overhang = Math.max(0, ...(pageLayout?.placements.flatMap(({ band }) => band.objects.map((object) => -(geometryChanges[object.path] ?? object.box).x)) ?? []));
   const rulerStep = inspection ? Math.max(1, Math.round(inspection.paper.width / 1000) * 100) : 100;
   useEffect(() => {
     const band = bands.find((item) => item.objects.some((object) => object.path === selected?.path));
@@ -1202,8 +1328,10 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
         </nav>
       )}
 
-      {error && <div className="yrf-alert bad">{error}</div>}
-      {message && <div className="yrf-alert ok">{message}</div>}
+      {(error || message) && <div className="yrf-alerts">
+        {error && <div className="yrf-alert bad">{error}</div>}
+        {message && <div className="yrf-alert ok">{message}</div>}
+      </div>}
 
       {creating && (
         <div className="yrf-create">
@@ -1434,8 +1562,17 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
           />
 
           <main className="yrf-canvas-wrap">
-            <div className="yrf-note">{tr.selectHint} {tr.readonlyNote}</div>
-            <div className="yrf-view-controls"><button type="button" className="yrf-ghost" aria-label="Zoom out" disabled={zoom <= 0.5} onClick={() => setZoom((value) => Math.max(0.5, Math.round((value - 0.1) * 10) / 10))}>−</button><span>{Math.round(zoom * 100)}%</span><button type="button" className="yrf-ghost" aria-label="Zoom in" disabled={zoom >= 1.6} onClick={() => setZoom((value) => Math.min(1.6, Math.round((value + 0.1) * 10) / 10))}>+</button><button type="button" className="yrf-ghost" aria-pressed={showGrid} onClick={() => setShowGrid((value) => !value)}>{tr.grid}</button><button type="button" className="yrf-ghost" aria-pressed={showRuler} onClick={() => setShowRuler((value) => !value)}>{tr.ruler}</button></div>
+            <div className="yrf-note yrf-canvas-hint" title={`${tr.selectHint} ${tr.readonlyNote}`}>{tr.selectHint} {tr.readonlyNote}</div>
+            <div className="yrf-view-controls">
+              <button type="button" className="yrf-ghost" aria-label="Zoom out" disabled={zoom <= ZOOM_MIN} onClick={() => stepZoom(-1)}>−</button>
+              <span className="yrf-zoom-value">{Math.round(zoom * 100)}%</span>
+              <button type="button" className="yrf-ghost" aria-label="Zoom in" disabled={zoom >= ZOOM_MAX} onClick={() => stepZoom(1)}>+</button>
+              <button type="button" className="yrf-ghost" aria-pressed={zoomMode === "page"} onClick={() => setZoomMode("page")}>{tr.fitPage}</button>
+              <button type="button" className="yrf-ghost" aria-pressed={zoomMode === "width"} onClick={() => setZoomMode("width")}>{tr.fitWidth}</button>
+              <button type="button" className="yrf-ghost" aria-pressed={showGrid} onClick={() => setShowGrid((value) => !value)}>{tr.grid}</button>
+              <button type="button" className="yrf-ghost" aria-pressed={showRuler} onClick={() => setShowRuler((value) => !value)}>{tr.ruler}</button>
+              {!!pageLayout?.hiddenCount && <button type="button" className="yrf-ghost" aria-pressed={showHidden} onClick={() => setShowHidden((value) => !value)}>{tr.showHidden.replace("{count}", String(pageLayout.hiddenCount))}</button>}
+            </div>
             {inspection.pages.length > 1 && <label className="yrf-page-selector">{tr.localPage}
               <select value={pageIndex} onChange={event => {
                 flushCurrentChanges();
@@ -1447,10 +1584,9 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
                 {inspection.pages.map(page => <option key={page.path} value={page.index}>{page.index + 1}</option>)}
               </select>
             </label>}
-            {pageLayout?.overflow && <p className="yrf-note" role="status">{tr.pageOverflow}</p>}
-            {selectedPaths.length > 1 && (
+            {/* Always rendered: a bar that appears on selection would move the page under the pointer. */}
               <div className="yrf-align-bar">
-                <span>{tr.multiSelected.replace("{count}", String(selectedPaths.length))}</span>
+                <span>{selectedPaths.length > 1 ? tr.multiSelected.replace("{count}", String(selectedPaths.length)) : tr.multiSelectHint}</span>
                 {(
                   [
                     ["left", tr.alignLeft],
@@ -1461,27 +1597,30 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
                     ["bottom", tr.alignBottom],
                   ] as const
                 ).map(([mode, label]) => (
-                  <button key={mode} disabled={selectedObjects.some(object => !object.editableGeometry)} onClick={() => alignSelected(mode)}>
+                  <button key={mode} disabled={selectedObjects.length < 2 || selectedObjects.some(object => !object.editableGeometry)} onClick={() => alignSelected(mode)}>
                     {label}
                   </button>
                 ))}
               </div>
-            )}
+            {pageLayout?.overflow && <p className="yrf-note yrf-overflow-note" role="status">{tr.pageOverflow}</p>}
+            <div className="yrf-canvas-scroll" ref={setCanvasElement} style={{ padding: CANVAS_PADDING, paddingLeft: CANVAS_PADDING + overhang * scale }}>
             <div
               className="yrf-page"
               style={{
-                width: inspection.paper.width * scale,
-                height: inspection.paper.height * scale,
+                width: paperWidth * scale,
+                height: canvasHeight * scale,
                 backgroundImage: showGrid ? "linear-gradient(to right, #94a3b855 1px, transparent 1px), linear-gradient(to bottom, #94a3b855 1px, transparent 1px)" : undefined,
                 backgroundSize: showGrid ? `${rulerStep * scale}px ${rulerStep * scale}px` : undefined,
               }}
             >
-              {showRuler && <CanvasRulers width={inspection.paper.width} height={inspection.paper.height} scale={scale} step={rulerStep} unit={tr.rawUnits} />}
-              {pageLayout?.placements.map(({ band, top }) => (
+              {showRuler && <CanvasRulers width={paperWidth} height={canvasHeight} scale={scale} step={rulerStep} unit={tr.rawUnits} />}
+              {paperHeight > 0 && Array.from({ length: Math.min(50, Math.ceil(canvasHeight / paperHeight) - 1) }, (_, index) =>
+                <div key={index} className="yrf-paper-end" style={{ top: (index + 1) * paperHeight * scale }}><span>{tr.paperEnd}</span></div>)}
+              {pageLayout?.placements.map(({ band, top, height, hidden }) => (
                     <div
                       key={band.path}
-                      className="yrf-band"
-                      style={{ top: top * scale, height: band.height * scale }}
+                      className={`yrf-band ${hidden ? "yrf-band-hidden" : ""}`}
+                      style={{ top: top * scale, height: height * scale }}
                       onDragOver={(event) => { if (event.dataTransfer.types.includes("application/x-yrf-object")) event.preventDefault(); }}
                       onDrop={(event) => {
                         const kind = event.dataTransfer.getData("application/x-yrf-object");
@@ -1491,21 +1630,20 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
                         addObject(kind, band.path, { x: (event.clientX - rect.left) / scale, y: (event.clientY - rect.top) / scale });
                       }}
                     >
-                      {band.objects.map((object) => {
+                      {band.objects.filter((object) => object.visible || showHidden).map((object) => {
                         const box = geometryChanges[object.path] ?? object.box;
+                        const isText = object.kind === "label" || object.kind === "textbox";
                         return (
                           <button
                             key={object.path}
                             className={`yrf-object kind-${object.kind
                               .replace(/[^A-Za-z0-9-]/g, "-")
-                              .toLowerCase()} ${selectedPaths.includes(object.path) ? "on" : ""} ${object.editableGeometry ? "movable" : ""}`}
+                              .toLowerCase()} ${selectedPaths.includes(object.path) ? "on" : ""} ${object.editableGeometry ? "movable" : ""} ${object.visible ? "" : "is-hidden"}`}
                             style={(() => {
                               const declarations = parseStyleDeclarations(
                                 String(draftChanges[`${object.path}.style`]?.value ?? object.style ?? ""),
                               );
-                              const fontSize = declarations["font-size"]
-                                ? `${Math.max(5, parseFloat(declarations["font-size"]) * 1.333)}px`
-                                : undefined;
+                              const vertical = declarations["vertical-align"]?.toLowerCase();
                               return {
                                 left: box.x * scale,
                                 top: box.y * scale,
@@ -1515,18 +1653,27 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
                                 fontStyle: declarations["font-style"],
                                 textDecoration: declarations["text-decoration"],
                                 color: declarations.color,
-                                backgroundColor: declarations["background-color"],
+                                fontFamily: isText ? declarations["font-family"] : undefined,
+                                justifyContent: vertical === "middle" ? "center" : vertical === "bottom" ? "flex-end" : "flex-start",
+                                backgroundColor: isText && !object.filled ? undefined : declarations["background-color"],
                                 borderColor: declarations["border-color"],
                                 borderStyle: declarations["border-color"] ? "solid" : undefined,
                                 textAlign: declarations["text-align"] as never,
-                                fontSize,
-                              };
+                                fontSize: isText ? fontUnits(declarations["font-size"]) * scale : undefined,
+                                padding: isText ? TEXT_PADDING_UNITS * scale : undefined,
+                                "--yrf-wrap": textWrap(object.kind, declarations["white-space"]),
+                                overflow: object.kind === "label" && declarations.overflow !== "ellipsis" ? "visible" : undefined,
+                              } as React.CSSProperties;
                             })()}
                             onPointerDown={(event) => beginGesture(object, event, "move")}
-                            onClick={(event) => selectObject(object, event.shiftKey || event.metaKey || event.ctrlKey)}
+                            onClick={(event) => {
+                              if (movedByGesture.current) { movedByGesture.current = false; return; }
+                              selectObject(object, event.shiftKey || event.metaKey || event.ctrlKey);
+                            }}
                             onDoubleClick={() => { selectObject(object); if (object.editableCaption) requestAnimationFrame(() => captionRef.current?.focus()); }}
                             title={`${object.kind} ${object.name}`}
                           >
+                            {object.kind === "line" && <LineStroke object={object} box={box} scale={scale} />}
                             {object.barcodeKind ? <Suspense fallback={null}>
                               <BarcodePreview kind={object.barcodeKind} value={object.localFields.value ?? ""} missing={tr.barcodeValueMissing} />
                             </Suspense> : !object.supported && object.capability !== "visual" &&
@@ -1566,6 +1713,7 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
                         })()}
                     </div>
               ))}
+            </div>
             </div>
           </main>
           <div
@@ -1613,7 +1761,11 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
                         value={geometry[field]}
                         onChange={event => {
                           const value = Number(event.target.value);
-                          changeDraftField(field, () => setGeometry(current => ({ ...current, [field]: value })));
+                          changeDraftField(field, () => {
+                            const next = { ...geometry, [field]: value };
+                            setGeometry(next);
+                            setGeometryChanges(current => ({ ...current, [selected.path]: { x: next.left, y: next.top, width: next.width, height: next.height } }));
+                          });
                         }}
                         onBlur={finishDraftField}
                       />

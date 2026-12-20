@@ -11,7 +11,7 @@ import {
   previewYrfPatch,
 } from "../../src/reports/formats/yrf/patch.js";
 import { yrfRichText } from "../../src/reports/formats/yrf/rich-text.js";
-import { inspectYrf, yrfPageLayout } from "../../src/reports/formats/yrf/inspect.js";
+import { inspectYrf, yrfPageLayout, yrfPageSize } from "../../src/reports/formats/yrf/inspect.js";
 import { createYrfFromNative } from "../../src/reports/formats/yrf/create.js";
 import { buildTemplate } from "../../src/reports/index.js";
 
@@ -429,4 +429,80 @@ test("visual YRF changes reject unsupported objects and script fields", async ()
   const normal = JSON.stringify(document);
   assert.match(setYrfObjectScalar(normal, supported, "description", "updated"), /updated/);
   assert.doesNotThrow(() => removeYrfObject(normal, supported));
+});
+
+async function layoutDocument(edit: (document: any) => void) {
+  const document = JSON.parse(await fixture());
+  edit(document);
+  const result = inspectYrf(JSON.stringify(document));
+  assert.equal(result.ok, true, result.error);
+  return result.inspection!;
+}
+const label = (name: string, top: number, height = 100, extra = {}) => ({ type: "label", name, left: 0, top, width: 300, height, caption: name, ...extra });
+
+test("a growing band makes room for its objects and a band without height is not printed", async () => {
+  const inspection = await layoutDocument((document) => {
+    document.layout.reportHeader = null;
+    document.layout.reportFooter = null;
+    document.layout.pages[0].bands = [
+      { type: "pageHeader", height: 100, canGrow: true, objects: [label("tall", 50, 400)] },
+      { type: "groupHeader", height: 0, canGrow: true, objects: [label("skipped", 0, 700)] },
+      { type: "detail", height: 100, canGrow: false, objects: [label("fixed", 50, 400)] },
+      { type: "detail", height: 60, canGrow: true, objects: [{ type: "line", name: "rule", x1: 0, y1: 900, x2: 300, y2: 900 }] },
+      { type: "groupFooter", height: 0, canGrow: true, objects: [label("total", 10, 90)] },
+    ];
+  });
+  const printed = yrfPageLayout(inspection, 0);
+  assert.deepEqual(printed.placements.map(({ band, top, height }) => [band.type, top, height]), [
+    ["pageHeader", 0, 450], ["detail", 450, 100], ["detail", 550, 60], ["groupFooter", 610, 100],
+  ]);
+  assert.equal(printed.hiddenCount, 1);
+  const all = yrfPageLayout(inspection, 0, { showHidden: true });
+  assert.deepEqual(all.placements.map(({ top, height, hidden }) => [top, height, hidden]), [
+    [0, 450, false], [450, 700, true], [1150, 100, false], [1250, 60, false], [1310, 100, false],
+  ]);
+  const moved = yrfPageLayout(inspection, 0, { boxOf: (object) => object.name === "tall" ? { ...object.box, y: 150 } : object.box });
+  assert.equal(moved.placements[1]!.top, 550, "the next band follows a dragged object");
+});
+
+test("landscape pages use the printable landscape height and object visibility is reported", async () => {
+  const inspection = await layoutDocument((document) => {
+    document.pageSetting.paper = { type: "A4", width: 2320, height: 3308 };
+    document.pageSetting.margin = { left: 80, right: 80, top: 100, bottom: 100 };
+    document.pageSetting.orientation = 1;
+    document.layout.pages[0].bands[1].objects = [label("shown", 0), label("off", 0, 100, { visible: "0" }), label("fill", 0, 100, { backStyle: "1" })];
+  });
+  assert.deepEqual(yrfPageSize(inspection), { width: 2320, height: 1580, cssWidth: 3508 * 96 / 300 });
+  const objects = inspection.pages[0]!.bands[1]!.objects;
+  assert.deepEqual(objects.map(({ visible, filled }) => [visible, filled]), [[true, false], [false, false], [true, true]]);
+  inspection.orientation = 0;
+  assert.equal(yrfPageSize(inspection).height, 3308);
+});
+
+test("one save can move every object and still changes only the requested values", async () => {
+  const document = JSON.parse(await fixture());
+  document.layout.pages[0].bands[1].objects = Array.from({ length: 300 }, (_, index) => label(`item${index}`, index));
+  const source = JSON.stringify(document, null, 2);
+  const changes = Array.from({ length: 300 }, (_, index) => [
+    { objectPath: `layout.pages[0].bands[1].objects[${index}]`, field: "top" as const, expected: index, value: index + 1000 },
+    { objectPath: `layout.pages[0].bands[1].objects[${index}]`, field: "left" as const, expected: 0, value: -index - 1 },
+  ]).flat().reverse();
+  const result = applyYrfChanges(source, changes);
+  assert.ok(result.ok, "error" in result ? result.error : "");
+  document.layout.pages[0].bands[1].objects.forEach((object: any, index: number) => { object.top += 1000; object.left = -index - 1; });
+  assert.equal(result.text, JSON.stringify(document, null, 2));
+  assert.equal(result.changes.length, 600);
+  const duplicate = applyYrfChanges(source, [changes[0]!, changes[0]!]);
+  assert.equal(duplicate.ok, false);
+  const stale = applyYrfChanges(source, [changes[0]!, { ...changes[1]!, expected: 12345 }]);
+  assert.equal(stale.ok, false);
+});
+
+test("a fill can switch on backStyle for text objects only", async () => {
+  const document = JSON.parse(await fixture());
+  document.layout.pages[0].bands[1].objects = [label("note", 0), { type: "line", name: "rule", x1: 0, y1: 0, x2: 10, y2: 0 }];
+  const source = JSON.stringify(document);
+  const next = setYrfObjectScalar(source, "layout.pages[0].bands[1].objects[0]", "backStyle", "1");
+  assert.equal(next, source.replace('"caption":"note"}', '"caption":"note","backStyle":"1"}'));
+  assert.throws(() => setYrfObjectScalar(source, "layout.pages[0].bands[1].objects[1]", "backStyle", "1"));
 });
