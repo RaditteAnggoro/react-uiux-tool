@@ -1364,10 +1364,15 @@ details summary {
 .mini-button:hover {
   color: var(--accent);
 }
-.zoom-label {
+button.zoom-label {
   min-width: 32px;
   text-align: center;
   font-size: 9px;
+  padding: 4px 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
 }
 .viewport-toolbar .text-button {
   font-size: 9px;
@@ -1378,7 +1383,6 @@ details summary {
   padding: 25px 24px 25px;
   position: relative;
   display: flex;
-  justify-content: center;
   align-items: flex-start;
   background-image: radial-gradient(
     color-mix(in srgb, var(--muted) 15%, transparent) 0.7px,
@@ -1386,16 +1390,32 @@ details summary {
   );
   background-size: 12px 12px;
 }
-.frame-shell {
+.frame-stage {
   position: relative;
-  background: white;
   flex: none;
-  border: 1px solid color-mix(in srgb, var(--border) 60%, #cbd0da);
-  border-radius: 5px;
-  box-shadow: 0 5px 18px #18202f08;
-  min-height: calc(100% - 1px);
+  width: 100%;
   height: 100%;
+  margin: 0 auto;
   overflow: hidden;
+  background: white;
+  border-radius: 5px;
+  outline: 1px solid color-mix(in srgb, var(--border) 60%, #cbd0da);
+  box-shadow: 0 5px 18px #18202f08;
+}
+/* The page keeps its real width; only its picture is scaled. */
+.frame-shell {
+  width: 100%;
+  height: 100%;
+  transform-origin: top left;
+}
+.canvas-fidelity {
+  flex: none;
+  margin: 0;
+  padding: 7px 14px;
+  font-size: 11px;
+  color: var(--text);
+  background: color-mix(in srgb, #f5a524 14%, var(--surface));
+  border-bottom: 1px solid var(--border);
 }
 .canvas-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); background: var(--surface); z-index: 10; }
 .canvas-drop-overlay {
@@ -1423,16 +1443,12 @@ details summary {
   font-size: 11px;
   line-height: 1.6;
 }
-.frame-shell.desktop {
-  max-width: 1600px;
-}
 .frame-shell iframe {
   display: block;
   width: 100%;
   height: 100%;
   border: none;
   background: white;
-  min-height: 500px;
 }
 .canvas-breadcrumb {
   height: 28px;
@@ -2752,9 +2768,6 @@ kbd {
   .bottom-toolbar {
     padding-left: 25px;
   }
-  .frame-shell iframe {
-    min-height: 430px;
-  }
   .viewport-toolbar .text-button {
     max-width: 100px;
     overflow: hidden;
@@ -3182,9 +3195,6 @@ kbd {
   }
   .bottom-actions .small-button {
     display: none;
-  }
-  .frame-shell iframe {
-    min-height: 400px;
   }
   .canvas-toolbar .route-control select {
     max-width: 98px;

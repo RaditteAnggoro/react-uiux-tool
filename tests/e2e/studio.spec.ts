@@ -1538,6 +1538,9 @@ test("group move applies to every selected generic object, not only form fields"
     if (/\/api\/draft\/(edit|edit-group)/.test(request.url())) draftRequests.push(request.url());
     if (request.url().endsWith("/api/build")) buildRequests.push(request.url());
   });
+  const beta = frame.getByRole("button", { name: "Beta" });
+  const left = (target: typeof alpha) => target.evaluate((element) => element.getBoundingClientRect().left);
+  const start = [await left(alpha), await left(beta)];
   const box = await alpha.boundingBox();
   expect(box).not.toBeNull();
   await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
@@ -1552,8 +1555,12 @@ test("group move applies to every selected generic object, not only form fields"
   await expect(page.locator(".change-list")).toContainText("selection");
   await commitDraft(page);
   const source = await readFile(path.join(root, "src/App.jsx"), "utf8");
-  const updates = source.match(/marginLeft: "\d+px"/g) ?? [];
-  expect(updates.length).toBe(2);
+  expect(source).toMatch(/marginLeft: "[\d.]+px"/);
+  await expect(alpha).toBeVisible({ timeout: 15_000 });
+  // Both objects keep their distance: the one behind must not move twice.
+  const moved = [await left(alpha) - start[0]!, await left(beta) - start[1]!];
+  expect(moved[0]).toBeGreaterThan(20);
+  expect(Math.abs(moved[0]! - moved[1]!)).toBeLessThan(1);
   expect(source).toContain("<button");
 });
 

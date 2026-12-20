@@ -226,6 +226,8 @@ always possible. After an external edit, re-analyze. A stale patch cannot be app
   single draft step. Align is disabled when the selected geometry cannot be measured.
 - A date/range component is one logical unit: clicking its input, text or calendar trigger
   selects the owner rather than a detached inner control.
+- **Desktop** renders at 1280 px and is scaled to fit; click the zoom percentage to fit again.
+  **Panel width** uses the available space. **Shift+click** also adds objects.
 - Dragging a selection updates the canvas immediately and does **not** reload the preview;
   the Change list records the moved objects. Structural edits (insert/remove/text) still
   sync the preview.

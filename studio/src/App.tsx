@@ -4,6 +4,7 @@ import {
   isValidElement,
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useId,
@@ -23,6 +24,7 @@ import { api, setProject, setToken } from "./api";
 import NextRuntimeView from "./NextRuntimeView";
 import { vscodeSourceUrl } from "./source-location";
 import { sourceLineRange } from "./code-location";
+import { createIdRemap, RenderedIds } from "./source-ids";
 import ComponentBoards from "./ComponentBoards";
 import { isBoardProvider } from "../../src/engine/board-providers";
 import CssTokenEditor from "./CssTokenEditor";
@@ -32,6 +34,18 @@ const ReportStudio = lazy(() => import("./features/report-studio/ReportStudio"))
 type Screen = "home" | "wizard" | "open" | "analysis" | "studio" | "report";
 type ModalName = "language" | "preview" | "about" | "guide" | "review" | "leave-project" | "close-tab" | "history" | null;
 type PageTab = { id: string; path: string; name: string; file: string; selectedId: string | null; selectedIds: string[]; inspectorTab: Key; zoom: number; kind?: "route" | "design"; componentId?: string };
+type CanvasPosition = { elementId: string; instanceIndex: number };
+type CanvasItem = { elementId: string | null; instanceIndex: number; component: boolean; roots?: string[] };
+type PlacementRequest = { dx?: number; dy?: number; align?: "top" | "bottom" | "left" | "right" };
+type Placement = {
+  token: number;
+  missing: boolean;
+  blocked?: boolean;
+  items?: { left: number; top: number; changes: { name: string; value: string }[] }[];
+};
+type ScrollPosition = { elementId: string | null; instanceIndex: number; left: number; top: number };
+/** Real page widths. "panel" uses whatever space the canvas has. */
+const VIEWPORT_WIDTHS: Record<string, number | undefined> = { desktop: 1280, tablet: 768, mobile: 390 };
 type SourceAnchor = { line: number; hash: string };
 type DraftChange = { id: string; file: string; object: string; action: string; anchor: SourceAnchor };
 type DraftSummary = {
@@ -54,6 +68,7 @@ type Preview = {
   url: string;
   kind?: string;
   warnings?: string[];
+  stylesIncomplete?: boolean;
 };
 type Board = {
   id: string;
@@ -580,9 +595,6 @@ export default function App() {
   });
   const [selectedId, setSelectedId] = useState<string | null>(null),
     [selectedIds, setSelectedIds] = useState<string[]>([]),
-    [selectedRects, setSelectedRects] = useState<
-      Record<string, { left: number; top: number; width: number; height: number }>
-    >({}),
     [leftTab, setLeftTab] = useState<"components" | "tree" | "files">("tree"),
     [nav, setNav] = useState("pages"),
     [pageSearch, setPageSearch] = useState(""),
@@ -600,7 +612,8 @@ export default function App() {
     [bottomOpen, setBottomOpen] = useState(false);
   const [mode, setMode] = useState<"design" | "code">("design"),
     [viewport, setViewport] = useState("desktop"),
-    [zoom, setZoom] = useState(100),
+    // 0 fits the page in the canvas.
+    [zoom, setZoom] = useState(0),
     [route, setRoute] = useState("/");
   const [pageTabs, setPageTabs] = useState<PageTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
@@ -620,7 +633,27 @@ export default function App() {
   const editorSource = report && codeFile ? vscodeSourceUrl(report.projectRoot, codeFile, codeRevealLine) : undefined;
   const codeSearchInput = useRef<HTMLInputElement>(null);
   const draftPreviewTimer = useRef<number | null>(null);
-  const localDragRef = useRef(false);
+  const renderedIds = useRef(new RenderedIds());
+  // The open page already shows a placed object, so it must reload instead of hot-updating.
+  const localPlacement = useRef(false);
+  const pendingMove = useRef<{ ids: string[]; dx: number; dy: number } | null>(null);
+  const placementToken = useRef(0);
+  const placementReply = useRef<{ token: number; resolve: (value: Placement | null) => void } | null>(null);
+  const placementCheck = useRef<{ id: string; left: number; top: number }[] | null>(null);
+  const scrollPositions = useRef(new Map<string, Map<string, ScrollPosition>>());
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
+  const measureCanvas = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setCanvasSize({ width: Math.floor(entry.contentRect.width), height: Math.floor(entry.contentRect.height) });
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const pageWidth = VIEWPORT_WIDTHS[viewport] ?? canvasSize.width;
+  const canvasScale = zoom ? zoom / 100 : canvasSize.width && pageWidth ? Math.min(1, canvasSize.width / pageWidth) : 1;
+  const zoomPercent = Math.round(canvasScale * 100);
+  const pageHeight = canvasSize.height / canvasScale;
   const lastBoardProps = useRef(new Map<string, Record<string, unknown>>());
   const [boardProviderIds, setBoardProviderIds] = useState<Record<string, readonly string[]>>({});
   const [changingProvider, setChangingProvider] = useState(false);
@@ -705,7 +738,7 @@ export default function App() {
   });
   const frame = useRef<HTMLIFrameElement>(null);
   const previewSelections = useRef(
-    new Map<string, { elementId: string; instanceIndex: number }>(),
+    new Map<string, CanvasPosition>(),
   );
   const pendingUndo = useRef(false);
   const propDraft = useRef<{ elementId: string | null; dirty: boolean }>({ elementId: null, dirty: false });
@@ -848,10 +881,9 @@ export default function App() {
         setRoute(next.target?.path ?? "/");
         setSelectedId(next.target?.selectedId ?? null);
         setSelectedIds(next.target?.selectedIds ?? []);
-        setSelectedRects({});
         previewSelections.current.clear();
         setInspectorTab(next.target?.inspectorTab ?? "props");
-        setZoom(next.target?.zoom ?? 100);
+        setZoom(next.target?.zoom ?? 0);
         setMode("design");
         setDesignTarget(renderedTarget);
         if (targetChanged) {
@@ -878,7 +910,10 @@ export default function App() {
       setPageTabs(tabs => tabs.filter(tab => tab.id !== id));
       after?.();
     };
-    if (activeTabId === id) void activateTab(remaining.at(-1) ?? null, remove);
+    if (activeTabId === id) {
+      const index = pageTabs.findIndex((tab) => tab.id === id);
+      void activateTab(remaining[index] ?? remaining.at(-1) ?? null, remove);
+    }
     else remove();
   };
   const closeTab = (id: string) => {
@@ -900,9 +935,10 @@ export default function App() {
         return;
       }
       setPageTabs((tabs) => tabs.filter((tab) => tab.id !== clean.id));
+      flash(t("tabReplaced").replace("{name}", clean.name));
     }
     const file = report.routes.find((candidate) => candidate.path === path)?.file ?? report.files.find((candidate) => /(^|\/)App\.[jt]sx?$/.test(candidate.file))?.file ?? "";
-    const tab: PageTab = { id: `tab:${path}`, path, name: routeName(path), file, selectedId: null, selectedIds: [], inspectorTab: "props", zoom: 100, kind: "route" };
+    const tab: PageTab = { id: `tab:${path}`, path, name: routeName(path), file, selectedId: null, selectedIds: [], inspectorTab: "props", zoom: 0, kind: "route" };
     setPageTabs((tabs) => [...tabs, tab]);
     if (activate) void activateTab(tab);
   };
@@ -927,91 +963,24 @@ export default function App() {
   };
   const applyReport = (value: AnalysisReport, change?: SourcePatch) => {
     setProject(value.projectRoot);
-    const previousElements = new Map(
-      (report?.elements || []).map((element) => [element.id, element]),
-    );
-    const nextElements = new Map(
-      value.elements.map((element) => [element.id, element]),
-    );
-    const identity = (element: JsxElement) =>
-      element.props
-        .filter(
-          (prop) =>
-            /^(?:id|name|fromName|toName|[A-Za-z_$][\w$]*(?:Id|ID))$/.test(
-              prop.name,
-            ) &&
-            ["string", "number", "boolean"].includes(typeof prop.value),
-        )
-        .map((prop) => `${prop.name}:${String(prop.value)}`)
-        .sort()
-        .join("|");
-    const remap = (oldId: string | null) => {
-      if (!oldId) return null;
-      const old = previousElements.get(oldId);
-      if (change && old?.source.file === change.file) {
-        let prefix = 0;
-        while (prefix < change.before.length && prefix < change.after.length && change.before[prefix] === change.after[prefix]) prefix++;
-        let suffix = 0;
-        while (suffix < change.before.length - prefix && suffix < change.after.length - prefix && change.before[change.before.length - suffix - 1] === change.after[change.after.length - suffix - 1]) suffix++;
-        const start = old.source.start;
-        const nextStart = start < prefix ? start : start >= change.before.length - suffix ? start + change.after.length - change.before.length : null;
-        if (nextStart === null) return null;
-        const candidate = nextElements.get(`${old.source.file}:${nextStart}`);
-        return candidate?.tag === old.tag ? candidate.id : null;
-      }
-      if (nextElements.has(oldId)) return oldId;
-      const previous = previousElements.get(oldId);
-      if (!previous) return null;
-      const candidates = value.elements.filter(
-        (element) =>
-          element.source.file === previous.source.file &&
-          element.tag === previous.tag,
-      );
-      const previousIdentity = identity(previous);
-      const identified = previousIdentity
-        ? candidates.filter(
-            (candidate) => identity(candidate) === previousIdentity,
-          )
-        : [];
-      const pool = identified.length ? identified : candidates;
-      return (
-        pool.sort(
-          (left, right) =>
-            Math.abs(left.source.start - previous.source.start) -
-            Math.abs(right.source.start - previous.source.start),
-        )[0]?.id ?? null
-      );
-    };
-    const idRemap = new Map<string, string>();
-    const remappedIds = selectedIds
-      .map((oldId) => {
-        const nextId = remap(oldId);
-        if (nextId) idRemap.set(oldId, nextId);
-        return nextId;
-      })
-      .filter((id): id is string => !!id);
-    const nextSelectedIds = [...new Set(remappedIds)];
+    const remap = createIdRemap(report?.elements ?? [], value.elements, change);
+    if (change) renderedIds.current.apply(change.file, report?.elements ?? [], remap);
+    const remapAll = (ids: string[]) => [...new Set(ids.flatMap((id) => remap(id) ?? []))];
+    const nextSelectedIds = remapAll(selectedIds);
     const nextSelectedId = remap(selectedId);
-    if (nextSelectedId && selectedId) idRemap.set(selectedId, nextSelectedId);
-    if (idRemap.size) {
-      const nextPreviewSelections = new Map<
-        string,
-        { elementId: string; instanceIndex: number }
-      >();
-      previewSelections.current.forEach((position, oldId) => {
-        const nextId = idRemap.get(oldId);
-        if (nextId) nextPreviewSelections.set(nextId, position);
-      });
-      previewSelections.current = nextPreviewSelections;
-      setSelectedRects((current) =>
-        Object.fromEntries(
-          Object.entries(current).flatMap(([oldId, rect]) => {
-            const nextId = idRemap.get(oldId);
-            return nextId ? [[nextId, rect]] : [];
-          }),
-        ),
-      );
-    }
+    previewSelections.current = new Map([...previewSelections.current].flatMap(([id, position]) => {
+      const nextId = remap(id);
+      const elementId = remap(position.elementId);
+      return nextId && elementId ? [[nextId, { ...position, elementId }] as const] : [];
+    }));
+    setPageTabs((tabs) => tabs.map((tab) => ({ ...tab, selectedId: remap(tab.selectedId), selectedIds: remapAll(tab.selectedIds) })));
+    for (const [tab, positions] of scrollPositions.current)
+      scrollPositions.current.set(tab, new Map([...positions].flatMap(([key, position]) => {
+        if (position.elementId === null) return [[key, position] as const];
+        const elementId = remap(position.elementId);
+        return elementId ? [[`${elementId}#${position.instanceIndex}`, { ...position, elementId }] as const] : [];
+      })));
+    if (pendingMove.current) pendingMove.current.ids = remapAll(pendingMove.current.ids);
     setReport(value);
     setSourceChanged(false);
     setSelectedIds(nextSelectedIds);
@@ -1120,15 +1089,45 @@ export default function App() {
         return;
       }
       if (event.origin !== origin) return;
-      if (event.data?.type === "uiux:loading") setPreviewState("starting");
+      if (event.data?.type === "uiux:loading") {
+        setPreviewState("starting");
+        renderedIds.current.reset();
+        localPlacement.current = false;
+        placementReply.current?.resolve(null);
+      }
+      if (event.data?.type === "uiux:placed") {
+        if (event.data.token === placementReply.current?.token) placementReply.current?.resolve(event.data as Placement);
+        return;
+      }
+      if (event.data?.type === "uiux:verified") {
+        placementCheck.current = null;
+        if (event.data.missed === true) setSelectionWarning(t("componentIgnoresPosition"));
+        return;
+      }
+      if (event.data?.type === "uiux:scroll") {
+        const { instanceIndex, left, top } = event.data;
+        if (!activeTabId || ![instanceIndex, left, top].every(Number.isFinite)) return;
+        const elementId = typeof event.data.elementId === "string" ? renderedIds.current.toCurrent(event.data.elementId) : null;
+        if (event.data.elementId !== null && !elementId) return;
+        const positions = scrollPositions.current.get(activeTabId) ?? new Map<string, ScrollPosition>();
+        positions.set(elementId ? `${elementId}#${instanceIndex}` : "page", { elementId, instanceIndex, left, top });
+        scrollPositions.current.set(activeTabId, positions);
+        return;
+      }
       if (event.data?.type === "uiux:ready") {
         readySelectionToken.current += 1;
         sendCanvasSelection(readySelectionToken.current);
         const board = boardKey && lastBoardProps.current.get(boardKey);
         if (board) sendBoardProps(board);
       }
-      if (event.data?.type === "uiux:selection-applied" && event.data.token === readySelectionToken.current && readySelectionToken.current > 0)
+      if (event.data?.type === "uiux:selection-applied" && event.data.token === readySelectionToken.current && readySelectionToken.current > 0) {
         setPreviewState("ready");
+        const items = (placementCheck.current ?? []).flatMap(({ id, left, top }) => {
+          const element = report?.elements.find((candidate) => candidate.id === id);
+          return element ? [{ ...canvasItem(element), left, top }] : [];
+        });
+        if (items.length) postToCanvas({ type: "uiux:verify", items });
+      }
       if (event.data?.type === "uiux:error") {
         setPreviewState("error");
         setError(
@@ -1141,37 +1140,31 @@ export default function App() {
         requestUndo();
         return;
       }
-          if (event.data.type === "uiux:marquee") {
-            const items: Array<Record<string, unknown>> = Array.isArray(event.data.items) ? event.data.items : [];
+      let placing = false;
+      const data = typeof event.data?.elementId === "string"
+        ? { ...event.data, elementId: renderedIds.current.toCurrent(event.data.elementId) }
+        : event.data;
+      try {
+          if (data?.type === "uiux:marquee") {
+            const items: Array<Record<string, unknown>> = Array.isArray(data.items) ? data.items : [];
             const resolved: Array<{ element: JsxElement; item: Record<string, unknown> }> = [];
             for (const item of items) {
-              const id = typeof item.elementId === "string" ? item.elementId : "";
+              const id = typeof item.elementId === "string" ? renderedIds.current.toCurrent(item.elementId) : null;
               const element = report?.elements.find((candidate) => candidate.id === id);
-              if (element) resolved.push({ element, item });
+              if (element) resolved.push({ element: singleUsage(element) ?? element, item: { ...item, elementId: id } });
             }
             if (resolved.length === 0) return;
-            const additive = event.data.additive === true;
-            const ids = resolved.map((entry) => entry.element.id);
+            const additive = data.additive === true;
+            const ids = [...new Set(resolved.map((entry) => entry.element.id))];
             const next = additive ? [...new Set([...selectedIds, ...ids])] : ids;
-            previewSelections.current.clear();
-            const rects: Record<string, { left: number; top: number; width: number; height: number }> = {};
+            if (!additive) previewSelections.current.clear();
             resolved.forEach(({ element, item }) => {
-              previewSelections.current.set(element.id, {
+              if (!previewSelections.current.has(element.id)) previewSelections.current.set(element.id, {
                 elementId: String(item.elementId ?? element.id),
                 instanceIndex: Number(item.instanceIndex) || 0,
               });
-              const rect = item.rect as { left?: unknown; top?: unknown; width?: unknown; height?: unknown } | undefined;
-              if (rect && [rect.left, rect.top, rect.width, rect.height].every(Number.isFinite)) {
-                rects[element.id] = {
-                  left: Number(rect.left),
-                  top: Number(rect.top),
-                  width: Number(rect.width),
-                  height: Number(rect.height),
-                };
-              }
             });
             setSelectedIds(next);
-            setSelectedRects((current) => (additive ? { ...current, ...rects } : rects));
             setSelectedId(resolved.at(-1)!.element.id);
             setSelectionWarning("");
             return;
@@ -1184,44 +1177,42 @@ export default function App() {
           "uiux:nudge",
           "uiux:move",
           "uiux:delete",
-        ].includes(event.data?.type) &&
-        typeof event.data.elementId === "string"
+        ].includes(data?.type) &&
+        typeof data.elementId === "string"
       ) {
         const sourceElement = report?.elements.find(
-          (element) => element.id === event.data.elementId,
+          (element) => element.id === data.elementId,
         );
         if (sourceElement) {
-          if (event.data.type === "uiux:select") setSelectionCandidates([]);
+          if (data.type === "uiux:select") {
+            setSelectionCandidates([]);
+            // The canvas does not take focus, so a page tab or field would keep receiving the arrow keys.
+            const focused = document.activeElement;
+            if (focused instanceof HTMLElement && focused !== frame.current) focused.blur();
+          }
           let target = sourceElement;
           if (
             sourceElement.ownerComponent &&
             sourceElement.ownerComponent !== designTarget
           ) {
-            const usages = report!.elements.filter(
-              (element) =>
-                element.componentId === sourceElement.ownerComponent &&
-                (!designTarget
-                  ? element.parentId !== null && element.ownerComponent !== undefined
-                  : element.ownerComponent === designTarget),
-            );
+            const usages = componentUsages(sourceElement);
             if (usages.length === 1) target = usages[0];
             else if (designTarget) {
-              if (["div", "section", "form", "fieldset"].includes(sourceElement.tag) && event.data.type === "uiux:select") {
+              if (["div", "section", "form", "fieldset"].includes(sourceElement.tag) && data.type === "uiux:select") {
                 setSelectedId(null);
                 setSelectedIds([]);
-                setSelectedRects({});
                 previewSelections.current.clear();
                 setSelectionCandidates(usages.filter(usage => !usage.dynamic));
                 setSelectionWarning(t("ambiguousCanvasTarget"));
                 return;
               }
               if (usages.length > 1) {
-                const text = typeof event.data.renderedText === "string" ? event.data.renderedText.trim() : "";
+                const text = typeof data.renderedText === "string" ? data.renderedText.trim() : "";
                 const matching = text ? usages.filter((usage) => !usage.dynamic && (
                   usage.text?.trim() === text || usage.props.some((prop) =>
                     ["label", "children"].includes(prop.name) && prop.kind === "string" && String(prop.value).trim() === text)
                 )) : [];
-                const identity = event.data.identity;
+                const identity = data.identity;
                 const componentDefinition = report?.components.find((component) => component.id === sourceElement.ownerComponent);
                 const identityMatches = identity && typeof identity === "object" ? usages.filter((usage) => !usage.dynamic && ["id", "name", "aria-label"].some((name) => {
                   if (typeof identity[name] !== "string") return false;
@@ -1233,7 +1224,7 @@ export default function App() {
                 const exact = matching.length === 1 && identityMatches.length === 1 && matching[0] !== identityMatches[0]
                   ? [] : matching.length === 1 ? matching : identityMatches.length === 1 ? identityMatches : [];
                 if (exact.length !== 1) {
-                  setSelectedId(null); setSelectedIds([]); setSelectedRects({});
+                  setSelectedId(null); setSelectedIds([]);
                   previewSelections.current.clear();
                   setSelectionCandidates(usages.filter(usage => !usage.dynamic));
                   setSelectionWarning(t("ambiguousCanvasTarget"));
@@ -1245,7 +1236,7 @@ export default function App() {
           }
           const logical = logicalAncestor(target);
           if (logical) target = logical;
-          if (event.data.type === "uiux:drop") {
+          if (data.type === "uiux:drop") {
             const selectedTarget = report?.elements.find((element) => element.id === selectedId);
             if (!selectedTarget?.operations.includes("insert")) {
               setSelectionWarning(t("simpleDropError"));
@@ -1253,73 +1244,55 @@ export default function App() {
             }
             target = selectedTarget;
           }
-          if (event.data.type === "uiux:select") {
+          if (data.type === "uiux:select") {
             setSelectionWarning("");
-            const rect = event.data.rect;
-            const nextRect =
-              rect &&
-              [rect.left, rect.top, rect.width, rect.height].every(Number.isFinite)
-                ? {
-                    left: Number(rect.left),
-                    top: Number(rect.top),
-                    width: Number(rect.width),
-                    height: Number(rect.height),
-                  }
-                : undefined;
-            if (event.data.additive) {
-              const next = event.data.selected === false
+            if (data.additive) {
+              const next = data.selected === false
                 ? selectedIds.filter((id) => id !== target.id)
                 : [...new Set([...selectedIds, target.id])];
               setSelectedIds(next);
-              setSelectedRects((current) => {
-                const updated = { ...current };
-                if (event.data.selected === false) delete updated[target.id];
-                else if (nextRect) updated[target.id] = nextRect;
-                return updated;
-              });
-              if (event.data.selected === false)
+              if (data.selected === false)
                 previewSelections.current.delete(target.id);
               else
                 previewSelections.current.set(target.id, {
-                  elementId: event.data.elementId,
-                  instanceIndex: Number(event.data.instanceIndex) || 0,
+                  elementId: data.elementId,
+                  instanceIndex: Number(data.instanceIndex) || 0,
                 });
               setSelectedId(
-                event.data.selected === false
+                data.selected === false
                   ? next.at(-1) ?? null
                   : target.id,
               );
             } else {
               previewSelections.current.clear();
               previewSelections.current.set(target.id, {
-                elementId: event.data.elementId,
-                instanceIndex: Number(event.data.instanceIndex) || 0,
+                elementId: data.elementId,
+                instanceIndex: Number(data.instanceIndex) || 0,
               });
               setSelectedIds([target.id]);
-              setSelectedRects(nextRect ? { [target.id]: nextRect } : {});
               setSelectedId(target.id);
             }
           } else {
             previewSelections.current.set(target.id, {
-              elementId: event.data.elementId,
-              instanceIndex: Number(event.data.instanceIndex) || 0,
+              elementId: data.elementId,
+              instanceIndex: Number(data.instanceIndex) || 0,
             });
             if (!selectedIds.includes(target.id)) setSelectedIds([target.id]);
             setSelectedId(target.id);
           }
-          if (event.data.type === "uiux:nudge") {
-            const direction = String(event.data.direction);
+          if (data.type === "uiux:nudge") {
+            const direction = String(data.direction);
             if (
               ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(
                 direction,
               )
             )
-              nudgeElement(target, direction, event.data.fast ? 8 : 1);
+              nudgeElement(target, direction, data.fast ? 8 : 1);
             return;
           }
-          if (event.data.type === "uiux:move") {
-            const dx = Math.round(Number(event.data.dx));
-            const dy = Math.round(Number(event.data.dy));
+          if (data.type === "uiux:move") {
+            const dx = Math.round(Number(data.dx));
+            const dy = Math.round(Number(data.dy));
             if (
               Number.isFinite(dx) &&
               Number.isFinite(dy) &&
@@ -1327,28 +1300,32 @@ export default function App() {
               Math.abs(dy) <= 2000 &&
               (dx || dy)
             ) {
-              localDragRef.current = true;
-              moveElementByDelta(target, dx, dy);
+              placing = true;
+              moveOnCanvas(target, dx, dy);
             }
             return;
           }
-          if (event.data.type === "uiux:delete") {
+          if (data.type === "uiux:delete") {
             removeSelectedElement(target);
             return;
           }
-          if (event.data.type === "uiux:drop") {
+          if (data.type === "uiux:drop") {
             if (!target.operations.includes("insert")) {
               setSelectionWarning(t("simpleDropError"));
               return;
             }
             const component = report?.components.find(
-              (candidate) => candidate.id === event.data.componentId,
+              (candidate) => candidate.id === data.componentId,
             );
             if (component) stageDroppedComponent(target, component);
-            else if (typeof event.data.tag === "string" && event.data.tag)
-              stageDroppedElement(target, event.data.tag);
+            else if (typeof data.tag === "string" && data.tag)
+              stageDroppedElement(target, data.tag);
           }
         }
+      }
+      } finally {
+        // A drop that cannot be applied returns to its saved place.
+        if (data?.type === "uiux:move" && !placing) cancelPlacement();
       }
     };
     window.addEventListener("message", handler);
@@ -1364,6 +1341,9 @@ export default function App() {
     draftOpen,
     draftCount,
     busy,
+    activeTabId,
+    previewState,
+    canvasScale,
   ]);
   useEffect(() => {
     sendMode();
@@ -1554,7 +1534,7 @@ export default function App() {
   }, [selectedId, report?.analyzedAt]);
   useEffect(() => {
     sendCanvasSelection();
-  }, [selectedId, report?.analyzedAt, selectedIds.join("|"), preview]);
+  }, [selectedId, report?.analyzedAt, selectedIds.join("|"), preview, canvasScale]);
   useEffect(() => {
     const candidate = duplicateCandidates[0];
     if (!candidate) {
@@ -1653,13 +1633,12 @@ export default function App() {
       if (event.key === "Escape") {
         setSelectedId(null);
         setSelectedIds([]);
-        setSelectedRects({});
         previewSelections.current.clear();
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [mode, selectedId, selectedIds.length, report?.analyzedAt, busy, checkpoint, draftOpen, draftCount]);
+  }, [mode, selectedId, selectedIds.length, report?.analyzedAt, busy, checkpoint, draftOpen, draftCount, activeTabId]);
   useEffect(() => {
     if (!busy && (draftOpen ? draftCount > 0 : checkpoint) && pendingUndo.current) {
       pendingUndo.current = false;
@@ -1678,30 +1657,60 @@ export default function App() {
       sendCanvasSelection();
     }
   }
+  function postToCanvas(message: Record<string, unknown>) {
+    if (preview) frame.current?.contentWindow?.postMessage(message, new URL(preview.url).origin);
+  }
+  function cancelPlacement(token = 0) {
+    postToCanvas({ type: "uiux:place-cancel", token });
+  }
+  function componentUsages(element: JsxElement) {
+    return (report?.elements ?? []).filter(
+      (candidate) =>
+        candidate.componentId === element.ownerComponent &&
+        (!designTarget
+          ? candidate.parentId !== null && candidate.ownerComponent !== undefined
+          : candidate.ownerComponent === designTarget),
+    );
+  }
+  function singleUsage(element: JsxElement) {
+    if (!element.ownerComponent || element.ownerComponent === designTarget) return null;
+    const usages = componentUsages(element);
+    return usages.length === 1 ? usages[0]! : null;
+  }
+  /** Where an object is drawn in the open page. Components are found through what they render. */
+  function canvasItem(element: JsxElement): CanvasItem {
+    const position = previewSelections.current.get(element.id) ?? { elementId: element.id, instanceIndex: 0 };
+    const component = !/^[a-z]/.test(element.tag);
+    return {
+      elementId: renderedIds.current.toRendered(position.elementId),
+      instanceIndex: position.instanceIndex,
+      component,
+      roots: component && element.componentId
+        ? (report?.elements ?? [])
+            .filter((item) => item.ownerComponent === element.componentId && item.parentId === null)
+            .flatMap((item) => renderedIds.current.toRendered(item.id) ?? [])
+        : undefined,
+    };
+  }
   function sendCanvasSelection(readyToken?: number) {
     if (!preview || !frame.current) return;
     const sourceIds =
       selectedId && !selectedIds.includes(selectedId)
         ? [selectedId]
         : selectedIds;
-    const canMove = sourceIds.length > 0 && sourceIds.every((id) => {
-      const item = report?.elements.find((element) => element.id === id);
-      return !!item && ["EDITABLE", "LIMITED"].includes(item.editability) && item.operations.includes("style");
+    const items = sourceIds.flatMap((id) => report?.elements.find((element) => element.id === id) ?? []);
+    const movable = items.length === sourceIds.length && items.length > 0 && items.every((item) =>
+      ["EDITABLE", "LIMITED"].includes(item.editability) && item.operations.includes("style"));
+    const primary = items.find((item) => item.id === selectedId);
+    postToCanvas({
+      type: "uiux:select-many",
+      language,
+      scale: canvasScale,
+      selections: items.map((item) => ({ ...canvasItem(item), movable })),
+      primary: primary ? canvasItem(primary) : null,
+      readyToken,
+      scroll: readyToken === undefined ? undefined : [...(activeTabId && scrollPositions.current.get(activeTabId) || new Map<string, ScrollPosition>()).values()],
     });
-    const positionFor = (sourceId: string) => ({
-      ...(previewSelections.current.get(sourceId) || { elementId: sourceId, instanceIndex: 0 }),
-      movable: canMove,
-    });
-    frame.current.contentWindow?.postMessage(
-      {
-        type: "uiux:select-many",
-        language,
-        selections: sourceIds.map(positionFor),
-        primary: selectedId ? positionFor(selectedId) : null,
-        readyToken,
-      },
-      new URL(preview.url).origin,
-    );
   }
   async function openProject(projectPath = path) {
     await act(async () => {
@@ -1815,7 +1824,6 @@ export default function App() {
       if (operation === "remove") {
         setSelectedId(null);
         setSelectedIds([]);
-        setSelectedRects({});
         previewSelections.current.clear();
       }
       if (operation === "insert" && extra.insertComponent) {
@@ -1852,10 +1860,8 @@ export default function App() {
       setDraftOpen(true);
       setDraftCount(value.count);
       setDraftRedo(value.canRedo);
-      const keepLocal = localDragRef.current;
-      localDragRef.current = false;
-      setDraftPreviewStale(!keepLocal);
-      if (!keepLocal) scheduleDraftPreview();
+      setDraftPreviewStale(true);
+      scheduleDraftPreview();
     });
   }
   async function stage(
@@ -1899,6 +1905,8 @@ export default function App() {
           if (last) setUndoneChanges((undone) => [last, ...undone]);
           return entries.slice(0, -1);
         });
+        if (result.patch.file !== pageTabs.find((tab) => tab.id === activeTabId)?.file)
+          flash(t("undoneIn").replace("{file}", result.patch.file));
         scheduleDraftPreview();
       });
       return;
@@ -1933,14 +1941,17 @@ export default function App() {
         if (next) setChangeEntries((entries) => [...entries, next]);
         return undone.slice(1);
       });
-      scheduleDraftPreview();
+      if (result.patch.file !== pageTabs.find((tab) => tab.id === activeTabId)?.file)
+          flash(t("redoneIn").replace("{file}", result.patch.file));
+        scheduleDraftPreview();
     });
   }
   async function refreshDraftPreview() {
     if (navigatingTab.current) return;
     await act(async () => {
-      const result = await api<{ hot: boolean }>("draft/preview", {});
+      const result = await api<{ hot: boolean }>("draft/preview", { reload: localPlacement.current });
       if (navigatingTab.current) return;
+      if (result.hot) renderedIds.current.reset();
       setDraftPreviewStale(false);
       if (!result.hot && preview && frame.current && frameSrc) {
         const url = new URL(frameSrc);
@@ -2031,7 +2042,7 @@ export default function App() {
       const result = await api<DraftSummary & { analysis: AnalysisReport }>("draft/discard", { file });
       applyReport(result.analysis);
       applyDraftSummary(result);
-      setSelectedId(null); setSelectedIds([]); setSelectedRects({}); previewSelections.current.clear();
+      setSelectedId(null); setSelectedIds([]); previewSelections.current.clear();
       flash(t("discarded"));
       discarded = true;
     });
@@ -2277,7 +2288,6 @@ export default function App() {
     setSelectedId(first?.id || null);
     if (anchor !== undefined) {
       setSelectedIds([]);
-      setSelectedRects({});
       previewSelections.current.clear();
     }
     if (!first || first.id === selectedId && mode === "code") {
@@ -2339,45 +2349,6 @@ export default function App() {
     );
     return Number.isFinite(current) ? current : 0;
   }
-  function applyGroupedPosition(
-    group: JsxElement[],
-    property: "marginTop" | "marginLeft",
-    valueFor: (element: JsxElement) => string,
-  ) {
-    if (group.some((item) => !item.operations.includes("style"))) {
-      setError(t("positionLocked"));
-      return;
-    }
-    if (new Set(group.map((item) => item.source.file)).size > 1) {
-      setError(t("groupSameScreen"));
-      return;
-    }
-    const sharedGroup = group.some(isSharedImplementation);
-    void act(async () => {
-      const items = group.map((item) => {
-        const shared = isSharedImplementation(item);
-        return {
-          file: item.source.file,
-          elementId: item.id,
-          expectedHash: item.hash,
-          name: property,
-          value: valueFor(item),
-          scope: shared ? "shared" : "instance",
-          confirmScope: shared,
-        };
-      });
-      const result = await api<{ analysis: AnalysisReport; patch: SourcePatch; count: number; canRedo: boolean; files: string[] }>("draft/edit-group", {
-        items,
-      });
-      applyReport(result.analysis, result.patch);
-      setDraftFiles(result.files);
-      recordChange(result.patch, "selection", "move/align");
-      const keepLocal = localDragRef.current;
-      localDragRef.current = false;
-      setDraftOpen(true); setDraftCount(result.count); setDraftRedo(result.canRedo); setDraftPreviewStale(!keepLocal);
-      if (!keepLocal) scheduleDraftPreview();
-    });
-  }
   function applyStylePreset(preset: string) {
     if (busy) return;
     const targets = selectedIds.length > 1
@@ -2413,148 +2384,134 @@ export default function App() {
       applyReport(result.analysis, result.patch);
       setDraftFiles(result.files);
       recordChange(result.patch, "selection", "move/align");
-      const keepLocal = localDragRef.current;
-      localDragRef.current = false;
-      setDraftOpen(true); setDraftCount(result.count); setDraftRedo(result.canRedo); setDraftPreviewStale(!keepLocal);
-      if (!keepLocal) scheduleDraftPreview();
+      setDraftOpen(true); setDraftCount(result.count); setDraftRedo(result.canRedo); setDraftPreviewStale(true);
+      scheduleDraftPreview();
     });
   }
 
+  function requestPlacement(group: JsxElement[], request: PlacementRequest): Promise<Placement | null> {
+    if (!preview || preview.kind === "next" || previewState !== "ready" || !frame.current) return Promise.resolve(null);
+    const token = ++placementToken.current;
+    return new Promise((resolve) => {
+      const finish = (value: Placement | null) => {
+        window.clearTimeout(timer);
+        placementReply.current = null;
+        resolve(value);
+      };
+      const timer = window.setTimeout(() => {
+        cancelPlacement(token);
+        finish(null);
+      }, 3000);
+      placementReply.current = { token, resolve: finish };
+      postToCanvas({ type: "uiux:place", token, items: group.map(canvasItem), ...request });
+    });
+  }
+  /**
+   * Moves objects on the canvas first and saves exactly the margins that produced the
+   * visible result. Without a canvas the inline margin is the only known position.
+   */
+  async function placeElements(group: JsxElement[], request: PlacementRequest) {
+    const problem = group.some((item) => !item.operations.includes("style"))
+      ? "positionLocked"
+      : new Set(group.map((item) => item.source.file)).size > 1 ? "groupSameScreen" : null;
+    if (problem) {
+      cancelPlacement();
+      setError(t(problem));
+      return [];
+    }
+    let changes: { element: JsxElement; name: string; value: string }[] = [];
+    await act(async () => {
+      const placed = await requestPlacement(group, request);
+      const measured = placed && !placed.missing ? placed.items : undefined;
+      try {
+        if (measured) {
+          changes = group.flatMap((element, index) => (measured[index]?.changes ?? []).map((change) => ({ element, ...change })));
+          if (!changes.length && placed?.blocked) throw new Error(t("positionBlocked"));
+        } else {
+          if (request.align) throw new Error(t("selectOnCanvasForAlign"));
+          changes = group.flatMap((element) => [
+            ...(request.dx ? [{ element, name: "marginLeft", value: `${currentOffset(element, "marginLeft") + request.dx}px` }] : []),
+            ...(request.dy ? [{ element, name: "marginTop", value: `${currentOffset(element, "marginTop") + request.dy}px` }] : []),
+          ]);
+        }
+        if (!changes.length) return cancelPlacement(placed?.token);
+        const items = changes.map(({ element, name, value }) => {
+          const shared = isSharedImplementation(element);
+          return {
+            file: element.source.file,
+            elementId: element.id,
+            expectedHash: element.hash,
+            name,
+            value,
+            scope: shared ? "shared" : "instance",
+            confirmScope: shared,
+          };
+        });
+        const single = items.length === 1;
+        const result = await api<{ analysis: AnalysisReport; patch: SourcePatch; count: number; canRedo: boolean; files: string[] }>(
+          single ? "draft/edit" : "draft/edit-group",
+          single ? { ...items[0], operation: "style" } : { items },
+        );
+        const remap = createIdRemap(report?.elements ?? [], result.analysis.elements, result.patch);
+        applyReport(result.analysis, result.patch);
+        setDraftFiles(result.files);
+        recordChange(result.patch, group.length === 1 ? group[0]!.tag : "selection", group.length === 1 ? "style" : "move/align");
+        setDraftOpen(true); setDraftCount(result.count); setDraftRedo(result.canRedo);
+        if (measured) localPlacement.current = true;
+        // A component decides itself whether it uses the position, so render the draft and compare.
+        const components = measured ? group.flatMap((element, index) => {
+          const id = /^[a-z]/.test(element.tag) ? null : remap(element.id);
+          return id ? [{ id, left: measured[index]!.left, top: measured[index]!.top }] : [];
+        }) : [];
+        placementCheck.current = components.length ? components : null;
+        if (!measured || components.length) {
+          setDraftPreviewStale(true);
+          scheduleDraftPreview();
+        }
+      } catch (error) {
+        changes = [];
+        cancelPlacement(placed?.token);
+        throw error;
+      }
+    });
+    return changes;
+  }
+  const movedGroup = (element: JsxElement) =>
+    selectedIds.length > 1 && selectedIds.includes(element.id) ? selectedElements : [element];
   function nudgeElement(
     element: JsxElement,
     direction: string,
     step: number,
   ) {
     if (busy) return;
-    const group =
-      selectedIds.length > 1 && selectedIds.includes(element.id)
-        ? selectedElements
-        : [element];
+    const distance = direction === "ArrowUp" || direction === "ArrowLeft" ? -step : step;
     const vertical = direction === "ArrowUp" || direction === "ArrowDown";
-    const property = vertical ? "marginTop" : "marginLeft";
-    const sign =
-      direction === "ArrowUp" || direction === "ArrowLeft" ? -1 : 1;
-    const valueFor = (item: JsxElement) =>
-      `${currentOffset(item, property) + sign * step}px`;
-    const value = valueFor(element);
-    setStyleName(property);
-    setStyleValue(value);
-    if (group.length === 1) {
-      if (!element.operations.includes("style")) {
-        setError(t("positionLocked"));
-        return;
-      }
-      void editElement(element, "style", { name: property, value });
-      return;
-    }
-    applyGroupedPosition(group, property, valueFor);
-  }
-  function moveElementByDelta(element: JsxElement, dx: number, dy: number) {
-    if (busy) return;
-    const group =
-      selectedIds.length > 1 && selectedIds.includes(element.id)
-        ? selectedElements
-        : [element];
-    if (group.some((item) => !item.operations.includes("style"))) {
-      setError(t("positionLocked"));
-      return;
-    }
-    if (new Set(group.map((item) => item.source.file)).size > 1) {
-      setError(t("groupSameScreen"));
-      return;
-    }
-    const changes = group.flatMap((item) => [
-      ...(dx
-        ? [
-            {
-              element: item,
-              name: "marginLeft" as const,
-              value: `${currentOffset(item, "marginLeft") + dx}px`,
-            },
-          ]
-        : []),
-      ...(dy
-        ? [
-            {
-              element: item,
-              name: "marginTop" as const,
-              value: `${currentOffset(item, "marginTop") + dy}px`,
-            },
-          ]
-        : []),
-    ]);
-    if (changes.length === 1) {
-      const change = changes[0]!;
-      void editElement(change.element, "style", {
-        name: change.name,
-        value: change.value,
-      });
-      return;
-    }
-    const sharedGroup = group.some(isSharedImplementation);
-    void act(async () => {
-      const items = changes.map(({ element: item, name, value }) => {
-        const shared = isSharedImplementation(item);
-        return {
-          file: item.source.file,
-          elementId: item.id,
-          expectedHash: item.hash,
-          name,
-          value,
-          scope: shared ? ("shared" as const) : ("instance" as const),
-          confirmScope: shared,
-        };
-      });
-      const result = await api<{ analysis: AnalysisReport; patch: SourcePatch; count: number; canRedo: boolean; files: string[] }>("draft/edit-group", {
-        items,
-      });
-      applyReport(result.analysis, result.patch);
-      setDraftFiles(result.files);
-      recordChange(result.patch, "selection", "move/align");
-      const keepLocal = localDragRef.current;
-      localDragRef.current = false;
-      setDraftOpen(true); setDraftCount(result.count); setDraftRedo(result.canRedo); setDraftPreviewStale(!keepLocal);
-      if (!keepLocal) scheduleDraftPreview();
+    void placeElements(movedGroup(element), vertical ? { dy: distance } : { dx: distance }).then((changes) => {
+      const own = changes.find((change) => change.element.id === element.id);
+      if (!own) return;
+      setStyleName(own.name);
+      setStyleValue(own.value);
     });
   }
+  function moveOnCanvas(element: JsxElement, dx: number, dy: number) {
+    const group = movedGroup(element);
+    // The dropped object stays where it is until the running action ends.
+    if (busy) pendingMove.current = { ids: group.map((item) => item.id), dx, dy };
+    else void placeElements(group, { dx, dy });
+  }
+  useEffect(() => {
+    const move = pendingMove.current;
+    if (busy || !move) return;
+    pendingMove.current = null;
+    const group = move.ids.flatMap((id) => elementById.get(id) ?? []);
+    if (group.length) void placeElements(group, { dx: move.dx, dy: move.dy });
+    else cancelPlacement();
+  }, [busy]);
   function alignSelected(
     alignment: "top" | "bottom" | "left" | "right",
   ) {
     if (busy || selectedElements.length < 2) return;
-    const measured = selectedElements.map((element) => ({
-      element,
-      rect: selectedRects[element.id],
-    }));
-    if (measured.some((item) => !item.rect)) {
-      setError(t("selectOnCanvasForAlign"));
-      return;
-    }
-    const vertical = alignment === "top" || alignment === "bottom";
-    const property = vertical ? "marginTop" : "marginLeft";
-    const edges = measured.map(({ rect }) =>
-      alignment === "top"
-        ? rect!.top
-        : alignment === "bottom"
-          ? rect!.top + rect!.height
-          : alignment === "left"
-            ? rect!.left
-            : rect!.left + rect!.width,
-    );
-    const targetEdge =
-      alignment === "top" || alignment === "left"
-        ? Math.min(...edges)
-        : Math.max(...edges);
-    const values = new Map(
-      measured.map(({ element }, index) => [
-        element.id,
-        `${currentOffset(element, property) + targetEdge - edges[index]!}px`,
-      ]),
-    );
-    applyGroupedPosition(
-      selectedElements,
-      property,
-      (element) => values.get(element.id)!,
-    );
+    void placeElements(selectedElements, { align: alignment });
   }
   function dropPaletteOnCanvas(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
@@ -2596,6 +2553,7 @@ export default function App() {
         return;
       }
       setPageTabs((tabs) => tabs.filter((tab) => tab.id !== clean.id));
+      flash(t("tabReplaced").replace("{name}", clean.name));
     }
     const tab: PageTab = {
       id: `design:${component.id}`,
@@ -2605,7 +2563,7 @@ export default function App() {
       selectedId: elementsByOwner.get(component.id)?.[0]?.id ?? null,
       selectedIds: [],
       inspectorTab: "props",
-      zoom: 100,
+      zoom: 0,
       kind: "design",
       componentId: component.id,
     };
@@ -5119,22 +5077,31 @@ export default function App() {
                     aria-label={t("viewport")}
                     onChange={(e) => setViewport(e.target.value)}
                   >
-                    <option value="desktop">{t("desktop")}</option>
+                    <option value="desktop">{t("desktop")} · 1280</option>
                     <option value="tablet">{t("tablet")} · 768</option>
                     <option value="mobile">{t("mobile")} · 390</option>
+                    <option value="panel">{t("panelWidth")}</option>
                   </select>
                   <span className="toolbar-line" />
                   <button
                     className="mini-button"
-                    onClick={() => setZoom(Math.max(40, zoom - 10))}
+                    onClick={() => setZoom(Math.max(20, Math.ceil(zoomPercent / 10) * 10 - 10))}
                     aria-label="Zoom out"
                   >
                     −
                   </button>
-                  <span className="zoom-label">{zoom}%</span>
+                  <button
+                    className="zoom-label"
+                    onClick={() => setZoom(0)}
+                    aria-pressed={zoom === 0}
+                    aria-label={`${t("zoomFit")} · ${zoomPercent}%`}
+                    title={t("zoomFit")}
+                  >
+                    {zoomPercent}%
+                  </button>
                   <button
                     className="mini-button"
-                    onClick={() => setZoom(Math.min(150, zoom + 10))}
+                    onClick={() => setZoom(Math.min(150, Math.floor(zoomPercent / 10) * 10 + 10))}
                     aria-label="Zoom in"
                   >
                     +
@@ -5272,7 +5239,11 @@ export default function App() {
                     sendBoardProps(props);
                   }} />
               )}
+              {preview?.stylesIncomplete && mode === "design" && (
+                <p className="canvas-fidelity" role="note">{t("stylesIncomplete")}</p>
+              )}
               <div
+                ref={measureCanvas}
                 className={`canvas-area ${mode === "code" ? "code-area" : ""}`}
               >
                 {mode === "code" ? (
@@ -5297,20 +5268,7 @@ export default function App() {
                     <pre ref={codeSource}>{codeSearchOpen && codeMatches.length ? <>{codeMatches.map((start, index) => <span key={start}>{source.slice(index ? codeMatches[index - 1] + codeSearch.length : 0, start)}<mark data-current-match={index === codeMatch}>{source.slice(start, start + codeSearch.length)}</mark></span>)}{source.slice(codeMatches[codeMatches.length - 1] + codeSearch.length)}</> : activeCodeLine ? <>{source.slice(0, activeCodeLine.start)}<span className="source-anchor" data-source-anchor>{source.slice(activeCodeLine.start, activeCodeLine.end)}</span>{source.slice(activeCodeLine.end)}</> : source || t("selectHint")}</pre>
                   </div>
                 ) : preview && (nav !== "boards" || isDemo) ? (
-                  <div
-                    className={`frame-shell ${viewport}`}
-                    aria-busy={previewState === "starting"}
-                    style={{
-                      width:
-                        viewport === "mobile"
-                          ? 390
-                          : viewport === "tablet"
-                            ? 768
-                            : "100%",
-                      transform: `scale(${zoom / 100})`,
-                      transformOrigin: "top center",
-                    }}
-                  >
+                  <div className="frame-stage" style={canvasSize.width ? { width: pageWidth * canvasScale, height: canvasSize.height } : undefined}>
                     {previewState === "starting" && <div className="canvas-loading" role="status">{t("working")}</div>}
                     {draggingPalette && (
                       <div
@@ -5330,14 +5288,20 @@ export default function App() {
                         </span>
                       </div>
                     )}
-                    <iframe
-                      ref={frame}
-                      src={frameSrc}
-                      style={{ visibility: tabSwitching || previewState === "starting" ? "hidden" : undefined, pointerEvents: draftOpen && draftPreviewStale ? "none" : undefined }}
-                      title={t("preview")}
-                      onLoad={sendMode}
-                      sandbox="allow-scripts allow-forms allow-same-origin allow-modals allow-downloads"
-                    />
+                    <div
+                      className={`frame-shell ${viewport}`}
+                      aria-busy={previewState === "starting"}
+                      style={canvasSize.width ? { width: pageWidth, height: pageHeight, transform: `scale(${canvasScale})` } : undefined}
+                    >
+                      <iframe
+                        ref={frame}
+                        src={frameSrc}
+                        style={{ visibility: tabSwitching || previewState === "starting" ? "hidden" : undefined, pointerEvents: draftOpen && draftPreviewStale ? "none" : undefined }}
+                        title={t("preview")}
+                        onLoad={sendMode}
+                        sandbox="allow-scripts allow-forms allow-same-origin allow-modals allow-downloads"
+                      />
+                    </div>
                   </div>
                 ) : (
                   <div className="canvas-empty">
@@ -5387,12 +5351,7 @@ export default function App() {
                     : report.name}
                 </span>
                 <span className="canvas-dimensions">
-                  {viewport === "mobile"
-                    ? "390"
-                    : viewport === "tablet"
-                      ? "768"
-                      : "Auto"}{" "}
-                  × {t("viewport")}
+                  {Math.round(pageWidth)} × {Math.round(pageHeight)} px · {zoomPercent}%
                 </span>
               </div>
             </section>

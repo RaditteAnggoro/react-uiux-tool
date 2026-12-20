@@ -178,6 +178,9 @@ export async function startStudio(options: StudioOptions = {}) {
     async refreshStylesheet(file: string) {
       return (await previewImpl?.refreshStylesheet(file)) ?? false;
     },
+    syncDraft(sources: ReadonlyMap<string, string>) {
+      previewImpl?.syncDraft(sources);
+    },
     async draftOverlay(sources: ReadonlyMap<string, string>, allowHot = false) {
       return (await previewImpl?.draftOverlay(sources, allowHot)) ?? false;
     },
@@ -616,6 +619,7 @@ export async function startStudio(options: StudioOptions = {}) {
               ? await next.edit(data as any)
               : await next.editGroup(Array.isArray(data.items) ? data.items as any : []);
             draft = next;
+            preview.syncDraft(next.sources);
             await persistDraft();
             json(res, 200, { ...result, count: next.count, canRedo: next.canRedo, files: [...next.sources.keys()] });
             return;
@@ -625,6 +629,7 @@ export async function startStudio(options: StudioOptions = {}) {
             if (!draft) throw new Error("No draft is open.");
             const patch = url.pathname.endsWith("undo") ? draft.undoChange : draft.redoChange;
             const analysis = url.pathname.endsWith("undo") ? await draft.undo() : await draft.redo();
+            preview.syncDraft(draft.sources);
             await persistDraft();
             json(res, 200, { analysis, patch, count: draft.count, canRedo: draft.canRedo, files: [...draft.sources.keys()] });
             return;
@@ -656,7 +661,7 @@ export async function startStudio(options: StudioOptions = {}) {
           }
           case "/api/draft/preview": {
             if (!draft) throw new Error("No draft is open.");
-            const hot = await preview.draftOverlay(draft.sources, true);
+            const hot = await preview.draftOverlay(draft.sources, data.reload !== true);
             json(res, 200, { ok: true, hot });
             return;
           }

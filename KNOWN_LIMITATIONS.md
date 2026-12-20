@@ -27,6 +27,11 @@ must not be represented as complete compatibility with arbitrary React/Next.js.
 - Plain CSS/CSS Modules starters build. Tailwind v4 starters install/build with their
   actual plugin; the internal preview does not load that project plugin. Do not
   infer full Tailwind utility-generation fidelity from the starter's plain CSS.
+  The canvas shows a notice for projects that use Tailwind or PostCSS.
+- Canvas movement is saved as margins measured in the open page at the chosen canvas
+  width; other widths can lay out differently. A component that ignores `style` returns
+  to its place with a warning. In-application menus and tabs cannot be operated in Design;
+  open the screen component from the tree instead.
 - React/React DOM may be supplied by the tool for an uninstalled generated/demo
   project. This convenience preview does not replace standalone dependency setup.
 - Windows/Linux configuration exists, but a macOS development run does not prove

@@ -245,7 +245,7 @@ export const en = {
   finePositionHint:
     "Drag the selected object directly, or use an arrow for 1 px. Hold Ctrl/Command with an arrow for 8 px. The change goes to the draft.",
   multiSelectHint:
-    "Hold Ctrl/Command and click objects on the picture to select more than one.",
+    "Hold Ctrl/Command or Shift and click objects on the picture to select more than one.",
   selectedCount: "objects selected",
   groupMoved: "Selected objects moved together in the draft.",
   groupSameScreen: "Choose objects from the same screen to move them together.",
@@ -255,6 +255,17 @@ export const en = {
   alignRight: "Align right",
   selectOnCanvasForAlign:
     "Select every object directly on the picture so their visible positions can be aligned.",
+  positionBlocked:
+    "The page layout keeps this object in place, so it was returned to its saved position.",
+  componentIgnoresPosition:
+    "This component does not use the new position. The canvas shows the real result; undo the change or move an object inside the component.",
+  stylesIncomplete:
+    "This project uses Tailwind or PostCSS. Those styles are not compiled in this preview, so the canvas differs from your running application.",
+  tabReplaced: "{name} was closed to make room. Up to 3 tabs stay open.",
+  undoneIn: "Undone in {file}",
+  redoneIn: "Redone in {file}",
+  panelWidth: "Panel width",
+  zoomFit: "Fit to canvas",
   positionLocked:
     "This item is controlled by application code, so its position cannot be changed safely here.",
   valueLockedTitle: "Why this value cannot be changed",
@@ -851,7 +862,7 @@ export const id: Record<Key, string> = {
   finePositionHint:
     "Tarik langsung objek yang dipilih, atau tekan panah untuk bergerak 1 px. Tahan Ctrl/Command + panah untuk bergerak 8 px. Perubahan masuk ke draft.",
   multiSelectHint:
-    "Tahan Ctrl/Command lalu klik beberapa objek pada gambar untuk memilih lebih dari satu.",
+    "Tahan Ctrl/Command atau Shift lalu klik beberapa objek pada gambar untuk memilih lebih dari satu.",
   selectedCount: "objek terpilih",
   groupMoved: "Semua objek terpilih dipindahkan bersama di draft.",
   groupSameScreen: "Pilih objek dari layar yang sama agar dapat dipindahkan bersama.",
@@ -861,6 +872,17 @@ export const id: Record<Key, string> = {
   alignRight: "Ratakan kanan",
   selectOnCanvasForAlign:
     "Pilih setiap objek langsung pada gambar agar posisi tampilannya dapat diratakan.",
+  positionBlocked:
+    "Tata letak halaman menahan objek ini, jadi posisinya dikembalikan seperti yang tersimpan.",
+  componentIgnoresPosition:
+    "Component ini tidak memakai posisi baru. Canvas menampilkan hasil sebenarnya; urungkan perubahan atau geser objek di dalam component.",
+  stylesIncomplete:
+    "Project ini memakai Tailwind atau PostCSS. Style itu belum dikompilasi di preview ini, jadi canvas berbeda dari aplikasi yang berjalan.",
+  tabReplaced: "{name} ditutup supaya tab baru muat. Maksimal 3 tab terbuka.",
+  undoneIn: "Diurungkan di {file}",
+  redoneIn: "Diulangi di {file}",
+  panelWidth: "Lebar panel",
+  zoomFit: "Paskan ke canvas",
   positionLocked:
     "Bagian ini dikendalikan kode aplikasi sehingga posisinya belum aman untuk diubah di sini.",
   valueLockedTitle: "Mengapa nilai ini tidak bisa diubah",

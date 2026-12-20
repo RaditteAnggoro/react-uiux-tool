@@ -225,6 +225,8 @@ external edit, lakukan re-analysis. Patch lama tidak boleh menimpa source yang b
   **Simpan & tutup / Buang & tutup / Tetap**.
 - Klik label, input, atau ikon di dalam kontrol compound seperti `Form.Field` memilih
   logical owner, bukan hanya input dalam. Inspector menampilkan path source-nya.
+- **Desktop** dirender pada lebar 1280 px lalu diskalakan agar pas; klik persentase zoom
+  untuk memaskan lagi. **Lebar panel** memakai ruang yang ada. **Shift+click** juga menambah objek.
 - **⌘+click** di macOS atau **Ctrl+click** di Windows/Linux menambah/menghapus objek
   logis dari seleksi. Satu drag atau nudge keyboard untuk multi-selection dicatat sebagai
   satu langkah draft. Align dinonaktifkan bila geometri tidak bisa diukur.

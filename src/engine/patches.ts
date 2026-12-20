@@ -1088,8 +1088,9 @@ export async function createMultiStylePatch(
     confirmScope?: boolean;
   }>,
 ): Promise<SourcePatch> {
-  if (requests.length < 2 || requests.length > 50)
-    fail("Choose between two and fifty items to move together.");
+  // Two properties (horizontal and vertical) for up to 100 objects.
+  if (requests.length < 2 || requests.length > 200)
+    fail("Choose between 2 and 100 objects to change together.");
   const file = requests[0]!.file;
   if (requests.some((request) => request.file !== file))
     fail("Grouped positioning is limited to items in the same source file.");
