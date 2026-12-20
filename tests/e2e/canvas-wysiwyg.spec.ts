@@ -213,6 +213,7 @@ test("several menu screens keep their draft, selection and reading position", as
   const reading = await scroll();
   expect(reading).toBeGreaterThan(0);
   await openScreen(page, frame, "DM01");
+  expect(await scroll()).toBe(0);
   await drag(page, frame.locator(".row2"), 30, 0);
   await show("LN01");
   near(await place(frame.locator(".row1")), dropped);
