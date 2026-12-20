@@ -441,7 +441,7 @@ export const en = {
   guideAnalysisRuntime:
     "Conventional client-side Vite/React preview is supported; custom plugins, environment injection, SSR, and authentication may require manual setup.",
   guideAnalysisNext:
-    "Next.js App/Pages projects can be read from source, but a working Next preview is not included yet.",
+    "For Next.js App/Pages projects, Start Next.js runtime runs the installed project locally from saved source. Visual selection and draft previews work only in the Vite editor.",
   guidePreviewTitle: "Inspect the rendered interface",
   guidePreviewBody:
     "Start a trusted local preview and select an object on the picture. A separate component Design uses an empty local response; App preview runs the application itself and can contact real systems.",
@@ -1057,7 +1057,7 @@ export const id: Record<Key, string> = {
   guideAnalysisRuntime:
     "Preview Vite/React client-side konvensional didukung; plugin khusus, environment injection, SSR, dan authentication mungkin memerlukan setup manual.",
   guideAnalysisNext:
-    "Project Next.js App/Pages dapat dibaca dari source, tetapi preview Next yang berjalan belum tersedia.",
+    "Untuk project Next.js App/Pages, Mulai runtime Next.js menjalankan project terinstal secara lokal dari source yang tersimpan. Seleksi visual dan pratinjau draft hanya tersedia di editor Vite.",
   guidePreviewTitle: "Periksa tampilan yang dirender",
   guidePreviewBody:
     "Jalankan preview lokal tepercaya dan pilih objek pada gambar. Design component terpisah memakai jawaban lokal kosong; Preview aplikasi menjalankan aplikasi sebenarnya dan dapat mengakses sistem nyata.",
