@@ -95,17 +95,28 @@ export function bridgeSource(parentOrigin: string): string {
       }
       return best;
     };
+    // A host element is edited as itself. A component usage is edited through the element it renders.
+    let hosts=new Map(), canvasScale=1;
+    const hostOf=el=>hosts.get(el)||el;
+    const resolveHost=(item,el=findPosition(item))=>{
+      if(!el||!item.component)return el;
+      const roots=Array.isArray(item.roots)?item.roots:[];
+      for(let node=el;node;node=node.parentElement)if(roots.includes(node.getAttribute('data-uiux-id')))return node;
+      return visualGroup(el);
+    };
     const attach = () => { if (!outline.parentNode) document.documentElement.append(outline);if(!hoverOutline.parentNode)document.documentElement.append(hoverOutline); };
     const show = el => {
       attach();
       if (!el || mode !== 'design') { outline.style.display='none'; return; }
-      const r=visualGroup(el).getBoundingClientRect();
-      const roomAbove=r.top>=26;
+      const r=hostOf(el).getBoundingClientRect();
+      const labelRoom=26/canvasScale,roomAbove=r.top>=labelRoom;
+      selectionLabel.style.transform=canvasScale<1?'scale('+1/canvasScale+')':'';
+      selectionLabel.style.transformOrigin=roomAbove?'left bottom':'left top';
       selectionLabel.style.top=roomAbove?'-24px':'calc(100% + 3px)';
-      selectionLabel.style.visibility=roomAbove||r.bottom+26<=innerHeight?'visible':'hidden';
+      selectionLabel.style.visibility=roomAbove||r.bottom+labelRoom<=innerHeight?'visible':'hidden';
       Object.assign(outline.style,{display:'block',left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'});
     };
-    const showHover = el => {attach();hovered=el;if(!el||el===selected||mode!=='design'){hoverOutline.style.display='none';return;}const r=visualGroup(el).getBoundingClientRect();Object.assign(hoverOutline.style,{display:'block',left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'});};
+    const showHover = el => {attach();hovered=el;if(!el||el===selected||mode!=='design'){hoverOutline.style.display='none';return;}const r=hostOf(el).getBoundingClientRect();Object.assign(hoverOutline.style,{display:'block',left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'});};
     let multiOutlines=[];
     const showMany = () => {
       multiOutlines.forEach(item=>item.remove());multiOutlines=[];
@@ -113,7 +124,7 @@ export function bridgeSource(parentOrigin: string): string {
       selectedMany.filter(el=>el&&el!==selected).forEach(el=>{
         const marker=document.createElement('div');
         marker.setAttribute('aria-hidden','true');
-        const r=visualGroup(el).getBoundingClientRect();
+        const r=hostOf(el).getBoundingClientRect();
         marker.dataset.uiuxSelection='additional';
         Object.assign(marker.style,{position:'fixed',pointerEvents:'none',zIndex:'2147483646',border:'2px dashed #8B5CF6',borderRadius:'3px',background:'rgba(139,92,246,.06)',boxSizing:'border-box',left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'});
         document.documentElement.append(marker);multiOutlines.push(marker);
@@ -172,17 +183,134 @@ export function bridgeSource(parentOrigin: string): string {
     };
     const beginDrag = (event,el) => {
       if(!el||event.button!==0)return;
-      const additive=event.ctrlKey||event.metaKey;
+      const additive=event.ctrlKey||event.metaKey||event.shiftKey;
       const keepGroup=!additive&&selectedMany.length>1&&selectedMany.includes(el);
       if(additive)choose(el,true);
       else if(!keepGroup)choose(el,false);
       else {selected=el;show(selected);showMany();}
-      const items=(selectedMany.includes(el)?selectedMany:[el]).filter(Boolean).map(item=>{const dragEl=visualGroup(item);return {el:dragEl,transform:dragEl.style.transform,transition:dragEl.style.transition};});
-      dragState={pointerId:event.pointerId,x:event.clientX,y:event.clientY,items,moved:false,keepGroup,target:el};
+      if(pendingMove)return;
+      dragState={pointerId:event.pointerId,x:event.clientX,y:event.clientY,items:[],moved:false,keepGroup,target:el};
+    };
+    // Resolved at the first movement, when Studio has confirmed which objects the selection edits.
+    const dragItems = target => {
+      const elements=[...new Set((selectedMany.includes(target)?selectedMany:[target]).filter(Boolean).map(hostOf))];
+      return elements.filter(el=>!elements.some(other=>other!==el&&other.contains(el)))
+        .map(el=>({el,transform:el.style.transform,transition:el.style.transition}));
     };
     const restoreDrag = state => state.items.forEach(item=>{
       item.el.style.transform=item.transform;item.el.style.transition=item.transition;
     });
+    // After a drop the object keeps its dragged look until Studio places or cancels it.
+    let pendingMove=null, lastPlacement=null;
+    const settleMove = () => {
+      if(!pendingMove)return;
+      clearTimeout(pendingMove.timer);restoreDrag(pendingMove);pendingMove=null;
+    };
+    const pageEdges = el => {
+      const r=el.getBoundingClientRect();
+      return {left:r.left+scrollX,right:r.right+scrollX,top:r.top+scrollY,bottom:r.bottom+scrollY};
+    };
+    const undoPlacement = token => {
+      if(!lastPlacement||lastPlacement.token!==token)return;
+      for(const item of lastPlacement.undo.reverse()){
+        if(item.value)item.el.style.setProperty(item.name,item.value,item.priority);else item.el.style.removeProperty(item.name);
+      }
+      lastPlacement=null;
+    };
+    // Moves objects with the margins that will be saved, and measures the result, so the
+    // canvas shows the saved layout rather than an estimate of it.
+    const placeObjects = data => {
+      settleMove();
+      const entries=(Array.isArray(data.items)?data.items:[]).map((item,index)=>{
+        const host=resolveHost(item);
+        if(!host)return null;
+        const copies=item.component?[]:Array.from(document.querySelectorAll('[data-uiux-id]')).filter(el=>el.getAttribute('data-uiux-id')===item.elementId);
+        return {index,host,copies:copies.length?copies:[host],start:pageEdges(host),goals:[],changes:new Map()};
+      });
+      if(!entries.length||entries.includes(null)){parent.postMessage({type:'uiux:placed',token:data.token,missing:true},parentOrigin);return;}
+      if(['left','right','top','bottom'].includes(data.align)){
+        const edges=entries.map(entry=>entry.start[data.align]);
+        const line=data.align==='left'||data.align==='top'?Math.min(...edges):Math.max(...edges);
+        entries.forEach(entry=>entry.goals.push({edge:data.align,at:line}));
+      } else entries.forEach(entry=>{
+        if(data.dx)entry.goals.push({edge:'left',at:entry.start.left+data.dx});
+        if(data.dy)entry.goals.push({edge:'top',at:entry.start.top+data.dy});
+      });
+      const still=document.createElement('style');
+      still.textContent='*,*::before,*::after{transition:none!important}';
+      document.head.append(still);
+      const undo=[];
+      const write=(entry,name,value)=>entry.copies.forEach(el=>{
+        if(!undo.some(item=>item.el===el&&item.name===name))undo.push({el,name,value:el.style.getPropertyValue(name),priority:el.style.getPropertyPriority(name)});
+        if(value)el.style.setProperty(name,value);else el.style.removeProperty(name);
+      });
+      const px=value=>Math.round(value*100)/100+'px';
+      const adjust=(entry,goal)=>{
+        const at=()=>pageEdges(entry.host)[goal.edge];
+        const error=goal.at-at();
+        if(Math.abs(error)<.3)return false;
+        const pairs=goal.edge==='left'||goal.edge==='right'?[['margin-left',1],['margin-right',-1]]:[['margin-top',1],['margin-bottom',-1]];
+        for(const [name,sign] of pairs){
+          const previous=entry.host.style.getPropertyValue(name);
+          const base=parseFloat(getComputedStyle(entry.host).getPropertyValue(name))||0,from=at();
+          write(entry,name,px(base+sign*error));
+          const moved=at()-from;
+          if(moved/error>.05&&Math.abs(moved-error)>=.05)write(entry,name,px(base+sign*error*error/moved));
+          if(Math.abs(goal.at-at())<Math.abs(error)*.9){entry.changes.set(name,entry.host.style.getPropertyValue(name));return true;}
+          write(entry,name,previous);
+        }
+        return false;
+      };
+      // Document order: moving one object can already carry the following or nested ones.
+      const ordered=[...entries].sort((a,b)=>a.host===b.host?0:a.host.compareDocumentPosition(b.host)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
+      for(let pass=0;pass<6;pass+=1){
+        let changed=false;
+        for(const entry of ordered)for(const goal of entry.goals)changed=adjust(entry,goal)||changed;
+        if(!changed)break;
+      }
+      document.documentElement.getBoundingClientRect();
+      still.remove();
+      lastPlacement={token:data.token,undo};
+      show(selected);showMany();
+      const names={'margin-left':'marginLeft','margin-right':'marginRight','margin-top':'marginTop','margin-bottom':'marginBottom'};
+      parent.postMessage({type:'uiux:placed',token:data.token,missing:false,
+        blocked:entries.some(entry=>entry.goals.some(goal=>Math.abs(goal.at-pageEdges(entry.host)[goal.edge])>1)),
+        items:entries.map(entry=>{const end=pageEdges(entry.host);return {left:end.left,top:end.top,changes:[...entry.changes].map(([name,value])=>({name:names[name],value}))};})},parentOrigin);
+    };
+    // Keep the reading position across preview reloads. Positions are reported only after the
+    // previous ones were restored, so a short, still-loading page cannot overwrite them.
+    let reportScroll=false,scrollQueue=new Set();
+    const positionOf = el => {
+      const elementId=el.getAttribute?.('data-uiux-id');
+      return elementId?{elementId,instanceIndex:Array.from(document.querySelectorAll('[data-uiux-id]')).filter(item=>item.getAttribute('data-uiux-id')===elementId).indexOf(el)}:null;
+    };
+    window.addEventListener('scroll',event=>{
+      if(!reportScroll)return;
+      if(!scrollQueue.size)requestAnimationFrame(()=>{
+        const queue=scrollQueue;scrollQueue=new Set();
+        queue.forEach(target=>{
+          const page=target===document,el=page?document.scrollingElement:target,position=page?{elementId:null,instanceIndex:0}:positionOf(target);
+          if(el&&position)parent.postMessage({type:'uiux:scroll',...position,left:el.scrollLeft,top:el.scrollTop},parentOrigin);
+        });
+      });
+      scrollQueue.add(event.target);
+    },true);
+    const restoreScroll = items => {
+      const until=performance.now()+1500;
+      let stopped=false;
+      const stop=()=>{stopped=true;};
+      ['wheel','pointerdown','keydown'].forEach(type=>window.addEventListener(type,stop,{capture:true,once:true}));
+      const step=()=>{
+        const waiting=!stopped&&items.filter(item=>{
+          const el=item.elementId===null?document.scrollingElement:findPosition(item);
+          if(!el)return true;
+          el.scrollTo({left:item.left,top:item.top,behavior:'instant'});
+          return Math.abs(el.scrollTop-item.top)>1||Math.abs(el.scrollLeft-item.left)>1;
+        }).length>0;
+        if(waiting&&performance.now()<until)requestAnimationFrame(step);else requestAnimationFrame(()=>{reportScroll=true;});
+      };
+      step();
+    };
     const cancelGesture = pointerId => {
       if(marquee && (pointerId===undefined || marquee.pointerId===pointerId)){
         marquee.box.remove();marquee=null;
@@ -215,7 +343,8 @@ export function bridgeSource(parentOrigin: string): string {
       if(!dragState||dragState.pointerId!==event.pointerId)return;
       const dx=Math.round(event.clientX-dragState.x),dy=Math.round(event.clientY-dragState.y);
       if(!dragState.moved&&Math.abs(dx)+Math.abs(dy)<4)return;
-      event.preventDefault();event.stopImmediatePropagation();dragState.moved=true;
+      event.preventDefault();event.stopImmediatePropagation();
+      if(!dragState.moved){dragState.items=dragItems(dragState.target);dragState.moved=true;}
       dragState.items.forEach(item=>{item.el.style.transition='none';item.el.style.transform=(item.transform?item.transform+' ':'')+'translate('+dx+'px,'+dy+'px)';});
       show(selected);showMany();
     },true);
@@ -228,6 +357,7 @@ export function bridgeSource(parentOrigin: string): string {
       show(selected);showMany();
       if(state.moved&&(dx||dy)){
         event.preventDefault();event.stopImmediatePropagation();
+        pendingMove={...state,timer:setTimeout(settleMove,15000)};
         parent.postMessage({type:'uiux:move',...sourcePosition(state.target),dx,dy},parentOrigin);
       } else if(state.keepGroup) choose(state.target,false);
     },true);
@@ -287,12 +417,25 @@ export function bridgeSource(parentOrigin: string): string {
     window.addEventListener('message',event=>{
       if(event.origin!==parentOrigin||event.source!==parent)return;
       if(event.data?.type==='uiux:mode'){const next=event.data.mode==='interact'?'interact':'design';if(next!==mode)cancelGesture();mode=next;show(selected);showMany();showHover(null);updateCursors();}
+      if(event.data?.type==='uiux:place')placeObjects(event.data);
+      if(event.data?.type==='uiux:place-cancel'){settleMove();undoPlacement(event.data.token);show(selected);showMany();}
+      if(event.data?.type==='uiux:verify')requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        const missed=(Array.isArray(event.data.items)?event.data.items:[]).some(item=>{
+          const host=resolveHost(item);if(!host)return false;
+          const end=pageEdges(host);return Math.abs(end.left-item.left)>2||Math.abs(end.top-item.top)>2;
+        });
+        parent.postMessage({type:'uiux:verified',missed},parentOrigin);
+      }));
       if(event.data?.type==='uiux:select'){selected=findPosition(event.data);selectedMany=selected?[selected]:[];show(selected);showMany();}
       if(event.data?.type==='uiux:select-many'){
         selectionLabel.textContent=event.data.language==='id'?'✓ DIPILIH':'✓ SELECTED';
         selectedMany=(Array.isArray(event.data.selections)?event.data.selections:[]).map(findPosition).filter(Boolean);
-        selected=findPosition(event.data.primary)||selectedMany.at(-1)||null;show(selected);showMany();
+        selected=findPosition(event.data.primary)||selectedMany.at(-1)||null;
+        hosts=new Map((Array.isArray(event.data.selections)?event.data.selections:[]).flatMap(item=>{const el=findPosition(item);return el?[[el,resolveHost(item,el)]]:[];}));
+        const scale=Number(event.data.scale);canvasScale=scale>0?scale:1;
+        show(selected);showMany();
         movablePositions=(Array.isArray(event.data.selections)?event.data.selections:[]).filter(value=>value?.movable===true);updateCursors();
+        if(Array.isArray(event.data.scroll))restoreScroll(event.data.scroll);
         if(Number.isSafeInteger(event.data.readyToken))parent.postMessage({type:'uiux:selection-applied',token:event.data.readyToken},parentOrigin);
       }
     });
@@ -349,6 +492,8 @@ export class ProjectPreview {
   private server: ViteDevServer | null = null;
   private patch: SourcePatch | null = null;
   private draftSources = new Map<string, string>();
+  /** Draft content the open page was last told to render. */
+  private renderedSources = new Map<string, string>();
   private cacheDirectory: string | null = null;
   private root = "";
   private report: AnalysisReport | null = null;
@@ -696,15 +841,27 @@ render();`;
       if (!address || typeof address === "string")
         throw new Error("Preview failed to bind a loopback port");
       this.url = `http://127.0.0.1:${address.port}`;
-      return { url: this.url, kind: "instrumented-vite", warnings };
+      return { url: this.url, kind: "instrumented-vite", warnings, stylesIncomplete: await this.needsStyleBuild() };
     } catch (error) {
       await this.stop();
       throw error;
     }
   }
+  /** Tailwind and PostCSS need project plugins, which this preview deliberately does not run. */
+  private async needsStyleBuild(): Promise<boolean> {
+    const names = await fs.readdir(this.root).catch(() => [] as string[]);
+    if (names.some(name => /^(?:postcss|tailwind)\.config\.[cm]?[jt]s$|^\.postcssrc/.test(name))) return true;
+    try {
+      const manifest = JSON.parse(await readProjectFile(this.root, "package.json")) as Record<string, Record<string, string> | undefined>;
+      return ["dependencies", "devDependencies"].some(group => !!manifest[group] && "tailwindcss" in manifest[group]!);
+    } catch {
+      return false;
+    }
+  }
   async overlay(patch: SourcePatch | null) {
     this.patch = patch;
     this.draftSources.clear();
+    this.renderedSources.clear();
     if (!this.server) return;
     this.server.moduleGraph.invalidateAll();
     this.server.ws.send({ type: "full-reload", path: "*" });
@@ -718,11 +875,28 @@ render();`;
     return true;
   }
 
+  /**
+   * Serve the current draft from now on without reloading the open page, which already
+   * shows the change. Any later reload or tab switch then renders the same draft.
+   */
+  syncDraft(sources: ReadonlyMap<string, string>) {
+    const server = this.server;
+    if (!server) return;
+    const changed = [...new Set([...this.draftSources.keys(), ...sources.keys()])]
+      .filter(file => this.draftSources.get(file) !== sources.get(file));
+    this.patch = null;
+    this.draftSources = new Map(sources);
+    for (const file of changed)
+      for (const module of server.moduleGraph.getModulesByFile(path.resolve(this.root, file).split(path.sep).join("/")) ?? [])
+        server.moduleGraph.invalidateModule(module);
+  }
+
   async draftOverlay(sources: ReadonlyMap<string, string>, allowHot = false): Promise<boolean> {
-    const previous = this.draftSources;
+    const previous = this.renderedSources;
     const legacyPatch = this.patch;
     this.patch = null;
     this.draftSources = new Map(sources);
+    this.renderedSources = new Map(sources);
     const server = this.server;
     if (!server) return false;
 
@@ -777,11 +951,13 @@ render();`;
       };
       const providers = await this.designProviders(nextTarget);
       this.designTarget = nextTarget;
+      this.renderedSources = new Map(this.draftSources);
       this.server.moduleGraph.invalidateAll();
       this.server.ws.send({ type: "full-reload", path: "*" });
       return { target: nextTarget, providers };
     }
     this.designTarget = null;
+    this.renderedSources = new Map(this.draftSources);
     this.server.moduleGraph.invalidateAll();
     this.server.ws.send({ type: "full-reload", path: "*" });
     return { target: null, providers: [] };

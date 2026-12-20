@@ -1,12 +1,15 @@
 import { chromium } from "@playwright/test";
 import { spawn } from "node:child_process";
-import { cp, mkdtemp, mkdir, rm } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, realpath, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
 const projectRoot = process.cwd();
 const outputDir = path.join(projectRoot, "docs", "screenshots");
 const fixtureRoot = await mkdtemp(path.join(os.tmpdir(), "uiux-docs-fixture-"));
+// Keep the pictures out of the recent projects and report folder of whoever runs this.
+const homeRoot = await mkdtemp(path.join(os.tmpdir(), "uiux-docs-home-"));
+const reportsRoot = path.join(projectRoot, "fixtures", "reports", "synthetic");
 const port = 41792;
 const baseUrl = `http://127.0.0.1:${port}`;
 const server = spawn(
@@ -14,7 +17,7 @@ const server = spawn(
   ["dist/cli.js", "--port", String(port), "--no-open"],
   {
     cwd: projectRoot,
-    env: { ...process.env, UIUX_NO_OPEN: "1" },
+    env: { ...process.env, UIUX_NO_OPEN: "1", HOME: homeRoot, USERPROFILE: homeRoot },
     stdio: ["ignore", "pipe", "pipe"],
     detached: process.platform !== "win32",
   },
@@ -64,6 +67,7 @@ try {
   await cp(path.join(projectRoot, "fixtures", "demo"), fixtureRoot, {
     recursive: true,
   });
+  const [fixtureReal, homeReal] = await Promise.all([realpath(fixtureRoot), realpath(homeRoot)]);
   await waitForServer();
   browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
@@ -71,6 +75,18 @@ try {
     localStorage.setItem("uiux-language", "en");
     localStorage.setItem("uiux-theme", "light");
   });
+  // The system folder dialog cannot be answered from here.
+  await page.route("**/api/pick-directory", (route) => route.fulfill({ json: { path: reportsRoot, unavailable: false } }));
+  // Published pictures must not show where this computer keeps its files.
+  const hidePaths = () => page.evaluate((folders) => {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      for (const [folder, shown] of folders) walker.currentNode.data = walker.currentNode.data.replace(folder, shown);
+    }
+    for (const input of document.querySelectorAll("input")) {
+      for (const [folder, shown] of folders) if (input.value.includes(folder)) input.value = input.value.replace(folder, shown);
+    }
+  }, [[reportsRoot, "/path/to/reports"], [fixtureReal, "/path/to/react-project"], [homeReal, "/path/to/home"]]);
   await page.goto(baseUrl);
 
   await page.addStyleTag({ content: ".recent-section { display: none !important; }" });
@@ -151,6 +167,8 @@ try {
     .getByRole("button", { name: "Components" })
     .click();
   await page.locator(".component-drop-target.ready").waitFor();
+  await page.locator('.frame-shell[aria-busy="false"]').waitFor();
+  await frame.getByRole("button", { name: "Create project" }).waitFor();
   await page.screenshot({
     path: path.join(outputDir, "component-palette.png"),
     fullPage: true,
@@ -187,15 +205,15 @@ try {
   await page.goto(baseUrl);
   await page.getByRole("button", { name: /Report Studio/ }).click();
   await page.getByRole("dialog").waitFor();
+  await hidePaths();
   await page.screenshot({ path: path.join(outputDir, "report-start.png"), fullPage: true });
   console.log("Captured docs/screenshots/report-start.png");
   await page.getByRole("dialog").getByRole("button", { name: "Open existing report" }).click();
-  await page.getByPlaceholder("/path/to/reports").fill(path.join(projectRoot, "fixtures", "reports", "synthetic"));
-  await page.getByRole("button", { name: "Use folder" }).click();
   const reportEntry = page.locator(".rs-files button").filter({ hasText: "invoice.report.json" }).first();
   await reportEntry.waitFor();
   await reportEntry.click();
   await page.locator(".rs-page").waitFor();
+  await hidePaths();
   await page.screenshot({ path: path.join(outputDir, "report-studio.png"), fullPage: true });
   console.log("Captured docs/screenshots/report-studio.png");
 } finally {
@@ -205,4 +223,5 @@ try {
     else process.kill(-server.pid, "SIGTERM");
   }
   await rm(fixtureRoot, { recursive: true, force: true });
+  await rm(homeRoot, { recursive: true, force: true });
 }

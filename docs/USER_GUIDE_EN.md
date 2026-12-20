@@ -27,8 +27,7 @@ for the same workflow as an interactive tour.
 ## 1. Install, start, and stop
 
 Use Node.js 24, a terminal, and a desktop browser. The declared minimum is 22.12.0;
-the recorded development host is macOS with Node 24.22.1. Windows/Linux workflows
-need their CI and manual checks before being described as verified. ChromeOS Linux
+CI runs on Linux, Windows and macOS with Chromium. ChromeOS Linux
 is experimental. No cloud account, Docker, Electron, database, or paid API is needed.
 
 ```bash
@@ -226,6 +225,8 @@ always possible. After an external edit, re-analyze. A stale patch cannot be app
   single draft step. Align is disabled when the selected geometry cannot be measured.
 - A date/range component is one logical unit: clicking its input, text or calendar trigger
   selects the owner rather than a detached inner control.
+- **Desktop** renders at 1280 px and is scaled to fit; click the zoom percentage to fit again.
+  **Panel width** uses the available space. **Shift+click** also adds objects.
 - Dragging a selection updates the canvas immediately and does **not** reload the preview;
   the Change list records the moved objects. Structural edits (insert/remove/text) still
   sync the preview.
@@ -250,7 +251,8 @@ through **Text content**; expressions and other containers still require source 
 **Style/Layout:** inspect source evidence for inline declarations, classes, CSS
 variables, or stylesheet references. Only grounded source is editable. Class
 declarations and computed browser cascade are not interchangeable; full computed
-cascade resolution and global-token rewriting are unavailable. A supported inline
+cascade resolution is unavailable. A unique top-level `:root` token can be changed under
+**Global design token** after you review its diff. A supported inline
 style change is explicitly an inline change, not a claim to edit a global rule.
 Under **Style origin**, choose **Edit this inline style** to load an editable inline
 property and its current value into the editor. Change the value and save it; class
@@ -271,7 +273,7 @@ The tool determines and checks how widely a change will apply before saving:
 | --- | --- |
 | This instance only | The selected JSX usage in its actual source file |
 | Shared implementation | A deliberate shared definition edit |
-| Global token | Shown as a separate intent; automatic rewrite is blocked in this release |
+| Global token | A separate, reviewed change to one unique top-level `:root` declaration |
 
 Review known usages and incomplete indexing caveats. Editing a custom component's
 internal DOM can affect all its consumers; inspect the owner first. Studio must
@@ -326,25 +328,26 @@ the engine rechecks the path, analyzed hash, operation, nesting, export, and syn
 If VS Code or another process changed the file, the write fails rather than overwrite
 it. Re-analyze before trying again.
 
-**Undo** or **Command/Ctrl+Z** restores the latest visual-edit checkpoint in the current session only if
-the current file still matches the saved version. There is no persistent multi-step
-redo history. No build, lint, commit, or push is automatic. Review the changed files
+**Undo** (**Command/Ctrl+Z**) and **Redo** (**Command/Ctrl+Shift+Z** or
+**Command/Ctrl+Y**) step through the draft until you save or discard it. After Save,
+Undo can restore a save that changed a single file, while that file still matches.
+No lint, commit, or push is automatic; only **Save & Build** runs the build. Review the changed files
 with the project's normal Git workflow and run its own checks before pushing.
 
 ## 11. Shortcuts and accessibility
 
 - **Esc:** clear selection or close the active dialog.
-- **Command/Ctrl+Z:** restore the latest conflict-free visual source edit.
-- **Delete/Backspace:** remove the selected eligible static object after confirmation.
+- **Command/Ctrl+Z:** undo. **Command/Ctrl+Shift+Z** or **Command/Ctrl+Y:** redo.
+- **Delete/Backspace:** remove the selected eligible static object; Undo restores it.
 - **Arrow:** move the selected object(s) 1 px.
 - **Command/Ctrl+Arrow:** move the selected object(s) 8 px.
-- **Command/Ctrl+Click:** add or remove an object from multi-selection.
+- **Command/Ctrl+Click** or **Shift+Click:** add or remove an object from multi-selection.
 - **Tab/Shift+Tab:** navigate controls and dialogs.
 - Focus a panel separator and use arrow keys to resize it.
 - Use visible Move/Insert buttons as alternatives to drag-and-drop.
 
-Cmd/Ctrl+S, automatic save, command palette, multi-level history, and redo are not
-shipped. Browser-native text-input undo remains available while typing in a field.
+Cmd/Ctrl+S, automatic save, and a command palette are not shipped in the React editor.
+Browser-native text-input undo remains available while typing in a field.
 
 ![Studio dark theme](screenshots/dark.png)
 
@@ -359,11 +362,11 @@ shipped. Browser-native text-input undo remains available while typing in a fiel
 | Locked element | Read its source/editability reason; use Code or VS Code |
 | Click appears to select nothing | Stay in Design mode and look for the solid purple SELECTED outline; hover alone is dotted |
 | Added object should be removed | Select it, open Layout, then use Delete selected object or Delete/Backspace |
-| Command/Ctrl+Z does nothing | Finish the active text field first; only the latest visual source checkpoint is available and external file changes block restoration |
+| Command/Ctrl+Z does nothing | Finish the active text field first; after Save, only a single-file save can be undone and external file changes block it |
 | A business screen appears in Components | Re-analyze after updating; views/pages/screens/routes belong in Pages, while only reusable visual components belong in Components |
 | Direct edit rejected | Re-analyze; verify scope, supported type, hash, export, and nesting |
 | Application calls backend | Stop preview; use trusted fixtures/test configuration |
-| Board requires provider | User-provider Board setup is not yet supported |
+| Board requires provider | Choose a compatible local provider under **Preview provider** |
 | High memory | Choose a narrower app package and stop unused dev servers |
 
 The service runs locally without telemetry. Recent-project metadata contains local

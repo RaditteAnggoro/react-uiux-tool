@@ -59,7 +59,7 @@ flowchart LR
 └─────────────────┴──────────────────────────┴────────────────────┘
 ```
 
-**Try it in five steps:**
+**Try it in six steps:**
 
 1. Choose **Report Studio** on Home, then **Open existing report** or **Create new report**.
 2. **Open existing report** opens the system folder dialog. After selecting a folder,
@@ -71,17 +71,18 @@ flowchart LR
 4. Use **Code** to inspect or edit supported source, and **Preview** to check native
    output with sample data. Save your changes before leaving.
 5. For native reports, choose **Save** and optionally export PDF, HTML, CSV, XLSX,
-   or DOCX. For `.yrf`, the same **Save** updates the opened original in place for
-   supported caption, data-field, geometry, style, structure and source edits, with a
-   content-hash conflict check and **no backup or `.edited` copy**.
+   or DOCX. For `.yrf`, **Save** updates the opened original in place after a
+   content-hash conflict check and keeps **no backup**. **Save copy** in Code writes a
+   separate `.edited` file instead.
 6. Use **Alignment** and **Layers** in the inspector: layers are grouped by band,
    topmost first, and selecting a row edits that object even when it is covered on canvas.
 
 | Format | What you can do | What to check |
 | --- | --- | --- |
-| Native `.report.json` | Create and open designs; edit text, fields, tables and other supported objects; preview and export. | Export formats have different limitations; review warnings, rows and totals. |
-| WaiReport `.yrf` | Open existing files; edit supported values, style, structure and source drafts; one Save writes the same opened file. | Save is in-place with a hash conflict check and no backup; unsupported/scripted objects are refused. Design is approximate and vendor rendering is unverified. Validate in WaiReport before business use. |
-| PDF, HTML, CSV, XLSX, DOCX | Export native reports to these formats. | They are output files, not interchangeable editable report designs; fidelity varies. |
+| Native `.report.json` | Start from 15 templates or a saved design. Edit text, fields, tables, charts, images, Code 128 and QR codes, group and lock objects, link other reports, then preview and export. | Export formats have different limitations; review warnings, rows and totals. |
+| WaiReport `.yrf` (experimental) | Open existing files with the whole page in view. Move, align and edit any number of supported objects, with Undo/Redo, then save in place or as a copy. | Save in place keeps no backup; scripted and unsupported objects are protected. Design is approximate and was not compared with WaiReport output. Validate there before business use. |
+| CSV, TSV, XLSX, PDF as input | Map columns into sample data. Insert PDF pages as images, or extract simple text as editable objects (experimental). | Sample data stays in the browser tab. Text extraction has no OCR. |
+| PDF, HTML, CSV, XLSX, DOCX as output | Export native reports to these formats. | They are output files, not interchangeable editable report designs; fidelity varies. |
 
 See the [step-by-step Report Studio guide](docs/USER_GUIDE_EN.md#14-report-studio-create-and-edit-reports),
 [format capabilities](docs/REPORT_STUDIO_FILE_FORMATS.md), [known limitations](KNOWN_LIMITATIONS.md),
@@ -89,19 +90,25 @@ and the [release and recovery checklist](docs/REPORT_STUDIO_RELEASE_CHECKLIST.md
 
 ## What it does
 
-Two workspaces ship today: the React project editor and **Report Studio**, a
-local-first native report designer (`.report.json`) with professional templates,
-canvas editing, and print preview. PDF, HTML, CSV, XLSX, and DOCX exports support
-limited subsets. The experimental `.yrf` inspector can save edited copies or create
-new files; these have not been validated with the vendor renderer.
+Two workspaces ship today: the React project editor described here and
+[Report Studio](#report-studio-design-and-update-reports).
+
+**The canvas shows what Save writes.** Dragging, nudging or aligning an object applies
+real margins in the open page, measures the result, and saves those values. A component
+that ignores its position returns to its place with a warning.
 
 - Opens a React project without running it, then explains what was found.
-- Opens up to three page/component tabs; tab switches preserve selection, inspector and zoom.
-- Selects logical compound controls (`Form.Field`, date/range) and supports
-  Cmd/Ctrl+click multi-selection with one-step group movement.
 - Shows real screens and reusable components after one explicit Start local preview click.
+- Renders Desktop at 1280 px and scales it to fit. Tablet, mobile and panel widths are
+  available, and zoom does not change the layout.
+- Opens up to three page/component tabs. Switching tabs keeps drafts, selection,
+  inspector, zoom and scroll position.
+- Selects logical compound controls (`Form.Field`, date/range). Cmd/Ctrl+click,
+  Shift+click or a marquee selects several objects, and up to 100 move in one step.
 - Adds, copies, moves, aligns, edits, and deletes supported visual objects.
-- Collects supported changes in a draft and saves them to normal JSX/TSX.
+- Collects changes in a draft with Undo/Redo and crash recovery, then saves them to
+  normal JSX/TSX. Edits made elsewhere on separate lines are kept; overlaps show a conflict.
+- Tries component states with Boards: literal props, Storybook args and local providers.
 - Keeps business screens in Pages and shows only reusable visual items in Components.
 - Works locally with no cloud sign-in or automatic Git push.
 
@@ -117,10 +124,12 @@ flowchart LR
 
 ## Requirements and quick start
 
-Node.js 24 is recommended; the package requires Node `>=22.12.0`. This implementation
-was exercised on macOS with Node 24.22.1. Windows/Linux checks are defined in CI but
-must pass there before those platforms are described as verified. Use a current
-desktop browser. No Docker, Electron, database, cloud account, or paid API is needed.
+Node.js 24 is recommended; the package requires Node `>=22.12.0`. Use a current desktop
+browser. No Docker, Electron, database, cloud account, or paid API is needed.
+
+CI runs on Linux, Windows and macOS: unit tests and build on Node 22 and 24, and the
+Chromium browser journeys on Node 24. Manual use is recorded on macOS and Windows.
+Other browsers and ChromeOS are not covered.
 
 ```bash
 cd /path/to/react-uiux-tool
@@ -138,6 +147,10 @@ For source development, use `npm run dev` instead of `npm start`.
 node dist/cli.js analyze ./fixtures/demo --json
 # Open a chosen project in Studio
 node dist/cli.js open /absolute/path/to/react-project
+# Open the project creation wizard
+node dist/cli.js new
+# Choose the port and print the URL without opening a browser
+node dist/cli.js --port 4173 --no-open
 node dist/cli.js --help
 ```
 
@@ -149,10 +162,12 @@ node dist/cli.js --help
    choose **Apply to draft**. The source file is unchanged until you choose **Save**.
 4. Select a container in Pages, then add a reusable component or basic visual element
    from Components. You can also drag it directly onto the picture.
-5. Drag selected objects, use the alignment icons, Delete/Backspace to remove, and
-   Command/Ctrl+Z to undo a draft change. Choose **Preview draft** to refresh the
-   canvas, then **Save** to write the source or **Discard Draft** to cancel.
-   In a real project, review the resulting files through Git before pushing.
+5. Drag selected objects, use the alignment icons, or press an arrow key for 1 px
+   (Command/Ctrl+Arrow for 8 px). Delete/Backspace removes an object.
+   Command/Ctrl+Z undoes a draft change; add Shift, or press Command/Ctrl+Y, to redo.
+6. The canvas follows the draft. Choose **Save** to write the source, or
+   **⋯ → Discard Draft** to cancel. In a real project, review the resulting files
+   through Git before pushing.
 
 ## New and existing projects
 
@@ -169,13 +184,16 @@ state, scan coverage, and limitations. Analysis never executes application code.
 Clicking **Start local preview** is the single approval action; there is no second modal.
 The preview supports conventional Vite/React applications with
 an `index.html` entry. It adds source metadata in memory, without editing the project.
-It deliberately bypasses target scripts and dynamic Vite/PostCSS configuration.
+It deliberately bypasses target scripts and dynamic Vite/PostCSS configuration, so
+**Tailwind and PostCSS styles are missing from the canvas**; a notice says so. Run the
+project's own dev server to check them.
 Common tsconfig/jsconfig and literal Vite/Webpack aliases are read statically;
 selecting a discovered component opens a separate Design view and finds direct
 local context providers used through hooks. Dynamic aliases, custom plugins, nested
 runtime setup, assets, or environment variables may still need manual setup.
 **Start Next.js runtime** runs the installed project's dev server on loopback.
-The runtime loads saved source and accepts concrete paths for dynamic routes.
+The runtime loads saved source, so drafts appear there after Save. It accepts concrete
+paths for dynamic routes and can show the route's source alongside the page.
 Visual source selection and draft overlays use the Vite adapter. See the
 [matrix](COMPATIBILITY_MATRIX.md).
 
@@ -201,6 +219,11 @@ Visual source selection and draft overlays use the Vite adapter. See the
   analyzed hash/path checks and conflict-aware history; **Save & Build** additionally runs
   the project build. Review the resulting files with Git before pushing; no commit or
   push is automatic.
+- A CSS custom property declared once in a top-level `:root` can be changed under
+  **Style → Global design token**. This is the exception to the draft: it is written
+  when you apply the reviewed diff.
+- Menus and tabs inside your application cannot be operated in Design. Open the screen
+  from the Pages tree instead.
 
 ![Reusable project components and friendly visual elements](docs/screenshots/component-palette.png)
 
@@ -239,18 +262,30 @@ npm run build
 npx playwright install chromium
 npm run test:e2e
 npm run benchmark
+# Documentation links, license notices, and regenerated screenshots
+npm run docs:check
+npm run notices:check
+npm run docs:screenshots
 ```
 
 `src/engine` owns analysis and source patches; `src/server` owns the protected local
 controller and preview; `src/templates` generates files-only starters; `studio/src`
 contains React UI and catalogs; `fixtures/demo` provides a local teaching project.
-Review [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for recorded verification.
+See the [testing guide](docs/TESTING.md), [compatibility matrix](COMPATIBILITY_MATRIX.md)
+for current evidence, and [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for
+earlier milestones.
 
 ## Roadmap
 
-Next runtime adapter, broader component-library schemas, route discovery for page tabs,
-zero-reload draft sync, Storybook argument import, global-token edits, visual regression,
-and a thin VS Code extension remain follow-up work. They are not shipped claims.
+Planned work, not shipped claims:
+
+- One layout engine for report Design, HTML and PDF, with rows that grow and embedded fonts.
+- Text editing on the canvas, a visual style inspector, and Command/Ctrl+S in the React editor.
+- Preview through the project's own dev server, including Tailwind, with separate approval.
+- Tailwind class editing, broader component-library schemas, and visual regression.
+- Report rendering from the command line.
+
+The [detailed roadmap](docs/ROADMAP.md) (Indonesian) lists phases and completion criteria.
 
 ## Inspiration & Credits
 
@@ -269,4 +304,4 @@ license. Original implementation: **MIT © 2026 RA**.
 
 ### Workspace guides
 
-Use the [English guide](docs/USER_GUIDE_EN.md) or [panduan Indonesia](docs/USER_GUIDE_ID.md) for illustrated React editing, report design, palette, data, saving and troubleshooting. Report Studio supports native reports and experimental `.yrf` editing; see [format limitations](KNOWN_LIMITATIONS.md) before relying on vendor output.
+Use the [English guide](docs/USER_GUIDE_EN.md) or [panduan Indonesia](docs/USER_GUIDE_ID.md) for illustrated React editing, report design, palette, data, saving and troubleshooting. Report Studio supports native reports and experimental `.yrf` editing; see [known limitations](KNOWN_LIMITATIONS.md) before relying on vendor output.

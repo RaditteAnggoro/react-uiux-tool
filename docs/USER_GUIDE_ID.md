@@ -27,8 +27,7 @@ melalui Git. Tombol **?** di aplikasi membuka tur interaktif dengan alur yang sa
 ## 1. Install, menjalankan, dan menghentikan
 
 Gunakan Node.js 24, terminal, dan browser desktop. Minimum package adalah 22.12.0;
-host development yang diuji memakai macOS dan Node 24.22.1. Windows/Linux masih
-memerlukan hasil CI dan pengujian platform masing-masing. ChromeOS Linux bersifat
+CI berjalan di Linux, Windows, dan macOS dengan Chromium. ChromeOS Linux bersifat
 eksperimental. Tidak perlu akun cloud, Docker, Electron, database, atau API berbayar.
 
 ```bash
@@ -225,6 +224,8 @@ external edit, lakukan re-analysis. Patch lama tidak boleh menimpa source yang b
   **Simpan & tutup / Buang & tutup / Tetap**.
 - Klik label, input, atau ikon di dalam kontrol compound seperti `Form.Field` memilih
   logical owner, bukan hanya input dalam. Inspector menampilkan path source-nya.
+- **Desktop** dirender pada lebar 1280 px lalu diskalakan agar pas; klik persentase zoom
+  untuk memaskan lagi. **Lebar panel** memakai ruang yang ada. **Shift+click** juga menambah objek.
 - **⌘+click** di macOS atau **Ctrl+click** di Windows/Linux menambah/menghapus objek
   logis dari seleksi. Satu drag atau nudge keyboard untuk multi-selection dicatat sebagai
   satu langkah draft. Align dinonaktifkan bila geometri tidak bisa diukur.
@@ -253,8 +254,9 @@ melalui **Text content**; expression dan container lain tetap perlu ditinjau di 
 
 **Style/Layout:** lihat bukti asal inline declaration, class, CSS variable, atau
 stylesheet reference. Hanya source yang jelas dapat diedit. Class declaration
-berbeda dari computed cascade browser; resolusi seluruh cascade dan global-token
-rewrite belum tersedia. Inline style edit memang perubahan inline, bukan klaim
+berbeda dari computed cascade browser; resolusi seluruh cascade
+belum tersedia. Token unik di `:root` teratas dapat diubah lewat **Design token global**
+setelah diff-nya direview. Inline style edit memang perubahan inline, bukan klaim
 mengedit aturan global. Tailwind standalone build/dev didukung starter, tetapi
 adapter preview internal tidak memuat plugin Tailwind project.
 Di **Asal style**, pilih **Edit style inline ini** untuk memuat property inline dan
@@ -276,7 +278,7 @@ Mesin menentukan dan memeriksa cakupan perubahan sebelum menyimpan:
 | --- | --- |
 | This instance only | Pemakaian JSX terpilih pada source file sebenarnya |
 | Shared implementation | Perubahan definition bersama |
-| Global token | Intent terpisah; rewrite otomatis diblokir pada versi ini |
+| Global token | Perubahan terpisah yang direview untuk satu deklarasi unik di `:root` teratas |
 
 Periksa usage yang ditemukan dan catatan cakupan scan. Mengedit DOM internal suatu
 component bisa memengaruhi semua pemakainya; baca owner terlebih dahulu.
@@ -332,24 +334,26 @@ engine memeriksa ulang path, hash hasil analisis, operasi, nesting, export, dan 
 Jika VS Code/proses lain telah mengubah file, write ditolak. Lakukan re-analysis lalu
 coba lagi.
 
-**Batalkan** atau **Command/Ctrl+Z** memulihkan edit visual terakhir dalam sesi aktif hanya jika isi
-file masih sama dengan versi tersimpan. Belum ada redo multi-level. Build, lint,
-commit, dan push tidak dijalankan otomatis. Review file melalui workflow Git project
+**Batalkan** (**Command/Ctrl+Z**) dan **Ulangi** (**Command/Ctrl+Shift+Z** atau
+**Command/Ctrl+Y**) menelusuri langkah draft sampai kamu menyimpan atau membuangnya.
+Setelah Simpan, Batalkan dapat memulihkan penyimpanan yang hanya mengubah satu file,
+selama isi file itu masih sama. Lint, commit, dan push tidak dijalankan otomatis; build
+hanya berjalan lewat **Simpan & Build**. Review file melalui workflow Git project
 dan jalankan pemeriksaan project sebelum push.
 
 ## 11. Shortcut dan aksesibilitas
 
 - **Esc:** clear selection atau tutup dialog aktif.
-- **Command/Ctrl+Z:** kembalikan edit visual terakhir yang tidak memiliki konflik.
-- **Delete/Backspace:** hapus objek tetap terpilih yang didukung setelah konfirmasi.
+- **Command/Ctrl+Z:** batalkan. **Command/Ctrl+Shift+Z** atau **Command/Ctrl+Y:** ulangi.
+- **Delete/Backspace:** hapus objek tetap terpilih yang didukung; Batalkan memulihkannya.
 - **Tombol panah:** pindahkan satu atau beberapa objek terpilih sejauh 1 px.
 - **Command/Ctrl+panah:** pindahkan satu atau beberapa objek terpilih sejauh 8 px.
-- **Command/Ctrl+klik:** tambah atau kurangi objek dari pilihan bersama.
+- **Command/Ctrl+klik** atau **Shift+klik:** tambah atau kurangi objek dari pilihan bersama.
 - **Tab/Shift+Tab:** berpindah control/dialog.
 - Fokus panel separator lalu gunakan tombol panah untuk resize.
 - Gunakan tombol Move/Insert sebagai alternatif drag-and-drop.
 
-Cmd/Ctrl+S, command palette, riwayat bertingkat, dan redo belum tersedia. Undo bawaan
+Cmd/Ctrl+S, simpan otomatis, dan command palette belum tersedia di editor React. Undo bawaan
 browser pada text input tetap bekerja saat mengetik di dalam field.
 
 ![Theme dark Studio](screenshots/dark.png)
@@ -365,7 +369,7 @@ browser pada text input tetap bekerja saat mengetik di dalam field.
 | Element locked | Baca alasan source/editability; pakai Code atau VS Code |
 | Klik terlihat tidak memilih apa pun | Pastikan mode Design dan cari garis ungu tebal serta label DIPILIH; hover hanya memakai garis putus-putus |
 | Objek baru ingin dihapus | Pilih objek, buka Layout, lalu gunakan Hapus objek terpilih atau Delete/Backspace |
-| Command/Ctrl+Z tidak bekerja | Selesaikan edit field aktif; hanya perubahan visual terakhir yang tersedia dan perubahan file dari luar akan memblokir pemulihan |
+| Command/Ctrl+Z tidak bekerja | Selesaikan edit field aktif; setelah Simpan, hanya penyimpanan satu file yang bisa dibatalkan dan perubahan file dari luar akan memblokirnya |
 | Menu bisnis muncul di Components | Periksa ulang project setelah update; views/pages/screens/routes berada di Pages, sedangkan Components hanya untuk component visual reusable |
 | Edit langsung ditolak | Re-analyze; periksa scope, tipe, hash, export, dan nesting |
 | Aplikasi memanggil backend | Stop preview dan gunakan fixture/environment test |

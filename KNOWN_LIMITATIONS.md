@@ -27,11 +27,17 @@ must not be represented as complete compatibility with arbitrary React/Next.js.
 - Plain CSS/CSS Modules starters build. Tailwind v4 starters install/build with their
   actual plugin; the internal preview does not load that project plugin. Do not
   infer full Tailwind utility-generation fidelity from the starter's plain CSS.
+  The canvas shows a notice for projects that use Tailwind or PostCSS.
+- Canvas movement is saved as margins measured in the open page at the chosen canvas
+  width; other widths can lay out differently. A component that ignores `style` returns
+  to its place with a warning. In-application menus and tabs cannot be operated in Design;
+  open the screen component from the tree instead.
 - React/React DOM may be supplied by the tool for an uninstalled generated/demo
   project. This convenience preview does not replace standalone dependency setup.
-- Windows/Linux configuration exists, but a macOS development run does not prove
-  either platform works. Native picker needs OS support (`zenity` on Linux); absolute
-  path entry is the fallback. ChromeOS Linux remains experimental.
+- CI exercises Linux, Windows and macOS with Chromium. That does not cover other
+  browsers, every desktop setup, or large projects. Native picker needs OS support
+  (`zenity` on Linux); absolute path entry is the fallback. ChromeOS Linux remains
+  experimental.
 
 ## Source analysis and editing
 
@@ -58,7 +64,7 @@ must not be represented as complete compatibility with arbitrary React/Next.js.
 - Event bindings can be added or changed to a validated existing in-scope function,
   and a simple named binding can be removed. Inline event expressions remain source-owned;
   changing a binding does not validate the application's business behavior.
-- Static JSX elements with event handlers can be deleted after confirmation; deleting
+- Static JSX elements with event handlers can be deleted without a prompt and undone; deleting
   the element also removes its event binding, but does not delete the handler function.
   When multiple rendered component instances cannot be distinguished by grounded
   literal text or identity, select the exact JSX usage in the source tree.
@@ -94,10 +100,10 @@ must not be represented as complete compatibility with arbitrary React/Next.js.
   rewrites remain outside this editing scope.
 - Style provenance reports grounded source evidence, not a complete computed-style
   cascade, inherited value resolver, or visual breakpoint rule editor.
-- There is one applied checkpoint for the current project/session. Undo checks
-  conflicts; persistent multi-level history and redo
-  are not implemented. The checkpoint is not a substitute for Git.
-- No automatic target build/lint is run after a direct edit. Source-syntax validation and
+- A draft has multi-step Undo/Redo until Save or Discard. After Save, only a save that
+  changed a single file can be undone, while that file is unchanged. Neither is a
+  substitute for Git.
+- No automatic target build/lint is run after an edit unless you choose Save & Build. Source-syntax validation and
   engine invariants do not prove application-level behavior or type correctness.
 
 The original LN02 workflow has been exercised on a synthetic React fixture. Reproducing
@@ -121,13 +127,13 @@ it on LN02 requires an anonymized React checkout and the original steps.
 - Isolated component Design returns one generic empty JSON envelope for blocked
   fetch/XMLHttpRequest service calls. It does not model business responses and does
   not block WebSocket/EventSource, image/script URLs, or non-network mount effects.
-  App preview and Interact can trigger real application actions.
+  App preview can trigger real application requests when it loads.
 - Viewport presets change canvas width; they do not emulate every device API.
   This is a desktop editor, with limited inspection at narrow widths.
-- Supported shortcuts include Esc, Command/Ctrl+Z for the latest safe visual edit,
-  Delete/Backspace, arrow movement, Command/Ctrl+Arrow movement, and
-  Command/Ctrl+Click multi-selection. Command palette, Command/Ctrl+S workflow,
-  persistent multi-level history, and redo are not shipped.
+- Supported React editor shortcuts include Esc, Command/Ctrl+Z to undo,
+  Command/Ctrl+Shift+Z or Command/Ctrl+Y to redo, Delete/Backspace, arrow movement,
+  Command/Ctrl+Arrow movement, and Command/Ctrl+Click or Shift+Click multi-selection.
+  Command palette and Command/Ctrl+S are not shipped there; Report Studio has Command/Ctrl+S.
 - Code mode links to the saved source in desktop VS Code. An extension that
   embeds Studio and synchronizes selection remains open. Screenshot comparison
   requires a separate check.

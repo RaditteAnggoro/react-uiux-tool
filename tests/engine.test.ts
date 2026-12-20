@@ -1,3 +1,4 @@
+import { createIdRemap, RenderedIds } from "../studio/src/source-ids.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -1010,6 +1011,40 @@ test("grouped positioning moves multiple source elements atomically and undo res
       await readFile(path.join(f.root, "src/App.tsx"), "utf8"),
       source,
     );
+  } finally {
+    await f.cleanup();
+  }
+});
+test("grouped edits keep every object identifiable and accept one hundred objects on both axes", async () => {
+  const count = 101;
+  const source = `export default function App(){return <main>${Array.from({ length: count }, (_, index) => `<p>Row ${index}</p>`).join("")}<b>End</b></main>}`;
+  const f = await fixture(source);
+  try {
+    const before = (await analyzeProject(f.root)).elements;
+    const rows = before.filter((element) => element.tag === "p");
+    const requests = (elements: typeof rows) => elements.flatMap((element) => ["marginLeft", "marginTop"].map((name) => ({
+      file: element.source.file, elementId: element.id, expectedHash: element.hash, name, value: "5px", scope: "instance" as const,
+    })));
+    await assert.rejects(createMultiStylePatch(f.root, requests(rows)), /between 2 and 100 objects/);
+    const patch = await createMultiStylePatch(f.root, requests(rows.slice(0, 100)));
+    await applyPatch(f.root, patch, true);
+    const after = (await analyzeProject(f.root)).elements;
+    const remap = createIdRemap(before, after, patch);
+    const text = (id: string | null) => after.find((element) => element.id === id)?.text;
+    for (const index of [0, 1, 50, 99, 100]) assert.equal(text(remap(rows[index]!.id)), `Row ${index}`);
+
+    // The open page still carries the ids from before the edit.
+    const rendered = new RenderedIds();
+    rendered.apply(patch.file, before, remap);
+    assert.equal(text(rendered.toCurrent(rows[50]!.id)), "Row 50");
+    assert.equal(rendered.toRendered(remap(rows[50]!.id)!), rows[50]!.id);
+    const removal = createIdRemap(after, after.filter((element) => element.text !== "Row 50"), {
+      file: patch.file, operation: "remove", before: patch.after, after: patch.after.replace(/<p[^>]*>Row 50<\/p>/, ""),
+    });
+    rendered.apply(patch.file, after, removal);
+    assert.equal(rendered.toCurrent(rows[50]!.id), null);
+    rendered.reset();
+    assert.equal(rendered.toCurrent(rows[50]!.id), rows[50]!.id);
   } finally {
     await f.cleanup();
   }
