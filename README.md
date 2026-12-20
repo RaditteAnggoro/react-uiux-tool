@@ -28,8 +28,7 @@ there is no hidden page schema replacing an existing application.
 ## Report Studio: design and update reports
 
 **Report Studio is a separate workspace on Home** for creating reports or opening an
-existing report folder. You can also enter it from **Reports** in an open React project.
-It works locally with the report files you choose.
+existing report folder. It works locally with the report files you choose.
 
 ![Report Studio launcher with Open existing and Create new](docs/screenshots/report-start.png)
 

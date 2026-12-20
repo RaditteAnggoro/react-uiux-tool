@@ -410,11 +410,11 @@ Think of Report Studio as a worktable: the **folder** stores your work, a **temp
 
 ![Simple report workflow](screenshots/report-workflow-en.svg)
 
-### Start from Home or a project
+### Start from Home
 
 1. Choose **Report Studio** on Home.
 2. Choose **Create new report**, then **Choose report folder** to change the destination. To open an existing report, choose **Open existing report** to launch the folder dialog. You can also enter the full path in **Report folder** and select **Use folder**.
-3. Choose a template and **Create report**, or select an existing report from the list. Use the back button to return to the project when you entered from it.
+3. Choose a template and **Create report**, or select an existing report from the list. Use **Back to home** to leave.
 
 Opening a project does not make every report format editable. `.report.json` is the native report source; an exported PDF is not automatically an editable design file.
 
@@ -580,7 +580,7 @@ or query builder in this screen. Page size, orientation, and margins are in Page
 
 - **Design** edits objects visually. **Code** edits a native JSON draft; click
   **Apply JSON**. Invalid JSON cannot replace the last valid design. The draft is
-  retained across tabs; apply it before saving. To discard it, return to Home/project and choose Discard changes; this also discards other unsaved report changes.
+  retained across tabs; apply it before saving. To discard it, return to Home and choose Discard changes; this also discards other unsaved report changes.
 - **Preview** renders with sample data and does not automatically save the source.
   Click **Refresh preview** after changing data.
 - **Save** writes the native source. In **Save and continue / Discard changes /
@@ -640,7 +640,7 @@ when you save the report.
 | Text is clipped | Increase W/H, reduce font size, and check the overflow warning. |
 | Empty table / value `—` | Check JSON, dataset name, binding path and column names; refresh Preview. |
 | Preview/Export is blocked | Fix sample JSON and read the error message. |
-| Saving a Code draft is blocked | Apply valid JSON, or return to Home/project and choose Discard changes (this also discards other unsaved changes). |
+| Saving a Code draft is blocked | Apply valid JSON, or return to Home and choose Discard changes (this also discards other unsaved changes). |
 | PDF differs | Read format warnings and manually check characters, table content, totals and pages. |
 | `.yrf` looks wrong | The canvas is approximate; check the copy in the vendor runtime and do not assume a verified scale. |
 
@@ -667,7 +667,7 @@ Open **Report Studio** from Home. Use **Report guide** in either the native or Y
    sections; Structure collapses each band so long reports stay readable. A **Styles**
    row applies presets (Heading, Body, Muted, Accent, Card, Danger, and report-only
    List/Caption/Highlight/Table header). The React workspace Components palette has the
-   same Styles row, and applying one writes the matching style patch to source. Existing
+   same Styles row, and applying one adds the style to the draft. Existing
    `.yrf` files also expose a Styles palette and style controls (bold/italic/underline,
    size, colour, alignment) that edit the vendor `style` string and update the approximate
    canvas; select several objects with Shift/Cmd-click to align them, then **Save**.

@@ -58,6 +58,8 @@ export function instrumentSource(code: string, file: string): string {
 export function bridgeSource(parentOrigin: string): string {
   return `(() => {
     const parentOrigin = ${JSON.stringify(parentOrigin)};
+    // The Studio restores each page's own scroll position; the browser would reuse the previous page's.
+    history.scrollRestoration='manual';
     parent.postMessage({type:'uiux:loading'},parentOrigin);
     let mode = 'design', selected = null, selectedMany = [], dragState = null;
     let movablePositions=[];

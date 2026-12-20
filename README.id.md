@@ -19,31 +19,32 @@ biasa dan dapat diedit lewat VS Code.
 ## Report Studio: membuat dan mengubah laporan
 
 **Report Studio adalah workspace tersendiri di Home** untuk membuat laporan atau
-membuka folder laporan yang sudah ada. Kamu juga bisa membukanya melalui **Reports**
-dari project React. Semua pekerjaan berlangsung lokal pada file yang kamu pilih.
+membuka folder laporan yang sudah ada. Semua pekerjaan berlangsung lokal pada file yang
+kamu pilih. Dalam bahasa Indonesia, namanya di aplikasi adalah **Studio Laporan**. Nama
+tombol di bawah mengikuti mode Indonesia, sedangkan gambarnya memakai mode Inggris.
 
-![Launcher Report Studio: Open existing atau Create new](docs/screenshots/report-start.png)
+![Launcher Report Studio: buka laporan yang ada atau buat baru](docs/screenshots/report-start.png)
 
 ![Kanvas desain dan properti Report Studio](docs/screenshots/report-studio.png)
 
 ```mermaid
 flowchart LR
-  Home[Home: Report Studio] --> Start[Open existing atau Create new]
+  Home[Home: Studio Laporan] --> Start[Buka laporan yang ada atau Buat laporan baru]
   Start --> Folder[Pilih folder laporan]
-  Folder --> Open[Buka laporan existing]
+  Folder --> Open[Pilih laporan dari daftar]
   Folder --> New[Buat dari template]
-  Open --> Design[Design: pilih, drag dan resize]
+  Open --> Design[Desain: pilih, drag dan resize]
   New --> Design
-  Design --> Palette[Palette dan properties]
-  Palette --> Save[Simpan in-place]
-  Save --> Check[Preview dan periksa hasil]
+  Design --> Palette[Palet, perataan, lapisan dan properti]
+  Palette --> Save[Simpan ke file asli]
+  Save --> Check[Pratinjau dan periksa hasil]
 ```
 
 **Peta workspace** (ilustrasi):
 
 ```text
 ┌─────────────────┬──────────────────────────┬────────────────────┐
-│ Reports/Palette │ Design · Code · Preview  │ Properties         │
+│ Laporan/Palet   │ Desain · Kode · Pratinjau│ Properti           │
 │ Pilih laporan   │                          │ Teks, ukuran, warna│
 │ Text / Field    │     Halaman laporan      │ Binding data       │
 │ Box / Line      │     pilih dan drag       │ Simpan / Hapus     │
@@ -52,18 +53,18 @@ flowchart LR
 
 **Coba dalam enam langkah:**
 
-1. Pilih **Report Studio** di Home, lalu **Open existing report** atau **Create new report**.
-2. **Open existing report** membuka dialog folder. Setelah memilih folder, buka
-   laporan dari daftar. Pada **Create new report**, gunakan **Choose report folder**
+1. Pilih **Studio Laporan** di Home, lalu **Buka laporan yang ada** atau **Buat laporan baru**.
+2. **Buka laporan yang ada** membuka dialog folder. Setelah memilih folder, buka
+   laporan dari daftar. Pada **Buat laporan baru**, gunakan **Pilih folder laporan**
    di sidebar untuk mengubah folder tujuan, lalu pilih template. Lokasi awalnya
    adalah folder terakhir atau `Documents/React UIUX Reports`.
-3. Di **Design**, pilih objek. Gunakan palette kiri untuk menambah objek lewat klik
+3. Di **Desain**, pilih objek. Gunakan palet kiri untuk menambah objek lewat klik
    atau drag-and-drop, dan inspector kanan untuk mengubah nilai dan ukuran yang didukung.
-4. Gunakan **Code** untuk melihat atau mengedit source yang didukung, dan **Preview**
+4. Gunakan **Kode** untuk melihat atau mengedit source yang didukung, dan **Pratinjau**
    untuk memeriksa hasil native dengan data contoh. Simpan sebelum keluar.
-5. Untuk laporan native, pilih **Save** dan bila perlu ekspor PDF, HTML, CSV, XLSX,
+5. Untuk laporan native, pilih **Simpan** dan bila perlu ekspor PDF, HTML, CSV, XLSX,
    atau DOCX. Untuk `.yrf`, **Simpan** memperbarui file asli yang dibuka setelah cek
-   konflik hash dan **tanpa backup**. **Simpan salinan** di Code menulis file `.edited`
+   konflik hash dan **tanpa backup**. **Simpan salinan** di Kode menulis file `.edited`
    yang terpisah.
 6. Gunakan perataan dan **Lapisan** di inspector. Lapisan dikelompokkan per band dengan
    objek teratas di urutan pertama, jadi objek yang tertutup di canvas tetap bisa dipilih.
@@ -90,7 +91,7 @@ hasilnya, lalu menyimpan nilai itu. Component yang mengabaikan posisinya kembali
 tempat semula disertai peringatan.
 
 - Membuka project React tanpa menjalankannya, lalu menjelaskan hasil pemeriksaan.
-- Menampilkan screen nyata dan component reusable setelah satu klik Start local preview.
+- Menampilkan screen nyata dan component reusable setelah satu klik **Mulai preview lokal**.
 - Merender Desktop pada lebar 1280 px lalu menskalakannya agar pas. Lebar tablet, mobile,
   dan panel tersedia, dan zoom tidak mengubah layout.
 - Membuka hingga tiga tab halaman/component. Pindah tab mempertahankan draft, pilihan,
@@ -103,7 +104,8 @@ tempat semula disertai peringatan.
   JSX/TSX biasa. Edit dari luar pada baris terpisah dipertahankan; yang bertumpuk
   ditampilkan sebagai konflik.
 - Mencoba keadaan component lewat Board: props literal, args Storybook, dan provider lokal.
-- Menaruh menu bisnis di Pages dan hanya menampilkan component visual reusable di Components.
+- Menaruh menu bisnis di **Halaman** dan hanya menampilkan component visual reusable di
+  **Component**.
 - Berjalan lokal tanpa login cloud atau push Git otomatis.
 
 ```mermaid
@@ -154,13 +156,13 @@ node dist/cli.js --help
 2. Periksa hasil pemeriksaan project dan mulai preview lokal secara eksplisit.
 3. Pilih elemen tetap di Design. Ubah nilai yang didukung melalui Props lalu pilih
    **Terapkan ke draft**. File source belum berubah sampai kamu memilih **Simpan**.
-4. Pilih container di Pages, lalu tambahkan component reusable atau elemen visual dasar
-   dari Components. Kamu juga dapat menariknya langsung ke gambar.
+4. Pilih container di **Halaman**, lalu tambahkan component reusable atau elemen visual dasar
+   dari **Component**. Kamu juga dapat menariknya langsung ke gambar.
 5. Drag objek terpilih, gunakan ikon perataan, atau tekan panah untuk 1 px
    (Command/Ctrl+panah untuk 8 px). Delete/Backspace menghapus objek. Command/Ctrl+Z
    membatalkan perubahan draft; tambahkan Shift, atau tekan Command/Ctrl+Y, untuk mengulangi.
 6. Canvas mengikuti draft. Pilih **Simpan** untuk menulis source, atau
-   **⋯ → Batalkan Draft** untuk membatalkan. Pada project nyata, review hasil file
+   **⋯ → Buang draft** untuk membatalkan. Pada project nyata, review hasil file
    melalui Git sebelum push.
 
 ## Membuat dan membuka project
@@ -176,7 +178,7 @@ absolute path. Analisis awal bersifat read-only dan menunjukkan framework/route,
 component, source element, props, behavior, styling, editability, Git state, cakupan
 scan, dan warning. Analisis tidak mengeksekusi kode aplikasi.
 
-Klik **Start local preview** adalah satu-satunya persetujuan; tidak ada modal kedua.
+Klik **Mulai preview lokal** adalah satu-satunya persetujuan; tidak ada modal kedua.
 
 Preview yang disetujui memakai mesin Vite internal untuk project React dengan
 `index.html`. Penanda source hanya di memori, tidak mengubah file project. Script dan
@@ -203,8 +205,8 @@ Baca [matrix](COMPATIBILITY_MATRIX.md).
 - Tambah/pindah/ratakan/hapus hanya untuk struktur tetap yang lolos pemeriksaan.
   Ada alternatif tombol untuk keyboard. JSX berulang, bersyarat, atau tidak jelas
   dikunci dengan alasan yang jelas.
-- Components hanya menampilkan component visual reusable; business view, page,
-  screen, dan route tetap berada di Pages. Drag ke container yang valid menambahkan
+- **Component** hanya menampilkan component visual reusable; business view, page,
+  screen, dan route tetap berada di **Halaman**. Drag ke container yang valid menambahkan
   JSX dan import otomatis. Bagian JSX terpilih dapat disalin sambil
   mengganti nilai literal `id`, `name`, `fromName`, `toName`, atau `*Id`.
 - Inspector membaca kontrak aman dari TypeScript props dan default destructuring
@@ -213,13 +215,13 @@ Baca [matrix](COMPATIBILITY_MATRIX.md).
   scope. Method React dan logic handler baru tetap dikelola source.
 - Edit visual yang didukung masuk ke draft; **Perubahan** menampilkan objek yang berubah
   dan mengikuti Undo/Redo. **Simpan** menulis draft setelah memeriksa hash dan path;
-  **Simpan & Build** juga menjalankan build project. Review hasilnya melalui Git sebelum
+  **Save & Build** juga menjalankan build project. Review hasilnya melalui Git sebelum
   push; tool tidak melakukan commit atau push otomatis.
 - Custom property CSS yang dideklarasikan satu kali di `:root` teratas dapat diubah lewat
   **Style → Design token global**. Ini pengecualian dari draft: nilainya ditulis saat kamu
   menerapkan diff yang sudah direview.
 - Menu dan tab di dalam aplikasimu tidak dapat dijalankan di Design. Buka screen-nya dari
-  pohon Pages.
+  pohon **Halaman**.
 
 ![Component project reusable dan elemen visual yang mudah dikenali](docs/screenshots/component-palette.png)
 
@@ -239,7 +241,7 @@ Baca [matrix](COMPATIBILITY_MATRIX.md).
 
 - Controller hanya di `127.0.0.1`, memakai session authorization serta pemeriksaan
   Host/Origin. Tidak ada telemetry, auto-commit, push GitHub, atau deploy.
-- Preview menjalankan kode aplikasi setelah satu klik Start local preview. Isolated
+- Preview menjalankan kode aplikasi setelah satu klik **Mulai preview lokal**. Isolated
   Design mengarahkan request service fetch/XHR ke mock lokal kosong; efek mount dan
   panggilan jaringan lain tidak di-sandbox.
 
