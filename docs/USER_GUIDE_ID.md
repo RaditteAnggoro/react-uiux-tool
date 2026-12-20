@@ -752,6 +752,15 @@ Untuk `.yrf`, Design menampilkan perkiraan. Gunakan **Urungkan** dan **Ulangi**
 untuk mengelola draft. **Simpan** memperbarui file yang dibuka setelah pemeriksaan
 hash. Periksa hasil cetak di WaiReport sebelum digunakan.
 
+### YRF: melihat halaman dan mengedit beberapa objek
+
+Report YRF terbuka dengan seluruh halaman terlihat. Gunakan **Pas halaman**, **Pas lebar**,
+atau tombol zoom. Garis putus-putus oranye menandai batas kertas. **Tampilkan tersembunyi**
+memunculkan objek dan bagian yang tidak dicetak WaiReport; tampilannya dibuat pudar.
+
+Shift-klik beberapa objek untuk memilihnya, lalu geser salah satu untuk memindahkan semuanya
+atau gunakan tombol perataan. Pilih **Simpan** untuk menulis perubahan.
+
 ### YRF: image and static layouts
 
 Di Design YRF, pilih band lalu **Gambar**. Pilih objek gambar dan gunakan

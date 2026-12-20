@@ -363,6 +363,20 @@ test("collision-safe copies, external edits and parent symlinks are handled", as
   });
 });
 
+test("unreadable YRF files say what is wrong and where", async () => {
+  await withYrf(async (call, file) => {
+    await writeFile(file, "");
+    const empty = await call("yrf/open", { path: file });
+    assert.equal(empty.status, 422);
+    assert.equal(empty.data.code, "EMPTY_FILE");
+    assert.match(empty.data.error, /empty/);
+    await writeFile(file, '{\n  "layout": {\n    "pages": [],\n  }\n}');
+    const broken = await call("yrf/open", { path: file });
+    assert.equal(broken.status, 422);
+    assert.match(broken.data.error, /line 4/);
+  });
+});
+
 test("an external edit invalidates the hash before saving", async () => {
   await withYrf(async (call, file) => {
     const opened = await call("yrf/open", { path: file });

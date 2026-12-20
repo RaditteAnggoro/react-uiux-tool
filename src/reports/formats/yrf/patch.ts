@@ -311,8 +311,9 @@ export function setYrfObjectScalar(text: string, objectPath: string, field: stri
   const containers: ContainerSpan[] = [];
   const scalarSpans = collectScalarSpans(text, containers, booleanSpans);
   const matches = [...scalarSpans, ...booleanSpans].filter((span) => span.path === `${objectPath}.${field}`);
+  const newBackStyle = field === "backStyle" && value === "1" && ["label", "textbox"].includes(kind);
   const newStyle = field === "style" && typeof value === "string" && ["label", "textbox", "line", "shape", "image"].includes(String((object as Record<string, unknown>).type));
-  if (matches.length === 0 && (imageData || newStyle) && !(field in object)) {
+  if (matches.length === 0 && (imageData || newStyle || newBackStyle) && !(field in object)) {
     const objectSpans = containers.filter((span) => span.path === objectPath && span.kind === "object");
     if (objectSpans.length !== 1) throw new Error("Ambiguous object");
     const end = objectSpans[0]!.end - 1;
@@ -362,16 +363,30 @@ function validateChange(change: YrfChange): string | null {
   return null;
 }
 
+/** Every object may move in one save; the cap only bounds a malformed request. */
+export const YRF_MAX_CHANGES = 20_000;
+
 /** Apply an ordered set of allowlisted scalar patches, preserving every other byte. */
 export function applyYrfChanges(text: string, changes: YrfChange[]): YrfPatchResult {
   if (changes.length === 0) return { ok: false, error: "No changes requested" };
-  if (changes.length > 40) return { ok: false, error: "Too many changes in one save" };
-  let current = text;
+  if (changes.length > YRF_MAX_CHANGES) return { ok: false, error: `Too many changes in one save (limit ${YRF_MAX_CHANGES})` };
   const applied: YrfPatchChange[] = [];
   const touched = new Set<string>();
   let document: unknown;
   try { document = parseUniqueJson(text.replace(/^\uFEFF/, "")); }
   catch (error) { return { ok: false, error: error instanceof Error ? error.message : "Invalid YRF JSON" }; }
+
+  let spans: ScalarSpan[];
+  try {
+    spans = collectScalarSpans(text);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Unable to parse .yrf" };
+  }
+  const byPath = new Map<string, ScalarSpan[]>();
+  for (const span of spans) {
+    const entries = byPath.get(span.path);
+    if (entries) entries.push(span); else byPath.set(span.path, [span]);
+  }
 
   for (const change of changes) {
     const invalid = validateChange(change);
@@ -391,13 +406,7 @@ export function applyYrfChanges(text: string, changes: YrfChange[]): YrfPatchRes
     const targetPath = formatYrfPath(segments);
     if (touched.has(targetPath)) return { ok: false, error: `Duplicate change for ${targetPath}` };
 
-    let spans: ScalarSpan[];
-    try {
-      spans = collectScalarSpans(current);
-    } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : "Unable to parse .yrf" };
-    }
-    const matches = spans.filter((entry) => entry.path === targetPath);
+    const matches = byPath.get(targetPath) ?? [];
     if (matches.length > 1) return { ok: false, error: `Duplicate property ${targetPath} is unsupported` };
     const span = matches[0];
     if (!span) return { ok: false, error: `Property ${targetPath} was not found` };
@@ -412,25 +421,6 @@ export function applyYrfChanges(text: string, changes: YrfChange[]): YrfPatchRes
       return { ok: false, error: `${targetPath} changed on disk; reopen the file` };
     }
 
-    const replacement = serialise(change.value);
-    const next = current.slice(0, span.start) + replacement + current.slice(span.end);
-
-    // Every span that is not part of this patch batch must keep its value.
-    const after = collectScalarSpans(next);
-    if (after.length !== spans.length) {
-      return { ok: false, error: "Patch would change the document structure" };
-    }
-    for (let position = 0; position < spans.length; position += 1) {
-      const before = spans[position]!;
-      const changed = after[position]!;
-      if (before.path !== changed.path) return { ok: false, error: "Patch shifted unrelated fields" };
-      if (before.path === targetPath) continue;
-      if (touched.has(before.path) || before.path === targetPath) continue;
-      if (before.kind !== changed.kind || before.value !== changed.value) {
-        return { ok: false, error: "Patch would change unrelated values" };
-      }
-    }
-
     applied.push({
       path: targetPath,
       start: span.start,
@@ -439,7 +429,27 @@ export function applyYrfChanges(text: string, changes: YrfChange[]): YrfPatchRes
       after: change.value,
     });
     touched.add(targetPath);
-    current = next;
+  }
+
+  // Splice in source order so every offset still refers to the original text.
+  let current = "", cursor = 0;
+  for (const entry of [...applied].sort((left, right) => left.start - right.start)) {
+    current += text.slice(cursor, entry.start) + serialise(entry.after);
+    cursor = entry.end;
+  }
+  current += text.slice(cursor);
+
+  // Every span that is not part of this patch batch must keep its value.
+  const after = collectScalarSpans(current);
+  if (after.length !== spans.length) return { ok: false, error: "Patch would change the document structure" };
+  for (let position = 0; position < spans.length; position += 1) {
+    const before = spans[position]!;
+    const changed = after[position]!;
+    if (before.path !== changed.path) return { ok: false, error: "Patch shifted unrelated fields" };
+    if (touched.has(before.path)) continue;
+    if (before.kind !== changed.kind || before.value !== changed.value) {
+      return { ok: false, error: "Patch would change unrelated values" };
+    }
   }
 
   let parsed: unknown;

@@ -5,6 +5,16 @@ authoritative history; entries describe user-visible behavior.
 
 ## Unreleased
 
+- Open YRF reports with the whole page in view, with **Fit page** and **Fit width**. Sections
+  that can grow now push the next section down, so their contents no longer overlap.
+  Landscape reports use a landscape page, and text scales with the page.
+- Leave out YRF objects marked as not visible and sections without height, as WaiReport
+  does. **Show hidden** brings them back for editing.
+- Select, drag, align and save any number of YRF objects together. Shift-click no longer
+  moves the page, and negative positions stay unchanged unless you move them.
+- Turn on the vendor background setting when a fill is applied to YRF text. Say when a
+  YRF file is empty.
+
 - Print report field labels above their values in Preview and PDF. PDF text no longer
   overlaps its label, and text, fields and page numbers follow their alignment.
   Right-aligned table headers line up with their values.
