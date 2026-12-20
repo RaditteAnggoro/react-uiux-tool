@@ -168,8 +168,10 @@ External processes may still edit source or build inputs.
   preserves scans and graphics. PDF export applies the Design rotation to each object.
 - Pagination drives the HTML renderer and the PDF writer with the same layout:
   repeated headers/footers, grouped sections, table row splitting, page X of Y.
+  Design shows sections in the same order, but not page breaks or repeated rows.
   The PDF writer reports crosstabs that exceed the frame and table cells that
-  may be clipped.
+  may be clipped. Text objects in fixed sections do not wrap in PDF: a line wider
+  than its box runs past the frame without a warning. Justified text is left-aligned.
 - The expression evaluator is available as a library and covered by unit tests, but
   the canvas inspector does not expose expression editing yet.
 - The design canvas renders bands in a single column; preview and exports use

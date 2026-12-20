@@ -18,7 +18,7 @@ melalui Git. Tombol **?** di aplikasi membuka tur interaktif dengan alur yang sa
 - [Buka dan periksa project](#5-membuka-project-existing-dan-membaca-analisis)
 - [Pilih dan edit tampilan](#6-memilih-element-mode-dan-source)
 - [Tambah, salin, pindahkan, sejajarkan, dan hapus](#9-struktur-tetap-dan-alternatif-keyboard)
-- [Batalkan dan review dengan Git](#10-simpan-langsung-review-git-dan-batalkan-perubahan)
+- [Batalkan dan review dengan Git](#10-simpan-review-git-dan-batalkan-perubahan)
 - [Atasi masalah dengan aman](#12-troubleshooting-dan-privasi)
 - [Membuat dan mengubah laporan](#14-report-studio-membuat-dan-mengubah-laporan)
 - [Latihan drag and drop laporan](#menambah-memindahkan-dan-mengubah-ukuran)
@@ -90,8 +90,8 @@ risiko preview, drag-and-drop, properti, event, dan batasan dapat dibaca lebih d
 Pilih **Buka Project yang Sudah Ada** dan tentukan project React tepercaya. Baca
 hasil pemeriksaan sebelum menjalankan preview lokal; pemeriksaan awal tidak menjalankan
 script project. Di Studio, pilih objek JSX tetap melalui Pages, periksa di Design, lalu gunakan
-kontrol Props/Events/Layout yang didukung. Perubahan langsung menulis project tersebut,
-jadi gunakan branch atau project latihan saat belajar dan review melalui Git sebelum push.
+kontrol Props/Events/Layout yang didukung. Perubahan dikumpulkan di draft
+dan masuk ke project saat Anda memilih **Simpan**, jadi gunakan branch atau project latihan saat belajar dan review melalui Git sebelum push.
 
 ```mermaid
 flowchart LR
@@ -243,7 +243,7 @@ external edit, lakukan re-analysis. Patch lama tidak boleh menimpa source yang b
 ## 8. Props, style, events, data, dan cakupan perubahan
 
 **Props:** literal string/number/boolean dan literal child text yang didukung dapat
-langsung ditulis. Untuk component project yang resolved, inspector membaca deklarasi
+diubah. Untuk component project yang resolved, inspector membaca deklarasi
 prop TypeScript dan default destructuring JavaScript. Literal union menjadi pilihan,
 dan prop literal opsional yang belum ada dapat ditambahkan ke pemakaian JSX.
 Expression seperti `{customer.name}`, spread, dan controlled binding tetap dimiliki
@@ -311,22 +311,23 @@ property literal `id`, `name`, `fromName`, `toName`, atau `*Id` di dalam subtree
 isi nilai baru. Salinan dibuat di samping original dengan identity tersebut diganti.
 
 Penambahan elemen dasar juga dapat memakai nilai tetap yang diperiksa dan event aman yang
-mereferensikan function dalam scope. Semua aksi yang didukung langsung menulis file.
+mereferensikan function dalam scope. Aksi yang didukung masuk ke draft.
 Drag objek yang dipilih untuk memindahkannya. Tombol panah bergerak 1 px dan
 Ctrl/Command+panah bergerak 8 px. Ctrl/Command+klik memilih beberapa objek; drag salah
 satu objek untuk memindahkan kelompok. Layout menyediakan tombol ikon **Rata kiri**,
 **Rata kanan**, **Rata atas**, dan **Rata bawah**. Gunakan **Hapus objek terpilih**,
 Delete, atau Backspace untuk menghapus objek tetap yang didukung. Command/Ctrl+Z
-mengembalikan perubahan source terakhir. **Move Up** dan **Move Down** mengubah urutan
+mengembalikan perubahan terakhir. **Move Up** dan **Move Down** mengubah urutan
 source. Tool tidak membuat logic handler baru.
 
 Repeated/conditional nodes, slot ambigu, nesting invalid, dan dynamic container
 diblokir. Component private/unresolved dan required props tidak ditebak. Baca alasan
 locked lalu edit source jika operasi belum didukung.
 
-## 10. Simpan langsung, review Git, dan batalkan perubahan
+## 10. Simpan, review Git, dan batalkan perubahan
 
-Aksi visual yang didukung langsung menulis file source terpilih. Sebelum write,
+Aksi visual yang didukung dikumpulkan di draft; **Simpan** menulisnya ke source.
+Pengecualiannya token CSS, yang ditulis saat Anda menerapkan review-nya. Sebelum write,
 engine memeriksa ulang path, hash hasil analisis, operasi, nesting, export, dan syntax.
 Jika VS Code/proses lain telah mengubah file, write ditolak. Lakukan re-analysis lalu
 coba lagi.

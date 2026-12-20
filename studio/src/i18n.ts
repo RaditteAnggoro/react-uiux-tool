@@ -26,7 +26,7 @@ export const en = {
   openProject: "Open Existing Project",
   tagline: "Build visually. Keep your source.",
   intro:
-    "Open a React project, adjust its interface, and see every change saved to source.",
+    "Open a React project, adjust its interface, and save your changes to source.",
   localNote:
     "Runs locally · No cloud sign-in · Your code stays on your machine",
   newDescription: "Start with a working React + TypeScript application.",
@@ -36,7 +36,7 @@ export const en = {
   guideFrontEyebrow: "READ BEFORE STARTING",
   guideFrontTitle: "See what the application can do",
   guideFrontBody:
-    "Learn what you can check, drag, edit, and save directly, and what still needs to be changed in source.",
+    "Learn what you can check, drag, edit, and save, and what still needs to be changed in source.",
   guideFrontAnalyze: "React analysis",
   guideFrontDrag: "Drag & drop",
   guideFrontEvents: "Props & events",
@@ -202,10 +202,11 @@ export const en = {
   methodHint:
     "React methods remain source-owned. Visual bindings use callback props and existing functions.",
   stage: "Apply to draft",
-  pending: "Writes directly to the selected source file",
-  directSourceMode: "Direct source mode",
+  pending: "Stays in the draft until you save",
+  writesToSource: "Writes to the source file when applied",
+  directSourceMode: "Edits go to a draft first",
   directSourceHint:
-    "Supported edits save immediately. Scope and conflicts are validated automatically; use Git to review before pushing.",
+    "Source files change when you choose Save. Scope and conflicts are checked automatically; review with Git before pushing.",
   editScope: "Change range",
   instance: "This JSX instance",
   shared: "Shared implementation",
@@ -242,11 +243,11 @@ export const en = {
   moveDown: "Move down",
   finePosition: "Fine position",
   finePositionHint:
-    "Drag the selected object directly, or use an arrow for 1 px. Hold Ctrl/Command with an arrow for 8 px. The change is written to source.",
+    "Drag the selected object directly, or use an arrow for 1 px. Hold Ctrl/Command with an arrow for 8 px. The change goes to the draft.",
   multiSelectHint:
     "Hold Ctrl/Command and click objects on the picture to select more than one.",
   selectedCount: "objects selected",
-  groupMoved: "Selected objects moved together and saved to source.",
+  groupMoved: "Selected objects moved together in the draft.",
   groupSameScreen: "Choose objects from the same screen to move them together.",
   alignTop: "Align top",
   alignBottom: "Align bottom",
@@ -277,7 +278,7 @@ export const en = {
   remove: "Remove element",
   deleteSelected: "Delete selected object",
   deleteShortcutHint:
-    "Press Delete/Backspace to remove it. Command/Ctrl + Z restores the last source edit.",
+    "Press Delete/Backspace to remove it. Command/Ctrl + Z restores the last edit.",
   insertTag: "Element",
   insertText: "Initial text",
   insertPropName: "Property (optional)",
@@ -316,8 +317,8 @@ export const en = {
   previewStylingWarning: "Tailwind project configuration is not loaded in this preview. Styles may differ; verify them with the project's own approved preview.",
   unboundComponentData: "This component exposes a value but no value is bound here. Check its data and event bindings before relying on it.",
   dragWritesDirectly:
-    "Click once, or drag directly onto the picture. The result is saved and shown automatically.",
-  savedDirectly: "Saved directly to the source directory.",
+    "Click once, or drag directly onto the picture. The result is added to the draft and shown automatically.",
+  savedDirectly: "Added to the draft.",
   structure: "Fixed layout",
   structureHint:
     "Drag a supported visual element onto a fixed area, or use the keyboard controls.",
@@ -353,7 +354,7 @@ export const en = {
   copied: "Copied to clipboard.",
   viewSource: "View source",
   sourceWarning:
-    "Source is displayed for inspection. Supported visual controls write directly to this directory.",
+    "Source is displayed for inspection. Supported visual edits stay in the draft until you save.",
   configure: "Configure",
   scenario: "Scenario",
   default: "Default",
@@ -481,7 +482,7 @@ export const en = {
   guideStructureInspect: "Complex CSS rules, live data, methods, hooks, and backend logic can only be viewed.",
   guideDirectTitle: "Understand how changes are saved",
   guideDirectBody:
-    "Supported actions save immediately to the source folder. The file, latest version, placement, change range, and syntax are checked first.",
+    "Supported edits collect in a draft. Choose Save to write them to the source folder; the file, latest version, placement, change range, and syntax are checked first.",
   guideDirectUndo: "Undo restores the latest visual edit in the current session.",
   guideDirectLocked: "Repeated, conditional, dynamic, or unclear JSX is locked instead of guessed.",
   guideSafetyTitle: "Troubleshoot safely and understand the limits",
@@ -641,7 +642,7 @@ export const id: Record<Key, string> = {
   guideFrontEyebrow: "BACA SEBELUM MEMULAI",
   guideFrontTitle: "Lihat apa yang dapat dilakukan aplikasi",
   guideFrontBody:
-    "Pelajari apa yang dapat diperiksa, ditarik, diedit, dan disimpan langsung, serta bagian yang tetap harus diubah melalui source.",
+    "Pelajari apa yang dapat diperiksa, ditarik, diedit, dan disimpan, serta bagian yang tetap harus diubah melalui source.",
   guideFrontAnalyze: "Pemeriksaan React",
   guideFrontDrag: "Drag & drop",
   guideFrontEvents: "Props & events",
@@ -807,10 +808,11 @@ export const id: Record<Key, string> = {
   methodHint:
     "Method React tetap dikelola source. Event visual memakai callback prop dan fungsi yang sudah ada.",
   stage: "Terapkan ke draft",
-  pending: "Langsung ditulis ke file source yang dipilih",
-  directSourceMode: "Simpan langsung ke source",
+  pending: "Masuk draft sampai Anda menyimpan",
+  writesToSource: "Ditulis ke file source saat diterapkan",
+  directSourceMode: "Edit masuk ke draft dulu",
   directSourceHint:
-    "Edit yang didukung langsung disimpan. Cakupan dan konflik diperiksa otomatis; tinjau melalui Git sebelum push.",
+    "File source berubah saat Anda memilih Simpan. Cakupan dan konflik diperiksa otomatis; tinjau melalui Git sebelum push.",
   editScope: "Cakupan perubahan",
   instance: "Pemakaian JSX ini",
   shared: "Implementasi bersama",
@@ -847,11 +849,11 @@ export const id: Record<Key, string> = {
   moveDown: "Pindah ke bawah",
   finePosition: "Atur posisi",
   finePositionHint:
-    "Tarik langsung objek yang dipilih, atau tekan panah untuk bergerak 1 px. Tahan Ctrl/Command + panah untuk bergerak 8 px. Perubahan langsung disimpan ke source.",
+    "Tarik langsung objek yang dipilih, atau tekan panah untuk bergerak 1 px. Tahan Ctrl/Command + panah untuk bergerak 8 px. Perubahan masuk ke draft.",
   multiSelectHint:
     "Tahan Ctrl/Command lalu klik beberapa objek pada gambar untuk memilih lebih dari satu.",
   selectedCount: "objek terpilih",
-  groupMoved: "Semua objek terpilih dipindahkan bersama dan disimpan ke source.",
+  groupMoved: "Semua objek terpilih dipindahkan bersama di draft.",
   groupSameScreen: "Pilih objek dari layar yang sama agar dapat dipindahkan bersama.",
   alignTop: "Ratakan atas",
   alignBottom: "Ratakan bawah",
@@ -882,7 +884,7 @@ export const id: Record<Key, string> = {
   remove: "Hapus elemen",
   deleteSelected: "Hapus objek terpilih",
   deleteShortcutHint:
-    "Tekan Delete/Backspace untuk menghapus. Command/Ctrl + Z mengembalikan perubahan source terakhir.",
+    "Tekan Delete/Backspace untuk menghapus. Command/Ctrl + Z mengembalikan perubahan terakhir.",
   insertTag: "Elemen",
   insertText: "Teks awal",
   insertPropName: "Properti (opsional)",
@@ -921,8 +923,8 @@ export const id: Record<Key, string> = {
   previewStylingWarning: "Konfigurasi Tailwind project tidak dimuat pada preview ini. Style dapat berbeda; periksa dengan preview project yang sudah disetujui.",
   unboundComponentData: "Component ini menyediakan value, tetapi belum ada value yang terhubung di sini. Periksa data dan event sebelum menggunakannya.",
   dragWritesDirectly:
-    "Cukup klik sekali, atau tarik langsung ke gambar. Hasil otomatis disimpan dan ditampilkan.",
-  savedDirectly: "Langsung disimpan ke folder source.",
+    "Cukup klik sekali, atau tarik langsung ke gambar. Hasil otomatis masuk draft dan ditampilkan.",
+  savedDirectly: "Ditambahkan ke draft.",
   structure: "Susunan tetap",
   structureHint:
     "Tarik elemen visual yang didukung ke area source tetap, atau gunakan kontrol keyboard.",
@@ -960,7 +962,7 @@ export const id: Record<Key, string> = {
   copied: "Disalin ke clipboard.",
   viewSource: "Lihat source",
   sourceWarning:
-    "Source ditampilkan untuk diperiksa. Kontrol visual yang didukung langsung menyimpan ke folder ini.",
+    "Source ditampilkan untuk diperiksa. Edit visual yang didukung tetap di draft sampai Anda menyimpan.",
   configure: "Atur",
   scenario: "Skenario",
   default: "Default",
@@ -1088,7 +1090,7 @@ export const id: Record<Key, string> = {
   guideStructureInspect: "Aturan CSS kompleks, data yang sedang berjalan, method, hook, dan logika backend hanya dapat dilihat.",
   guideDirectTitle: "Pahami cara perubahan disimpan",
   guideDirectBody:
-    "Aksi yang didukung langsung menyimpan ke folder source. File, versi terbaru, posisi, cakupan perubahan, dan syntax diperiksa lebih dahulu.",
+    "Edit yang didukung dikumpulkan di draft. Pilih Simpan untuk menulisnya ke folder source; file, versi terbaru, posisi, cakupan perubahan, dan syntax diperiksa lebih dahulu.",
   guideDirectUndo: "Batalkan mengembalikan edit visual terakhir pada sesi aktif.",
   guideDirectLocked: "JSX berulang, bersyarat, dinamis, atau tidak jelas dikunci dan tidak ditebak.",
   guideSafetyTitle: "Troubleshooting secara aman dan pahami batasannya",

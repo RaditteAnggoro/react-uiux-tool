@@ -101,7 +101,7 @@ new files; these have not been validated with the vendor renderer.
   Cmd/Ctrl+click multi-selection with one-step group movement.
 - Shows real screens and reusable components after one explicit Start local preview click.
 - Adds, copies, moves, aligns, edits, and deletes supported visual objects.
-- Saves supported changes directly to normal JSX/TSX and keeps one safe Undo step.
+- Collects supported changes in a draft and saves them to normal JSX/TSX.
 - Keeps business screens in Pages and shows only reusable visual items in Components.
 - Works locally with no cloud sign-in or automatic Git push.
 

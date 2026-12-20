@@ -93,7 +93,7 @@ test("a long table paginates deterministically and repeats the page header", () 
   const pageCount = pages.length;
   const headers = html.match(/data-band="band-header"/g) ?? [];
   assert.equal(headers.length, pageCount, "page header repeats on every page");
-  assert.match(html, new RegExp(`Page 2 of ${pageCount}`));
+  assert.match(html, new RegExp(`Halaman 2 dari ${pageCount}`));
   assert.equal(
     renderReportHtml(document, { data }),
     html,
@@ -220,7 +220,7 @@ test("page number expressions and bindings resolve with page context", () => {
     data: { invoice: { total: 1387500 }, lines: [] },
   });
   assert.match(html, /1[.,]387[.,]500|1387500/);
-  assert.match(html, /Page 1 of 1/);
+  assert.match(html, /Halaman 1 dari 1/);
 });
 
 test("grouped bands render once per contract with evaluated totals", () => {
@@ -250,7 +250,7 @@ test("page and total page context resolve in expressions", () => {
   const html = renderReportHtml(document, {
     data: { contracts: [], schedule: [] },
   });
-  assert.match(html, /Page 1 of 1/);
+  assert.match(html, /Halaman 1 dari 1/);
 });
 
 test("conditional styles apply and hidden elements disappear", () => {

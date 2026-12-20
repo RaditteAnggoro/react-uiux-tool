@@ -1,3 +1,4 @@
+import { isRepeatedFooter, isRepeatedHeader } from "./print-layout.js";
 import { narrativeLines, narrativeLineHeight } from "./narrative.js";
 import type { ReportBand, ReportDocumentV1 } from "./types.js";
 import { datasetRows } from "./data.js";
@@ -29,14 +30,6 @@ export interface PaginationOptions {
 
 export function contentHeight(document: ReportDocumentV1): number {
   return document.page.height - document.page.margins.top - document.page.margins.bottom;
-}
-
-function isRepeatedHeader(band: ReportBand): boolean {
-  return band.kind === "pageHeader" && band.repeat !== false;
-}
-
-function isRepeatedFooter(band: ReportBand): boolean {
-  return band.kind === "pageFooter" && band.repeat !== false;
 }
 
 function tableOf(band: ReportBand) {

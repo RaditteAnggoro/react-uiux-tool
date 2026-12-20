@@ -1,12 +1,13 @@
 import { reportCondition } from "../core/conditions.js";
 import { withParameterDefaults } from "../core/parameters.js";
 import { imagePosition } from "../core/image-position.js";
-import { tableCellText, tableColumnWidths, tableHeaderGroups, tableHeaderTextColor } from "../core/table.js";
+import { formatReportDate, tableCellText, tableColumnWidths, tableHeaderGroups, tableHeaderTextColor } from "../core/table.js";
 import type { ReportBand, ReportDocumentV1, ReportElement } from "../core/types.js";
 import { evaluateExpression } from "../core/expressions.js";
 import { toDecimalString } from "../core/decimal.js";
 import { resolvePath } from "../core/data.js";
 import { paginateReport, type PlacedBand } from "../core/pagination.js";
+import { pageNumberText } from "../core/print-layout.js";
 import { renderChartSvg, reportChartOptions } from "./chart.js";
 import { summarizeCrosstab } from "../core/crosstab.js";
 import { reportBarcode } from "../core/barcode.js";
@@ -27,20 +28,6 @@ export function escapeHtml(value: unknown): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
-}
-
-function formatDate(value: unknown, locale: string): string {
-  const date = value instanceof Date ? value : new Date(String(value));
-  if (Number.isNaN(date.getTime())) return escapeHtml(value);
-  try {
-    return new Intl.DateTimeFormat(locale, {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(date);
-  } catch {
-    return date.toISOString().slice(0, 10);
-  }
 }
 
 function fieldValue(
@@ -76,7 +63,7 @@ function fieldValue(
   if (format === "currency" || format === "decimal") {
     return escapeHtml(tableCellText(raw, { format, decimals: props.decimals }, document.locale));
   }
-  if (format === "date") return escapeHtml(formatDate(raw, document.locale));
+  if (format === "date") return escapeHtml(formatReportDate(raw, document.locale));
   return escapeHtml(raw);
 }
 
@@ -190,7 +177,7 @@ function renderElement(
         ? `<span class="el-label">${escapeHtml(props.label)}</span>`
         : "";
       const value = fieldValue(document, props, binding, scopedOptions, page, totalPages);
-      return `<div class="el el-field" data-id="${escapeHtml(element.id)}" style="${boxStyle(element, style)}"><span class="el-value">${value}</span>${label}</div>`;
+      return `<div class="el el-field" data-id="${escapeHtml(element.id)}" style="${boxStyle(element, style)}">${label}<span class="el-value">${value}</span></div>`;
     }
     case "image": {
       const src = typeof props.src === "string" ? props.src : "";
@@ -226,10 +213,7 @@ function renderElement(
       return `<div class="el el-${element.type}" data-id="${escapeHtml(element.id)}" style="${boxStyle(element, fill)}"></div>`;
     }
     case "pageNumber": {
-      const template = String(props.format ?? "Page {page} of {total}");
-      const text = template
-        .replace("{page}", String(page))
-        .replace("{total}", String(totalPages));
+      const text = pageNumberText(document, element, page, totalPages);
       return `<div class="el el-page-number" data-id="${escapeHtml(element.id)}" style="${boxStyle(element, style)}">${escapeHtml(text)}</div>`;
     }
     case "spacer":

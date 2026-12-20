@@ -289,6 +289,7 @@ export function bridgeSource(parentOrigin: string): string {
       if(event.data?.type==='uiux:mode'){const next=event.data.mode==='interact'?'interact':'design';if(next!==mode)cancelGesture();mode=next;show(selected);showMany();showHover(null);updateCursors();}
       if(event.data?.type==='uiux:select'){selected=findPosition(event.data);selectedMany=selected?[selected]:[];show(selected);showMany();}
       if(event.data?.type==='uiux:select-many'){
+        selectionLabel.textContent=event.data.language==='id'?'✓ DIPILIH':'✓ SELECTED';
         selectedMany=(Array.isArray(event.data.selections)?event.data.selections:[]).map(findPosition).filter(Boolean);
         selected=findPosition(event.data.primary)||selectedMany.at(-1)||null;show(selected);showMany();
         movablePositions=(Array.isArray(event.data.selections)?event.data.selections:[]).filter(value=>value?.movable===true);updateCursors();

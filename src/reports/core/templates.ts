@@ -320,7 +320,7 @@ function invoice(family: StyleFamilyId, locale = "id-ID"): ReportDocumentV1 {
           fontSize: 7,
           color: tokens.colors.muted,
         }),
-        { id: "el-page-number", type: "pageNumber", box: { x: 148, y: 3, width: 30, height: 5 }, props: { format: "Page {page} of {total}", fontSize: 7, align: "right", color: tokens.colors.muted } },
+        { id: "el-page-number", type: "pageNumber", box: { x: 148, y: 3, width: 30, height: 5 }, props: { fontSize: 7, align: "right", color: tokens.colors.muted } },
       ],
     },
   ];
@@ -462,7 +462,7 @@ function statement(family: StyleFamilyId, locale = "id-ID"): ReportDocumentV1 {
       height: 8,
       repeat: true,
       elements: [
-        { id: "el-statement-page", type: "pageNumber", box: { x: 148, y: 2, width: 30, height: 5 }, props: { format: "Page {page} of {total}", fontSize: 7, align: "right", color: tokens.colors.muted } },
+        { id: "el-statement-page", type: "pageNumber", box: { x: 148, y: 2, width: 30, height: 5 }, props: { fontSize: 7, align: "right", color: tokens.colors.muted } },
       ],
     },
   ];
@@ -514,7 +514,7 @@ function receipt(family: StyleFamilyId, locale = "id-ID"): ReportDocumentV1 {
       height: 8,
       repeat: true,
       elements: [
-        { id: "el-receipt-page", type: "pageNumber", box: { x: 148, y: 2, width: 30, height: 5 }, props: { format: "Page {page} of {total}", fontSize: 7, align: "right", color: tokens.colors.muted } },
+        { id: "el-receipt-page", type: "pageNumber", box: { x: 148, y: 2, width: 30, height: 5 }, props: { fontSize: 7, align: "right", color: tokens.colors.muted } },
       ],
     },
   ];
@@ -638,7 +638,7 @@ function loanSchedule(family: StyleFamilyId, locale = "id-ID"): ReportDocumentV1
       height: 8,
       repeat: true,
       elements: [
-        { id: "el-loan-page", type: "pageNumber", box: { x: 148, y: 2, width: 30, height: 5 }, props: { format: "Page {page} of {total}", fontSize: 7, align: "right", color: tokens.colors.muted } },
+        { id: "el-loan-page", type: "pageNumber", box: { x: 148, y: 2, width: 30, height: 5 }, props: { fontSize: 7, align: "right", color: tokens.colors.muted } },
       ],
     },
   ];
@@ -729,7 +729,7 @@ function dashboard(family: StyleFamilyId, locale = "id-ID"): ReportDocumentV1 {
       height: 8,
       repeat: true,
       elements: [
-        { id: "el-dash-page", type: "pageNumber", box: { x: 148, y: 2, width: 30, height: 5 }, props: { format: "Page {page} of {total}", fontSize: 7, align: "right", color: tokens.colors.muted } },
+        { id: "el-dash-page", type: "pageNumber", box: { x: 148, y: 2, width: 30, height: 5 }, props: { fontSize: 7, align: "right", color: tokens.colors.muted } },
       ],
     },
   ];
@@ -1253,7 +1253,7 @@ function preAnalysis(family: StyleFamilyId, locale = "id-ID"): ReportDocumentV1 
           fontSize: 7,
           color: tokens.colors.muted,
         }),
-        { id: "el-pre-page", type: "pageNumber", box: { x: 148, y: 2, width: 30, height: 5 }, props: { format: "Page {page} of {total}", fontSize: 7, align: "right", color: tokens.colors.muted } },
+        { id: "el-pre-page", type: "pageNumber", box: { x: 148, y: 2, width: 30, height: 5 }, props: { fontSize: 7, align: "right", color: tokens.colors.muted } },
       ],
     },
   ];
@@ -1390,7 +1390,7 @@ function approvalMemo(family: StyleFamilyId, locale = "id-ID"): ReportDocumentV1
       height: 8,
       repeat: true,
       elements: [
-        { id: "el-memo-page", type: "pageNumber", box: { x: 148, y: 2, width: 30, height: 5 }, props: { format: "Page {page} of {total}", fontSize: 7, align: "right", color: tokens.colors.muted } },
+        { id: "el-memo-page", type: "pageNumber", box: { x: 148, y: 2, width: 30, height: 5 }, props: { fontSize: 7, align: "right", color: tokens.colors.muted } },
       ],
     },
   ];
