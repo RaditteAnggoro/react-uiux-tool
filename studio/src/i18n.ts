@@ -604,8 +604,7 @@ export const en = {
   preset_accent: "Accent",
   preset_card: "Card",
   preset_danger: "Danger",
-  stylePresetHint: "Apply a style preset to the selected element; source follows the choice.",
-  styleApplied: "Style applied to source",
+  stylePresetHint: "Add this style to the draft for the selected element. Save writes it to source.",
 
   reportStudio: "Report Studio",
   reportDescription:
@@ -1219,8 +1218,7 @@ export const id: Record<Key, string> = {
   preset_accent: "Aksen",
   preset_card: "Kartu",
   preset_danger: "Bahaya",
-  stylePresetHint: "Terapkan preset gaya ke elemen terpilih; source mengikuti pilihan.",
-  styleApplied: "Gaya diterapkan ke source",
+  stylePresetHint: "Tambahkan gaya ini ke draft untuk elemen terpilih. Simpan menulisnya ke source.",
 
   reportStudio: "Studio Laporan",
   reportDescription:

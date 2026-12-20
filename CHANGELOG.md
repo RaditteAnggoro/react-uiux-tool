@@ -13,6 +13,9 @@ authoritative history; entries describe user-visible behavior.
   file changed by Undo and the tab closed to make room.
 - Render Desktop at 1280 px and scale it to fit, with a notice when Tailwind or PostCSS
   styles are missing. Shift+click also adds objects to the selection.
+- Open each canvas screen at its own scroll position. A screen could open part-way down
+  after the previous one was scrolled.
+- Say that style presets go to the draft, and describe the Next.js runtime in the in-app guide.
 
 - Open YRF reports with the whole page in view, with **Fit page** and **Fit width**. Sections
   that can grow now push the next section down, so their contents no longer overlap.

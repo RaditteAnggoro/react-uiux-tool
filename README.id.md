@@ -100,6 +100,8 @@ tempat semula disertai peringatan.
   Shift+klik, atau kotak seleksi memilih beberapa objek, dan hingga 100 objek pindah dalam
   satu langkah.
 - Menambah, menyalin, memindahkan, meratakan, mengubah, dan menghapus objek yang didukung.
+- Menerapkan gaya siap pakai (Judul, Teks isi, Redup, Aksen, Kartu, Bahaya) dari
+  **Component → Gaya** ke objek terpilih. Gaya masuk ke draft seperti edit lain.
 - Mengumpulkan perubahan dalam draft dengan Undo/Redo dan pemulihan, lalu menyimpannya ke
   JSX/TSX biasa. Edit dari luar pada baris terpisah dipertahankan; yang bertumpuk
   ditampilkan sebagai konflik.
@@ -137,6 +139,10 @@ npm start
 Buka alamat `http://127.0.0.1:<port>` yang muncul di terminal. Hentikan dengan
 **Ctrl+C**; menutup tab browser tidak menghentikan service Node. Untuk development,
 gunakan `npm run dev`.
+
+Simpan folder ini di luar lokasi yang disinkronkan ke cloud seperti iCloud Drive. Di macOS,
+iCloud bisa memindahkan file `node_modules` dan `.git` dari disk, sehingga build dan perintah
+Git gagal.
 
 ```bash
 # Analisis read-only, tidak menjalankan aplikasi target

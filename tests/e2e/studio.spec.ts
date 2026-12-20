@@ -1251,9 +1251,11 @@ test("React formatting palette writes a selected text style to source", async ({
 });
 
 
-test("style presets apply to the selected React element and update source", async ({ page }) => {
+test("style presets go to the draft and reach source on Save", async ({ page }) => {
   await page.goto("/");
-  await openFixtureProject(page);
+  const root = await openFixtureProject(page);
+  const source = () => readFile(path.join(root, "src/App.tsx"), "utf8");
+  const original = await source();
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await frame.getByRole("button", { name: "Create project" }).click();
   await expect(page.locator(".selected-heading")).toBeVisible();
@@ -1264,12 +1266,15 @@ test("style presets apply to the selected React element and update source", asyn
     .locator(".style-preset-chips")
     .getByRole("button", { name: "Heading", exact: true });
   await expect(heading).toBeEnabled();
+  await expect(heading).toHaveAttribute("title", /to the draft/);
   await heading.click();
   await expect(page.locator('.studio-header:not([data-draft-count="0"])')).toHaveCount(1);
   await expect(
     frame.getByRole("button", { name: "Create project" }),
   ).toHaveCSS("font-size", "28px");
+  expect(await source()).toBe(original);
   await commitDraft(page);
+  expect(await source()).toMatch(/fontSize: "?28/);
 });
 
 

@@ -105,6 +105,8 @@ that ignores its position returns to its place with a warning.
 - Selects logical compound controls (`Form.Field`, date/range). Cmd/Ctrl+click,
   Shift+click or a marquee selects several objects, and up to 100 move in one step.
 - Adds, copies, moves, aligns, edits, and deletes supported visual objects.
+- Applies ready-made styles (Heading, Body text, Muted, Accent, Card, Danger) from
+  **Components → Styles** to the selected objects. They go to the draft like other edits.
 - Collects changes in a draft with Undo/Redo and crash recovery, then saves them to
   normal JSX/TSX. Edits made elsewhere on separate lines are kept; overlaps show a conflict.
 - Tries component states with Boards: literal props, Storybook args and local providers.
@@ -140,6 +142,9 @@ npm start
 Open the `http://127.0.0.1:<port>` URL printed in the terminal. Stop Studio and its
 managed preview with **Ctrl+C**. Closing a browser tab does not stop Node.
 For source development, use `npm run dev` instead of `npm start`.
+
+Keep this folder outside cloud-synced locations such as iCloud Drive. On macOS, iCloud can
+move `node_modules` and `.git` files off the disk, which makes builds and Git commands fail.
 
 ```bash
 # Read-only project report; does not start the target application
