@@ -1659,7 +1659,11 @@ test("component tabs synchronize preview and retain both files when a draft tab 
     await tree.locator(`[data-tree-key="file:src/views/${name}.jsx"]`).click();
     await tree.locator(".component-row", { hasText: name }).click();
     await expect(view(name)).toBeVisible();
-    await view(name).click();
+    // The preview can reload after a draft, which drops a click that lands on the old document.
+    await expect(async () => {
+      await view(name).click();
+      await expect(page.locator(".selected-heading")).toContainText("h1", { timeout: 2_000 });
+    }).toPass({ timeout: 15_000 });
     const field = page.getByLabel("Property name", { exact: true });
     await field.fill("title");
     await page.getByLabel("Literal value").fill(`Draft ${name}`);

@@ -5,6 +5,7 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useLayoutEffect,
   useId,
   useMemo,
   useRef,
@@ -1511,7 +1512,8 @@ export default function App() {
       return current.includes(selectedId) ? current : [selectedId];
     });
   }, [selectedId]);
-  useEffect(() => {
+  // Reset the fields in the same commit as the selection, so typing cannot land before the reset.
+  useLayoutEffect(() => {
     if (!selected) return;
     if (propDraft.current.elementId !== selectedId) propDraft.current = { elementId: selectedId, dirty: false };
     setTextValue(selected.text || "");
