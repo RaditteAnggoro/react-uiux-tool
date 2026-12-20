@@ -3,7 +3,7 @@
 Evidence below concerns the tested fixture/pattern only. It is not a guarantee for
 all projects using the same framework or library. Development host: macOS, Node
 24.22.1 for the earlier generator baseline. Windows Node 24.0.0 was exercised for
- the November 26 follow-up. Tool versions: React/React DOM 19.3.1, Vite 8.3.5, TypeScript 5.9.3.
+the November 26 follow-up. CI covers Linux, Windows and macOS. Tool versions: React/React DOM 19.3.1, Vite 8.3.5, TypeScript 5.9.3.
 
 | Target / pattern                                    | Status                     | Exercised evidence / boundary                                                                                                                           |
 | --------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -25,9 +25,12 @@ all projects using the same framework or library. Development host: macOS, Node
 | `.map()`, conditional JSX, spread/dynamic ownership | Inspect/read-only          | Demo and engine fixtures expose reasons; no single-row rewrite promise                                                                                  |
 | Reusable local project components                   | Tested subset              | Components filters out business views/pages/screens/routes and nonvisual modules; drag stages JSX and relative imports; default/named and memo/forwardRef-wrapped exports supported |
 | Selection, move, align, delete, and Undo             | Tested subset              | Static elements with event bindings can be deleted and undone; ambiguous repeated component instances require exact source-tree selection; runtime identity and all project layouts remain unverified |
+| Canvas position equals saved position | Tested subset | Browser fixture moves, nudges and aligns objects whose margins come from CSS, `rem`, `auto` and flex, then compares the page before and after Save within 1 px. Up to 100 objects per step. Measured at the chosen canvas width; components that ignore `style` return with a warning. |
+| Canvas widths | Tested subset | Desktop 1280, tablet 768 and mobile 390 px render at their real width and scale to fit; device APIs are not emulated. |
+| Page tabs | Tested subset | Up to three tabs keep draft, selection and scroll position in a synthetic multi-screen project. A fourth screen replaces a clean tab and says which. |
 | Existing JSX subtree duplication                    | Tested subset              | Copies without identities or spreads into an eligible container in the same file and scope; one literal identity may be changed for a sibling; multiple identities and ID references are rejected |
 | Direct local context-provider inference             | Tested subset              | Provider-backed menu fixture and a large private application check passed; nested/dynamic/router/auth setup is not promised                               |
-| Isolated Design fetch/XHR service guard             | Tested subset              | Cross-origin, non-GET/HEAD, and `.SVC` requests receive a generic local empty envelope; App preview/Interact remain unchanged                            |
+| Isolated Design fetch/XHR service guard             | Tested subset              | Cross-origin, non-GET/HEAD, and `.SVC` requests receive a generic local empty envelope; App preview remains unchanged                            |
 | TypeScript/JavaScript config aliases                | Tested subset              | `tsconfig.json`, `jsconfig.json`, local `extends`/project references, `baseUrl`, multiple path targets, exact and terminal `/*` aliases                 |
 | Lazy-loaded screen references                       | Tested subset              | Literal `React.lazy(() => import("..."))` and imported `lazy` default-export usages are linked in static fixtures; computed imports and arbitrary factories remain unresolved |
 | Vite/Webpack static aliases                         | Tested subset              | Object and array aliases; CommonJS `__dirname`, `import.meta.dirname`, and ESM `fileURLToPath(new URL(...))` forms; config is parsed but never executed |
@@ -41,9 +44,10 @@ all projects using the same framework or library. Development host: macOS, Node
 | CSS provenance                                      | Partial                    | Grounded declarations/references; no full computed cascade resolver                                                                                     |
 | Global design-token rewrite | Tested subset | Style reviews an exact CSS diff for one unique top-level `:root` declaration. Apply and Undo preserve byte formatting and keep the preview document for self-accepting plain CSS. |
 | Visual regression                                   | NOT RUN / unavailable      | No integrated screenshot-difference engine                                                                                                              |
+| CI: Linux, Windows, macOS | Tested in CI | Unit tests, type check and build on Node 22 and 24. Chromium browser journeys, including an installed Next.js fixture, on Node 24. One icon-rail check is skipped on macOS CI. |
 | macOS Node 24                                       | Development host exercised | Build, generator checks, and local controller workflow run here                                                                                         |
-| Windows Node 24 / Chrome | Local development host exercised | Follow-up native application tests, TypeScript checks and Chrome journeys on Windows. Cross-platform CI on the candidate remains open. |
-| Linux | Unverified locally | CI is configured for Linux. A candidate run is required. |
+| Windows Node 24 / Chrome | Local development host exercised | Follow-up native application tests, TypeScript checks and Chrome journeys on Windows. |
+| Linux | CI only | Not exercised by hand. |
 | ChromeOS Linux                                      | Experimental               | No native ChromeOS filesystem integration tested                                                                                                        |
 
 Recorded generator commands are reproducible from exported `templateFiles` and

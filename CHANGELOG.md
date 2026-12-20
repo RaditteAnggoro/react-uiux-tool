@@ -5,6 +5,15 @@ authoritative history; entries describe user-visible behavior.
 
 ## Unreleased
 
+- Show on the React canvas what Save writes. Drag, arrow keys and alignment measure the
+  real result in the page and save those margins. Up to 100 objects move together, a
+  nested child moves once, and a component that ignores its position returns with a warning.
+- Keep edits on the object that was clicked after a drag. Page tabs keep drafts, selection
+  and scroll position, arrow keys stay with the selected object, and messages name the
+  file changed by Undo and the tab closed to make room.
+- Render Desktop at 1280 px and scale it to fit, with a notice when Tailwind or PostCSS
+  styles are missing. Shift+click also adds objects to the selection.
+
 - Open YRF reports with the whole page in view, with **Fit page** and **Fit width**. Sections
   that can grow now push the next section down, so their contents no longer overlap.
   Landscape reports use a landscape page, and text scales with the page.

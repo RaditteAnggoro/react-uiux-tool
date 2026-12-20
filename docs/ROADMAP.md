@@ -1,7 +1,7 @@
 # Roadmap React UI/UX Tool
 
 Disusun 20 Desember 2026 dari audit commit `73debd8` dan perbandingan 35 repo GitHub.
-Status: **F0 dan F1 sudah dikerjakan** pada 20 Desember 2026; CI untuk F0 belum dijalankan.
+Status: **F0 dan F1 sudah dikerjakan** pada 20 Desember 2026 dan lolos CI di Linux, Windows, dan macOS.
 F2–F7 masih usulan. Nomor versi adalah target, bukan janji rilis.
 
 ## Arah
