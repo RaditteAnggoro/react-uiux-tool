@@ -1,2 +1,4 @@
 # Canonical serialized report fixtures must retain their exact bytes on checkout.
 fixtures/reports/synthetic/*.report.json text eol=lf
+# The notices generator compares exact text, so checkouts must not convert line endings.
+THIRD_PARTY_NOTICES.md text eol=lf

@@ -289,7 +289,7 @@ test("PDF follows the same pagination as the HTML renderer", () => {
   const text = Buffer.from(result.bytes).toString("latin1");
   const count = Number(/\/Count (\d+)/.exec(text)?.[1] ?? "0");
   assert.ok(count > 1, `expected multiple PDF pages, got ${count}`);
-  assert.match(text, /Page 2 of \d+/);
+  assert.match(text, /Halaman 2 dari \d+/);
 });
 
 test("PDF positions the first body band below the page header", () => {

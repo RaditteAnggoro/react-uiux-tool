@@ -1020,6 +1020,11 @@ export default function App() {
         : nextSelectedIds.at(-1) ?? nextSelectedId,
     );
   };
+  const leaveProject = () => {
+    if (draftOpen) return setModal("leave-project");
+    setScreen("home");
+    if (preview) flash(t("leavePreviewHint"));
+  };
   const switchLanguage = (value: "en" | "id") => {
     setLanguage(value);
     localStorage.setItem("uiux-language", value);
@@ -1361,7 +1366,7 @@ export default function App() {
   ]);
   useEffect(() => {
     sendMode();
-  }, [mode, preview, frameSrc]);
+  }, [mode, preview, frameSrc, language]);
   useEffect(() => {
     if (preview && preview.kind !== "next") setPreviewState("starting");
   }, [frameSrc, preview?.kind]);
@@ -1688,6 +1693,7 @@ export default function App() {
     frame.current.contentWindow?.postMessage(
       {
         type: "uiux:select-many",
+        language,
         selections: sourceIds.map(positionFor),
         primary: selectedId ? positionFor(selectedId) : null,
         readyToken,
@@ -3145,7 +3151,7 @@ export default function App() {
     return patch ? (
       <div className="diff-content">
         <div className="diff-summary">
-          <Badge tone="accent">{t("pending")}</Badge>
+          <Badge tone="accent">{t("writesToSource")}</Badge>
           <span>{patch.file}</span>
           <Badge>{patch.scope}</Badge>
         </div>
@@ -4483,7 +4489,7 @@ export default function App() {
                 <button
                   className="button accent"
                   disabled={busy || report.readiness.state === "UNSUPPORTED"}
-                  title={report.readiness.reason}
+                  title={evidence(report.readiness.reason)}
                   onClick={() => void act(startApprovedPreview)}
                 >
                   {report.readiness.state === "UNSUPPORTED"
@@ -4506,7 +4512,7 @@ export default function App() {
           >
             <button
               className="brand"
-              onClick={() => setModal("leave-project")}
+              onClick={leaveProject}
               title={t("leaveWorkspace")}
             >
               <span className="brand-icon">
@@ -4571,7 +4577,7 @@ export default function App() {
                 className="rail-button rail-exit"
                 title={t("leaveWorkspace")}
                 aria-label={t("leaveWorkspace")}
-                onClick={() => setModal("leave-project")}
+                onClick={leaveProject}
               >
                 <Icon name="exit" />
               </button>
@@ -5153,7 +5159,7 @@ export default function App() {
                     disabled={
                       tabSwitching || (!preview && report.readiness.state === "UNSUPPORTED")
                     }
-                    title={report.readiness.reason}
+                    title={evidence(report.readiness.reason)}
                     onClick={() =>
                       void act(async () => {
                         if (preview) {
@@ -5353,7 +5359,7 @@ export default function App() {
                       <button
                         className="button accent"
                         disabled={report.readiness.state === "UNSUPPORTED"}
-                        title={report.readiness.reason}
+                        title={evidence(report.readiness.reason)}
                         onClick={() => setModal("preview")}
                       >
                         <Icon name="play" size={15} />
@@ -5524,14 +5530,12 @@ export default function App() {
           onClose={() => setModal(null)}
         >
           <p>{t("leaveWorkspaceMessage")}</p>
-          {draftOpen && (
-            <p role="alert">
-              {language === "id"
-                ? `Ada draft belum disimpan (${draftCount}). Pilih simpan atau buang sebelum keluar.`
-                : `Unsaved draft (${draftCount}). Save or discard it before leaving.`}
-            </p>
-          )}
-          {draftOpen && pageTabs.length > 0 && (
+          <p role="alert">
+            {language === "id"
+              ? `Ada draft belum disimpan (${draftCount}). Pilih simpan atau buang sebelum keluar.`
+              : `Unsaved draft (${draftCount}). Save or discard it before leaving.`}
+          </p>
+          {pageTabs.length > 0 && (
             <ul className="tab-summary">
               {pageTabs.map((tab) => (
                 <li key={tab.id}>
@@ -5546,46 +5550,32 @@ export default function App() {
             <button className="button" onClick={() => setModal(null)}>
               {t("stayInWorkspace")}
             </button>
-            {draftOpen ? (
-              <>
-                <button
-                  className="button"
-                  disabled={busy}
-                  onClick={() => {
-                    void discardDraft().then((discarded) => {
-                      if (!discarded) return;
-                      setModal(null);
-                      setScreen("home");
-                    });
-                  }}
-                >
-                  {language === "id" ? "Buang & keluar" : "Discard & leave"}
-                </button>
-                <button
-                  className="button accent"
-                  disabled={busy}
-                  onClick={() => {
-                    void saveDraft().then((saved) => {
-                      if (!saved) return;
-                      setModal(null);
-                      setScreen("home");
-                    });
-                  }}
-                >
-                  {language === "id" ? "Simpan & keluar" : "Save & leave"}
-                </button>
-              </>
-            ) : (
-              <button
-                className="button accent"
-                onClick={() => {
+            <button
+              className="button"
+              disabled={busy}
+              onClick={() => {
+                void discardDraft().then((discarded) => {
+                  if (!discarded) return;
                   setModal(null);
                   setScreen("home");
-                }}
-              >
-                {t("leaveWorkspace")}
-              </button>
-            )}
+                });
+              }}
+            >
+              {language === "id" ? "Buang & keluar" : "Discard & leave"}
+            </button>
+            <button
+              className="button accent"
+              disabled={busy}
+              onClick={() => {
+                void saveDraft().then((saved) => {
+                  if (!saved) return;
+                  setModal(null);
+                  setScreen("home");
+                });
+              }}
+            >
+              {language === "id" ? "Simpan & keluar" : "Save & leave"}
+            </button>
           </div>
         </Modal>
       )}

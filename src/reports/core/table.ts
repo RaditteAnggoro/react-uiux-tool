@@ -81,6 +81,19 @@ export function tableCellText(value: unknown, column: Record<string, unknown>, l
   } catch { return String(value); }
 }
 
+/** Locale date for fields; text that is not a date is returned unchanged. */
+export function formatReportDate(value: unknown, locale: string): string {
+  const date = value instanceof Date ? value : new Date(String(value));
+  if (Number.isNaN(date.getTime())) return String(value);
+  try {
+    // A date without a time is a calendar date: never shift it to the previous day.
+    const timeZone = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? "UTC" : undefined;
+    return new Intl.DateTimeFormat(locale, { year: "numeric", month: "2-digit", day: "2-digit", timeZone }).format(date);
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
+}
+
 /** Pick legible black or white text for a solid hexadecimal table header. */
 export function tableHeaderTextColor(value: unknown): string {
   const hex = typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value : "#f1f4f8";

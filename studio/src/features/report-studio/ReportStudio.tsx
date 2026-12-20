@@ -23,6 +23,7 @@ import CanvasRulers from "./CanvasRulers";
 import TableStructureEditor from "./TableStructureEditor";
 import TableRulesEditor from "./TableRulesEditor";
 import { tableHeaderGroups, tableHeaderMatrix, tableHeaderTextColor } from "../../../../src/reports/core/table";
+import { bandsInPrintOrder, pageNumberText } from "../../../../src/reports/core/print-layout";
 import { asRecord, csvToRecords, parseCsv } from "../../../../src/reports/core/data";
 import { imagePosition } from "../../../../src/reports/core/image-position";
 import { appendPdfPages, appendReportSections } from "./report-imports";
@@ -2340,10 +2341,11 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                     }}
                   >
                     {showRuler && <CanvasRulers width={page.width} height={page.height} scale={scale} step={10} unit={document.units} />}
-                    {document.bands.map((band) => (
+                    {bandsInPrintOrder(document.bands).map((band) => (
                       <BandView
                         key={band.id}
                         band={band}
+                        locale={document.locale}
                         scale={scale}
                         selectedId={selectedId}
                         selectedIds={selectedIds}
@@ -3266,6 +3268,7 @@ function PaletteIcon({ name }: { name: string }) {
 
 function BandView({
   band,
+  locale,
   scale,
   selectedId,
   selectedIds,
@@ -3280,6 +3283,7 @@ function BandView({
   barcodeMissing,
 }: {
   band: ReportBand;
+  locale: string;
   scale: number;
   selectedId: string | null;
   selectedIds: string[];
@@ -3467,7 +3471,7 @@ function BandView({
           {element.type === "barcode" && <Suspense fallback={null}>
             <BarcodePreview element={element} data={data} missing={barcodeMissing} />
           </Suspense>}
-          {element.type === "pageNumber" && <span>Page 1 of 1</span>}
+          {element.type === "pageNumber" && <span>{pageNumberText({ locale }, element, 1, 1)}</span>}
             </>
           )}
         </div>

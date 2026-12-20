@@ -673,7 +673,7 @@ test("project palette uses an observed compound wrapper for a non-button compone
   await stopPreview(page);
 });
 
-test("leaving the project requires an explicit choice", async ({ page }) => {
+test("leaving the project without a draft needs no confirmation", async ({ page }) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-leave-"));
   fixtureRoots.add(root);
   await cp(path.resolve("fixtures/demo"), root, { recursive: true });
@@ -685,18 +685,9 @@ test("leaving the project requires an explicit choice", async ({ page }) => {
   const leave = page.locator(".icon-rail").getByRole("button", { name: "Leave project workspace" });
   await leave.focus();
   await page.keyboard.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "Leave this project workspace?" });
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText("Changes already saved to source will remain");
-  await dialog.getByRole("button", { name: "Stay in project" }).click();
-  await expect(leave).toBeVisible();
-  await page.locator(".studio-header .brand").click();
-  await expect(dialog).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-  await leave.click();
-  await dialog.getByRole("button", { name: "Leave project workspace" }).click();
   await expect(page.getByRole("button", { name: /Open Existing Project/ })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByText("The local preview will keep running until you stop it.")).toBeVisible();
 });
 
 test("folder picker cancellation is quiet and failures offer manual path entry", async ({ page }) => {
@@ -1387,6 +1378,12 @@ test("edits do not prompt and leaving offers save or discard", async ({ page }) 
   const dialog = page.getByRole("dialog", { name: "Leave this project workspace?" });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Save & leave" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Stay in project" }).click();
+  await page.locator(".studio-header .brand").click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.locator(".icon-rail").getByRole("button", { name: "Leave project workspace" }).click({ force: true });
   await dialog.getByRole("button", { name: "Discard & leave" }).click();
   await expect(page.getByRole("button", { name: /Open Existing Project/ })).toBeVisible();
   expect(dialogs).toBe(0);
@@ -1457,6 +1454,10 @@ test("clicking a compound form control selects its logical Form.Field owner", as
   await expect(page.locator(".selected-heading")).toContainText("Form.Field");
   await expect(frame.locator('[data-uiux-selection="primary"]')).toBeVisible();
   await expect(frame.getByText("SELECTED")).toBeVisible();
+  await page.locator(".studio-header").getByLabel("Language").selectOption("id");
+  await expect(page.frameLocator("iframe").getByText("✓ DIPILIH")).toBeVisible();
+  await page.locator(".studio-header").getByLabel("Bahasa").selectOption("en");
+  await expect(frame.getByText("✓ SELECTED")).toBeVisible();
   await expect(page.getByText(/exact component instance could not be determined/i)).toHaveCount(0);
   await expect(page.locator(".source-location")).toContainText("App.jsx");
   await stopPreview(page);

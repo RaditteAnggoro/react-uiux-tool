@@ -18,7 +18,7 @@ for the same workflow as an interactive tour.
 - [Open and analyze a project](#5-open-an-existing-project-and-read-analysis)
 - [Select and edit visually](#6-select-elements-use-modes-and-open-source)
 - [Add, copy, move, align, and delete](#9-fixed-structure-and-keyboard-alternatives)
-- [Undo and review with Git](#10-direct-writes-git-review-and-undo)
+- [Undo and review with Git](#10-save-git-review-and-undo)
 - [Troubleshoot safely](#12-troubleshooting-and-privacy)
 - [Create and edit reports](#14-report-studio-create-and-edit-reports)
 - [Practice report drag and drop](#add-move-and-resize-objects)
@@ -85,8 +85,8 @@ preview risk, drag/drop, properties, events, and limitations can be read first.
 Choose **Open Existing Project** and select a trusted React project. Read the project
 report before starting its local preview; this first check does not execute project
 scripts. In Studio, select a fixed JSX object in Pages, inspect it in Design, and use
-the supported Props/Events/Layout controls. Changes write directly to that project,
-so use a disposable branch or fixture when learning and review with Git before push.
+the supported Props/Events/Layout controls. Changes collect in a draft and
+reach that project when you choose **Save**, so use a disposable branch or fixture when learning and review with Git before push.
 
 ```mermaid
 flowchart LR
@@ -306,21 +306,22 @@ literal `id`, `name`, `fromName`, `toName`, or `*Id` inside it, then supply the 
 value. The subtree is copied beside the original with that identity changed.
 
 Basic element insertion may also include checked fixed values and a safe event that
-references an existing in-scope function. Every supported action writes immediately.
+references an existing in-scope function. Supported actions go to the draft.
 Drag a selected object directly to reposition it. Arrow keys move 1 px and
 Ctrl/Command+Arrow moves 8 px. Ctrl/Command-click selects multiple objects; dragging
 one selected object moves the group. Layout provides visual Align left/right/top/
 bottom controls. Use **Delete selected object**, Delete, or Backspace to remove an
-eligible fixed object. Command/Ctrl+Z restores the latest source edit. **Move Up**
+eligible fixed object. Command/Ctrl+Z restores the latest edit. **Move Up**
 and **Move Down** change source order. The tool never invents handler logic.
 
 Repeated/conditional objects, unclear placement, unsupported nesting, and dynamic
 containers are blocked. Private/unresolved components and required prop values are
 not guessed. Read the reason and use source editing when an operation is unsupported.
 
-## 10. Direct writes, Git review, and undo
+## 10. Save, Git review, and undo
 
-Supported visual actions write directly to the selected source file. Before writing,
+Supported visual actions collect in a draft; **Save** writes them to source. CSS token
+changes are the exception: they are written when you apply their review. Before writing,
 the engine rechecks the path, analyzed hash, operation, nesting, export, and syntax.
 If VS Code or another process changed the file, the write fails rather than overwrite
 it. Re-analyze before trying again.

@@ -5,6 +5,16 @@ authoritative history; entries describe user-visible behavior.
 
 ## Unreleased
 
+- Print report field labels above their values in Preview and PDF. PDF text no longer
+  overlaps its label, and text, fields and page numbers follow their alignment.
+  Right-aligned table headers line up with their values.
+- Show sections in print order in Design. Saved report files keep their stored order.
+- Follow the report language for page numbers without an explicit format, and format
+  date fields in PDF as in Preview. Dates without a time no longer depend on the time zone.
+- Describe edits as a draft that is written on Save. Leaving a project without a draft
+  no longer asks for confirmation. The selection label and preview button hints follow
+  the interface language.
+
 - Preserve mounted React state during draft edits and Undo in supported isolated
   component modules. Show a detected Next.js route's source alongside the running preview.
 - Set literal parameters for individual linked reports. Preview and PDF read those

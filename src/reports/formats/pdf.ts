@@ -1,10 +1,12 @@
 import { reportCondition } from "../core/conditions.js";
 import { withParameterDefaults } from "../core/parameters.js";
 import { imagePosition } from "../core/image-position.js";
-import { tableCellText, tableColumnWidths, tableHeaderGroups, tableHeaderMatrix, tableHeaderTextColor } from "../core/table.js";
+import { formatReportDate, tableCellText, tableColumnWidths, tableHeaderGroups, tableHeaderMatrix, tableHeaderTextColor } from "../core/table.js";
 import { resolvePath } from "../core/data.js";
 import type { ReportDocumentV1, ReportElement } from "../core/types.js";
 import { paginateReport, type PlacedBand } from "../core/pagination.js";
+import { pageNumberText } from "../core/print-layout.js";
+import { helveticaWidth } from "./pdf-font.js";
 import { evaluateExpression } from "../core/expressions.js";
 import { toDecimalString } from "../core/decimal.js";
 import { decodePdfImage, type PdfImageData } from "./pdf-image.js";
@@ -39,6 +41,19 @@ function textLine(state: PdfContent, x: number, y: number, value: string, size: 
   state.push(
     `BT ${bold ? "/F2" : "/F1"} ${size} Tf ${(x * MM).toFixed(2)} ${(y * MM).toFixed(2)} Td (${escapePdfText(value, state)}) Tj ET`,
   );
+}
+
+const LABEL_SIZE = 6.5;
+const LABEL_COLOR = "0.420 0.447 0.502";
+const LINE_HEIGHT = 1.2;
+const textWidthMm = (value: string, size: number, bold = false) => helveticaWidth(value, size, bold) / MM;
+
+/** Draw one line inside an element box. `top` is the top of the line, not its baseline. */
+function boxLine(content: PdfContent, element: ReportElement, x: number, top: number, value: string, size: number, bold: boolean): void {
+  const space = element.box.width - textWidthMm(value, size, bold);
+  const { align } = element.props;
+  const offset = align === "right" ? space : align === "center" ? space / 2 : 0;
+  textLine(content, x + Math.max(0, offset), top - size / MM, value, size, bold);
 }
 
 const points = (mm: number) => (mm * MM).toFixed(2);
@@ -123,7 +138,7 @@ function drawCrosstab(content: PdfContent, element: ReportElement, document: Rep
       if (heading) content.push(`q 0.92 g ${box} f Q`);
       content.push(`q 0.7 G 0.35 w ${box} S Q`);
       content.push(`q ${box} W n`);
-      if (value.length * size * 0.53 / MM > width - 1.5) content.clippedCells++;
+      if (textWidthMm(value, size, heading) > width - 1.5) content.clippedCells++;
       textLine(content, left + 0.7, bottom + (height - size / MM) / 2 + 0.4, value, size, heading);
       content.push("Q");
     });
@@ -166,7 +181,8 @@ function fieldText(
   if (element.props.format === "currency" || element.props.format === "decimal") {
     return tableCellText(value, { format: element.props.format, decimals: element.props.decimals }, document.locale);
   }
-  return value === undefined || value === null ? "" : String(value);
+  if (value === undefined || value === null || value === "") return "";
+  return element.props.format === "date" ? formatReportDate(value, document.locale) : String(value);
 }
 
 function drawBand(
@@ -252,21 +268,19 @@ function drawBand(
       content.push(`q ${textColor} rg`);
       String(element.props.text ?? "")
         .split("\n")
-        .forEach((line, index) => textLine(content, x, y - (placed.textFragment !== undefined ? size / MM : 0) - index * (size / MM) * 1.2, line, size, bold));
+        .forEach((line, index) => boxLine(content, element, x, y - index * (size / MM) * LINE_HEIGHT, line, size, bold));
       content.push("Q");
     } else if (element.type === "field") {
       const textColor = typeof element.props.color === "string" && /^#[0-9a-f]{6}$/i.test(element.props.color) ? [1, 3, 5].map((i) => (parseInt(String(element.props.color).slice(i, i + 2), 16) / 255).toFixed(3)).join(" ") : "0 0 0";
+      const label = typeof element.props.label === "string" ? element.props.label.toUpperCase() : "";
+      if (label) {
+        content.push(`q ${LABEL_COLOR} rg`);
+        boxLine(content, element, x, y, label, LABEL_SIZE, bold);
+        content.push("Q");
+      }
+      const valueTop = label ? y - LABEL_SIZE / MM * LINE_HEIGHT : y;
       content.push(`q ${textColor} rg`);
-      const label = typeof element.props.label === "string" ? element.props.label : "";
-      textLine(content, x, y, label.toUpperCase(), Math.max(6, size - 2), false);
-      textLine(
-        content,
-        x,
-        y - (size / MM) * 0.45,
-        fieldText(document, element, data, placed.scopeRows, pageNumber, totalPages),
-        size,
-        bold,
-      );
+      boxLine(content, element, x, valueTop, fieldText(document, element, data, placed.scopeRows, pageNumber, totalPages), size, bold);
       content.push("Q");
     } else if (element.type === "line") {
       content.push(
@@ -284,15 +298,7 @@ function drawBand(
         `q ${rgb(element.props.borderColor ?? element.props.color, "#cbd5e1")} RG ${(Math.max(0, Number.isFinite(width) ? width : 0.4) * MM).toFixed(2)} w ${rect} S Q`,
       );
     } else if (element.type === "pageNumber") {
-      const template = String(element.props.format ?? "Page {page} of {total}");
-      textLine(
-        content,
-        x,
-        y,
-        template.replace("{page}", String(pageNumber)).replace("{total}", String(totalPages)),
-        size,
-        false,
-      );
+      boxLine(content, element, x, y, pageNumberText(document, element, pageNumber, totalPages), size, false);
     } else if (element.type === "table") {
       const columns = Array.isArray(element.props.columns)
         ? (element.props.columns as Array<Record<string, unknown>>)
@@ -317,13 +323,14 @@ function drawBand(
         else if (rowStyle?.background || bodyColor) content.push(`q ${rowStyle?.background ? rgb(rowStyle.background, "#ffffff") : bodyColor} rg ${(left * MM).toFixed(2)} ${(bottom * MM).toFixed(2)} ${(width * MM).toFixed(2)} ${(height * MM).toFixed(2)} re f Q`);
         if (borderWidth > 0) content.push(`q ${borderColor} RG ${(borderWidth * MM).toFixed(2)} w ${(left * MM).toFixed(2)} ${(bottom * MM).toFixed(2)} ${(width * MM).toFixed(2)} ${(height * MM).toFixed(2)} re S Q`);
         const size = 7;
-        const textWidth = text.length * size * 0.52 / MM;
+        const strong = header || rowStyle?.bold === true;
+        const textWidth = textWidthMm(text, size, strong);
         if (textWidth > Math.max(0, width - 2)) content.clippedCells++;
         const textX = align === "right" ? Math.max(left + 1, left + width - textWidth - 1) : align === "center" ? Math.max(left + 1, left + (width - textWidth) / 2) : left + 1;
         content.push(`q ${(left * MM).toFixed(2)} ${(bottom * MM).toFixed(2)} ${(width * MM).toFixed(2)} ${(height * MM).toFixed(2)} re W n`);
         if (header) content.push(`${headerTextColor} rg`);
         else if (rowStyle?.color) content.push(`${rgb(rowStyle.color, "#000000")} rg`);
-        textLine(content, textX, top - Math.min(height - 0.5, 3.5), text, size, header || rowStyle?.bold === true);
+        textLine(content, textX, top - Math.min(height - 0.5, 3.5), text, size, strong);
         content.push("Q");
       };
       const drawRow = (top: number, height: number, values: string[], header: boolean, rowStyle?: { color?: string; background?: string; bold?: boolean }) => {

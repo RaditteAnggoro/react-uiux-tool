@@ -171,6 +171,9 @@ test("Report Studio creates, edits, saves and previews a native report", async (
     const title = page.getByRole("textbox", { name: "Report title" });
     await expect(title).toHaveValue("Invoice / Faktur");
     expect(await readFile(path.join(folder, "invoice.report.json"), "utf8")).toContain('"kind": "react-uiux-report"');
+    await expect(page.locator(".rs-band").first()).toHaveClass(/rs-band-pageHeader/);
+    await expect(page.locator(".rs-band").last()).toHaveClass(/rs-band-pageFooter/);
+    await expect(page.locator(".rs-band").last()).toContainText("Page 1 of 1");
 
     await title.fill("Invoice November");
     await expect(page.getByText("Unsaved changes")).toBeVisible();
@@ -184,6 +187,8 @@ test("Report Studio creates, edits, saves and previews a native report", async (
     );
     expect(onDisk).toContain('"title": "Invoice November"');
     expect(onDisk).toContain('"kind": "react-uiux-report"');
+    expect((JSON.parse(onDisk) as { bands: Array<{ kind: string }> }).bands.map((band) => band.kind))
+      .toEqual(["reportTitle", "pageHeader", "detail", "summary", "pageFooter"]);
 
     await page.getByRole("button", { name: "Preview" }).click();
     await expect(page.getByText("Rendered by the native print engine using the report's preview data.")).toBeVisible();
