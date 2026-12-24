@@ -36,6 +36,8 @@ authoritative history; entries describe user-visible behavior.
 - Apply a key that follows a click at once to the object that was clicked. Delete or Ctrl+D could still
   act on the object selected before it.
 - Save text that is being typed on the React canvas with Ctrl+S.
+- Keep the tab or dialog that is open on the React canvas after two quick edits. The page could reload
+  and close it.
 - Keep finding the right React object after many moves in a row.
 - Refuse a second table in one report section when copying, since it showed the rows of the first, and
   refuse a section that is too low for an object that moves with its text.

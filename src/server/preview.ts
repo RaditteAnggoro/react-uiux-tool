@@ -1366,6 +1366,7 @@ render();`;
 
   async draftOverlay(sources: ReadonlyMap<string, string>, allowHot = false): Promise<boolean> {
     const previous = this.renderedSources;
+    const served = this.draftSources;
     const legacyPatch = this.patch;
     this.patch = null;
     this.draftSources = new Map(sources);
@@ -1375,6 +1376,10 @@ render();`;
 
     const changed = [...new Set([...previous.keys(), ...sources.keys()])]
       .filter(file => previous.get(file) !== sources.get(file));
+    // Two quick edits can both be in the first drawing. The second one then has nothing left to draw,
+    // and a reload would only close what is open on the page.
+    if (allowHot && !legacyPatch && !changed.length && served.size === sources.size &&
+        [...sources].every(([file, source]) => served.get(file) === source)) return true;
     // A project entry module can run createRoot again when reevaluated. Live draft
     // refresh is scoped to the selected isolated component module.
     const target = this.designTarget?.file;
