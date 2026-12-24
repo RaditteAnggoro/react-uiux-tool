@@ -684,7 +684,7 @@ There are three ways to add a picture:
 
 The picture gets its own size, or as large as the band and the page allow, with its proportions.
 Drag **Add image** onto the page for an empty frame, and double-click the frame to choose the file later.
-Then set W/H, fit, background and border, and inspect Preview. A file over 2 MiB is made smaller, and
+Then set W/H, fit, background and border, and inspect Preview. A file over 2 MiB or 10 million pixels is made smaller, and
 WebP and PNG kinds that a PDF cannot print are converted. A CMYK JPEG still shows a PDF warning.
 A report holds at most 5 MiB with all its pictures. XLSX/DOCX do not export images. The image is
 stored in the report source, so do not put sensitive images into documents you plan to share.

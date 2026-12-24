@@ -3,8 +3,23 @@ const TYPE = "application/x-uiux-objects";
 let held: { mark: string; onClipboard: boolean; kind: string; value: unknown } | null = null;
 
 export function holdObjects(kind: string, value: unknown, clipboard?: DataTransfer | null) {
-  held = { mark: crypto.randomUUID(), onClipboard: !!clipboard, kind, value };
-  clipboard?.setData(TYPE, held.mark);
+  const mark = crypto.randomUUID();
+  clipboard?.setData(TYPE, mark);
+  held = { mark, onClipboard: !!clipboard || copyMark(mark), kind, value };
+}
+
+/** A menu has no copy event of its own. Without the mark, something older on the clipboard would look like the last copy. */
+function copyMark(mark: string): boolean {
+  let copied = false;
+  const write = (event: ClipboardEvent) => {
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    event.clipboardData?.setData(TYPE, mark);
+    copied = !!event.clipboardData;
+  };
+  window.addEventListener("copy", write, true);
+  try { return document.execCommand("copy") && copied; }
+  finally { window.removeEventListener("copy", write, true); }
 }
 
 /** With a clipboard, objects are returned only while they are still the last thing that was copied. */

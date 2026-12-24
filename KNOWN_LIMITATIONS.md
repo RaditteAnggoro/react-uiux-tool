@@ -280,7 +280,7 @@ External processes may still edit source or build inputs.
   Physical-device verification remains open. The grid and ruler are visual aids. YRF rulers
   use unverified raw units.
   Images can be chosen, dropped or pasted from local PNG/JPEG/WebP files (≤ 25 MiB). A file over 2 MiB
-  is drawn again below 1 MiB with at most 2480 pixels on its long side, so it loses detail. WebP,
+  or 10 million pixels is drawn again below 1 MiB with at most 2480 pixels on its long side, so it loses detail. WebP,
   interlaced PNG, PNG without 8 bits per channel and JPEG with an EXIF turn are converted as well.
   CMYK JPEG and PNG with a single transparent color stay as they are and give a PDF warning. A report with all
   its images is limited to 5 MiB.

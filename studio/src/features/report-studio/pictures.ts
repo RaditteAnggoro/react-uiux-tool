@@ -4,6 +4,8 @@ const KEPT_BYTES = 2 * 1024 * 1024;
 const DRAWN_BYTES = 1024 * 1024;
 /** 300 dots per inch over the width of an A4 page. */
 const DRAWN_PIXELS = 2480;
+/** The PDF writer leaves out a picture with more pixels. */
+const PRINTED_PIXELS = 10_000_000;
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 export interface Picture { name: string; src: string; width: number; height: number; reduced: boolean }
@@ -66,7 +68,7 @@ export async function readPicture(file: File): Promise<Picture | PictureError> {
   try {
     bitmap = await createImageBitmap(file);
     const { width, height } = bitmap;
-    if (file.size <= KEPT_BYTES && await isPrintable(file)) return { name: file.name, src: await dataUri(file), width, height, reduced: false };
+    if (file.size <= KEPT_BYTES && width * height <= PRINTED_PIXELS && await isPrintable(file)) return { name: file.name, src: await dataUri(file), width, height, reduced: false };
     const drawn = await draw(bitmap, file.type === "image/jpeg");
     return { name: file.name, src: await dataUri(drawn.blob), width, height, reduced: drawn.width < width };
   } catch {

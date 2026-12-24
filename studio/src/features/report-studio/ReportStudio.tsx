@@ -35,7 +35,7 @@ import { appendPdfPages, appendReportSections } from "./report-imports";
 import { addPageNumber, addSignatures, PAGE_NUMBER, PAGE_NUMBER_PROPS } from "./blocks";
 import { readPicture, type Picture, type PictureError } from "./pictures";
 import {
-  arrangeObjects, boxesFrom, canReceive, contentWidth, copiedObjects, COPY_OFFSET_MM, copyObjects, dropObjects, followTexts, movableIds, offsetObjects, orderObjects, pasteObjects, pictureBox,
+  arrangeObjects, boxesFrom, canReceive, contentWidth, copiedObjects, COPY_OFFSET_MM, copyObjects, dropObjects, followTexts, freePictureBox, movableIds, offsetObjects, orderObjects, pasteObjects,
   resizeObjects, snapTargets, type CopiedObject,
 } from "./move-objects";
 import {
@@ -918,6 +918,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
       const stamp = Date.now().toString(36);
       const block = type === "pageNumber" ? addPageNumber(document, selectedBand, stamp)
         : addSignatures(document, Number(type.at(-1)) as 2 | 3 | 4, stamp, position && { bandId: band.id, y: position.y });
+      if (!block) { setMessage(tr("signatureNoRoom")); return; }
       commit(block.document);
       setOpenGroup(null);
       setSelectedBand(block.bandId);
@@ -1196,11 +1197,8 @@ export default function ReportStudio({ token, language, onExit, context = "home"
       const stamp = Date.now().toString(36);
       const room = { width: contentWidth(current), height: owner.height };
       for (const [index, { src, name, width, height }] of pictures.entries()) {
-        const at = { x: place.x ?? 8, y: place.y ?? 8 };
-        // Several pictures step away from each other instead of piling up.
-        while ([...owner.elements, ...added].some(({ box }) => box.x === at.x && box.y === at.y)) { at.x += COPY_OFFSET_MM; at.y += COPY_OFFSET_MM; }
         added.push({ id: `el-image-${stamp}-${index}`, type: "image", props: { src, alt: name, ...defaultWrap() },
-          box: pictureBox({ width: width / MM_TO_PX, height: height / MM_TO_PX }, at, room) });
+          box: freePictureBox({ width: width / MM_TO_PX, height: height / MM_TO_PX }, { x: place.x ?? 8, y: place.y ?? 8 }, room, [...owner.elements, ...added].map(({ box }) => box)) });
       }
       bands = current.bands.map((band) => band === owner ? { ...band, elements: [...band.elements, ...added] } : band);
     }
@@ -1571,12 +1569,10 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     const paste = (event: ClipboardEvent) => {
       if (event.defaultPrevented || blocked(event)) return;
       const pictures = [...event.clipboardData?.files ?? []].filter((file) => file.type.startsWith("image/"));
-      const replaced = pictures.length > 0 && selected?.type === "image" && selected.props.contentLocked !== true && selected.id !== newPicture.current;
-      if (replaced) void placePictures(pictures, { replace: selected.id, keepAlt: true });
-      else if (!pasteSelected(event.clipboardData)) {
-        if (!pictures.length) return;
-        void placePictures(pictures, { bandId: selectedBand ?? undefined });
-      }
+      if (pictures.length) {
+        const replaced = selected?.type === "image" && selected.props.contentLocked !== true && selected.id !== newPicture.current;
+        void placePictures(pictures, replaced ? { replace: selected.id, keepAlt: true } : { bandId: selectedBand ?? undefined });
+      } else if (!pasteSelected(event.clipboardData)) return;
       event.preventDefault();
     };
     window.addEventListener("copy", copy);

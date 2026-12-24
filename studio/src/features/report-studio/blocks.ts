@@ -40,10 +40,15 @@ const SIGNATURE_HEIGHT = 36;
 /**
  * Columns to sign in: who, room for the signature, a rule, the name and the date. The words follow the language of the report.
  * They are ordinary objects in one group. Without a place they get a section of their own at the end, which never splits over two pages.
+ * A section grows no higher than fits on a page, so a block that is dropped low moves up. Null means that the page has no room for it.
  */
-export function addSignatures(document: ReportDocumentV1, count: 2 | 3 | 4, stamp: string, place?: { bandId: string; y: number }): { document: ReportDocumentV1; bandId: string; ids: string[] } {
+export function addSignatures(document: ReportDocumentV1, count: 2 | 3 | 4, stamp: string, place?: { bandId: string; y: number }): { document: ReportDocumentV1; bandId: string; ids: string[] } | null {
+  const { height, margins } = document.page, owner = document.bands.find((band) => band.id === place?.bandId);
+  const repeated = document.bands.filter((band) => band !== owner && (isRepeatedHeader(band) || isRepeatedFooter(band)));
+  const room = Math.max(owner?.height ?? 0, repeated.reduce((left, band) => left - band.height, height - margins.top - margins.bottom)) - SIGNATURE_HEIGHT;
+  if (room < 0) return null;
   const words = ROLES[/^id\b/i.test(document.locale) ? "id" : "en"], page = contentWidth(document);
-  const gap = Math.min(10, page * 0.05), width = (page - gap * (count - 1)) / count, top = place?.y ?? 4, groupId = `group-signature-${stamp}`;
+  const gap = Math.min(10, page * 0.05), width = (page - gap * (count - 1)) / count, top = Math.min(place?.y ?? 4, room), groupId = `group-signature-${stamp}`;
   const elements = SIGNERS[count]!.flatMap((role, column): ReportElement[] => {
     const part = (name: string, type: ReportElement["type"], y: number, height: number, props: ReportElement["props"]): ReportElement =>
       ({ id: `el-sign-${name}-${column + 1}-${stamp}`, type, groupId, box: { x: Math.round(column * (width + gap) * 100) / 100, y: top + y, width: Math.floor(width * 100) / 100, height }, props });

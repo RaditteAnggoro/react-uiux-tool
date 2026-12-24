@@ -327,6 +327,14 @@ test("a picture that is too heavy is made smaller, and a phone photo is stored u
   await expect(images).toHaveCount(1);
   await expect(images).toHaveAttribute("src", /^data:image\/jpeg;base64,/);
   expect((await images.getAttribute("src"))!.length).toBeLessThan(1.4 * 1024 * 1024);
+  await undo(page);
+  await expect(images).toHaveCount(0);
+  // A PDF leaves out a picture of more than 10 million pixels, however small its file is.
+  const wide = await picture(page, "image/png", 4000, 3000);
+  expect(wide.length).toBeLessThan(2 * 1024 * 1024);
+  await deliver(canvas, "paste", [{ name: "wide.png", type: "image/png", bytes: wide }]);
+  await expect(images).toHaveCount(1);
+  expect(await natural(images)).toEqual([2480, 1860]);
 
   // The same bytes with an EXIF note that says "turn a quarter to the right".
   const flat = await picture(page, "image/jpeg", 80, 40);
@@ -344,6 +352,33 @@ test("a picture that is too heavy is made smaller, and a phone photo is stored u
   await expect.poll(() => natural(photo)).toEqual([40, 80]);
   // The stored file has no note any more, so every reader shows it upright.
   expect(Buffer.from((await photo.getAttribute("src"))!.split(",")[1]!, "base64").includes(Buffer.from([0x12, 0x01, 0x03, 0x00]))).toBe(false);
+});
+
+test("a paste adds what was copied last, a picture or report objects, and large pictures stay apart", async ({ page }) => {
+  const { element, saved } = await openNative(page);
+  const canvas = page.locator(".rs-canvas"), images = page.locator(".rs-el-image"), texts = page.locator(".rs-el-text");
+  const copy = async () => {
+    await element("t0").click({ button: "right" });
+    await page.getByRole("menu").getByRole("menuitem", { name: /^Copy/ }).click();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  };
+  await copy();
+  const bytes = await picture(page, "image/png", 2000, 1000);
+  await deliver(canvas, "paste", ["a.png", "b.png", "c.png"].map((name) => ({ name, type: "image/png", bytes })));
+  await expect(images).toHaveCount(3);
+  await expect(texts).toHaveCount(10);
+  const boxes = (await saved()).bands[0]!.elements.filter((item) => item.type === "image").map(({ box }) => `${box.x} ${box.y}`);
+  expect(new Set(boxes).size).toBe(3);
+  await undo(page);
+  await expect(images).toHaveCount(0);
+
+  // The menu replaces what is on the clipboard, as the shortcut does, so an older picture is not pasted.
+  await page.evaluate(() => window.addEventListener("paste", (event) => { document.body.dataset.pasted = [...event.clipboardData!.types].join(); }, true));
+  await copy();
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect(texts).toHaveCount(11);
+  await expect(images).toHaveCount(0);
+  await expect(page.locator("body")).toHaveAttribute("data-pasted", "application/x-uiux-objects");
 });
 
 const palettes = (page: Page, name: string) => openTab(page, "left", "Add").then(() => page.locator(".rs-palette").getByRole("button", { name, exact: true }));

@@ -707,7 +707,7 @@ Ada tiga cara menambah gambar:
 Gambar memakai ukurannya sendiri, atau sebesar yang muat di band dan halaman, dengan proporsi tetap.
 Tarik **Tambah gambar** ke halaman untuk membuat bingkai kosong, lalu double-click bingkai itu untuk
 memilih file nanti. Setelah itu atur L/T, penyesuaian, latar, dan garis, lalu lihat Pratinjau. File di
-atas 2 MiB diperkecil; WebP dan jenis PNG yang tidak bisa dicetak PDF dikonversi. JPEG CMYK masih
+atas 2 MiB atau 10 juta piksel diperkecil; WebP dan jenis PNG yang tidak bisa dicetak PDF dikonversi. JPEG CMYK masih
 menghasilkan warning PDF. Satu laporan memuat maksimal 5 MiB termasuk semua gambarnya. XLSX/DOCX tidak
 mengekspor gambar. Gambar disimpan di source; jangan masukkan gambar rahasia ke dokumen yang dibagikan.
 
