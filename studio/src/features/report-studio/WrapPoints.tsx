@@ -4,6 +4,8 @@ import type { ReportElement } from "../../../../src/reports/core/types";
 import type { ReportKey } from "./i18n";
 import type { Point } from "./wrap-outline";
 
+/** Between points that are closer than this many pixels, a button to add one would cover them. */
+const ROOM_FOR_ADD = 30;
 const within = (value: number) => Math.round(Math.max(0, Math.min(1, value)) * 1000) / 1000;
 
 /** The outline that text follows, with points to drag. Nothing is saved until a point is released. */
@@ -54,7 +56,7 @@ export default function WrapPoints({ element, scale, tr, onChange }: { element: 
             if (move) onChange(points.map((item, at) => at === index ? [within(item[0] + move[0]), within(item[1] + move[1])] : item));
             else if (points.length > 3) onChange(points.filter((_, at) => at !== index));
           }} />
-        {points.length < MAX_WRAP_POINTS && <button type="button" className="rs-outline-add" tabIndex={-1} aria-label={tr("wrapAddPoint").replace("{number}", String(index + 1))}
+        {points.length < MAX_WRAP_POINTS && Math.hypot((after[0] - point[0]) * width, (after[1] - point[1]) * height) * scale >= ROOM_FOR_ADD && <button type="button" className="rs-outline-add" tabIndex={-1} aria-label={tr("wrapAddPoint").replace("{number}", String(index + 1))}
           style={{ left: `${middle[0] * 100}%`, top: `${middle[1] * 100}%` }} onPointerDown={(event) => event.stopPropagation()}
           onClick={() => onChange([...points.slice(0, index + 1), middle, ...points.slice(index + 1)])}>+</button>}
       </span>;

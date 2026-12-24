@@ -219,6 +219,30 @@ test("an image outline follows its visible pixels", async ({ page }) => {
   expect(width(0.9, 1)).toBeGreaterThan(0.9);
 });
 
+for (const [name, width, height] of [["tall", 45, 90], ["wide", 100, 25]] as const) test(`the outline of a ${name} image reaches its edges`, async ({ page }) => {
+  await page.goto("/");
+  // An ellipse that touches all four sides.
+  const src = await page.evaluate(([w, h]) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = w * 4; canvas.height = h * 4;
+    const brush = canvas.getContext("2d")!;
+    brush.ellipse(w * 2, h * 2, w * 2, h * 2, 0, 0, Math.PI * 2);
+    brush.fill();
+    return canvas.toDataURL("image/png");
+  }, [width, height] as const);
+  const { select, saved } = await openNative(page, [
+    text("story", { x: 5, y: 5, width: 170, height: 150 }), { id: "logo", type: "image", box: { x: 40, y: 20, width, height }, props: { src, textWrap: "tight" } },
+  ]);
+  const panel = await select("logo");
+  await panel.getByRole("button", { name: "Follow the image" }).click();
+  await expect(panel.getByRole("button", { name: "Use the box" })).toBeVisible();
+  const points = (await saved())[0]!.elements.find((item) => item.id === "logo")!.props.wrapPoints as Array<[number, number]>;
+  for (const axis of [0, 1] as const) {
+    expect(Math.min(...points.map((point) => point[axis]))).toBeLessThan(0.02);
+    expect(Math.max(...points.map((point) => point[axis]))).toBeGreaterThan(0.98);
+  }
+});
+
 test("an object moves with its text, and new objects take the chosen wrapping", async ({ page }) => {
   const { element, select, saved } = await openNative(page, [text("story", { x: 5, y: 5, width: 100, height: 60 }), rect("box", { x: 40, y: 20, width: 20, height: 15 })]);
   const panel = await select("box");

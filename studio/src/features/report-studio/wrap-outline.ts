@@ -2,7 +2,7 @@ import { imagePosition } from "../../../../src/reports/core/image-position";
 import type { ReportElement } from "../../../../src/reports/core/types";
 
 export type Point = [x: number, y: number];
-const ROWS = 14, CELLS = 6, VISIBLE = 24;
+const ROWS = 14, CELLS = 6, MAX_CELLS = 320, VISIBLE = 24;
 const share = (value: number) => Math.round(value * 1000) / 1000;
 
 /** The outline of the visible pixels as shares of the picture, in rows that enclose every pixel. `null` when nothing is transparent. */
@@ -33,14 +33,18 @@ export async function imageOutline(element: ReportElement): Promise<Point[] | nu
   image.src = String(element.props.src ?? "");
   await image.decode();
   const { width, height } = element.box, canvas = document.createElement("canvas");
-  canvas.width = Math.max(ROWS, Math.min(240, Math.round(width * CELLS)));
-  canvas.height = Math.max(ROWS, Math.min(240, Math.round(canvas.width * height / width)));
+  // One limit for both sides, so that the picture keeps its proportions.
+  const cells = Math.min(CELLS, MAX_CELLS / Math.max(width, height));
+  canvas.width = Math.max(ROWS, Math.round(width * cells));
+  canvas.height = Math.max(ROWS, Math.round(height * cells));
   const brush = canvas.getContext("2d", { willReadFrequently: true });
   if (!brush || !image.naturalWidth) return null;
   const fit = element.props.fit === "cover" ? Math.max : Math.min;
-  const scale = fit(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight);
+  // Placed in mm. A very narrow box has more cells across than its share, which the scale corrects.
+  brush.scale(canvas.width / width, canvas.height / height);
+  const scale = fit(width / image.naturalWidth, height / image.naturalHeight);
   const drawn = [image.naturalWidth * scale, image.naturalHeight * scale] as const;
-  brush.drawImage(image, (canvas.width - drawn[0]) * imagePosition(element.props.positionX) / 100, (canvas.height - drawn[1]) * imagePosition(element.props.positionY) / 100, ...drawn);
+  brush.drawImage(image, (width - drawn[0]) * imagePosition(element.props.positionX) / 100, (height - drawn[1]) * imagePosition(element.props.positionY) / 100, ...drawn);
   const { data } = brush.getImageData(0, 0, canvas.width, canvas.height);
   return outlineOf((x, y) => data[(y * canvas.width + x) * 4 + 3]!, canvas.width, canvas.height);
 }
