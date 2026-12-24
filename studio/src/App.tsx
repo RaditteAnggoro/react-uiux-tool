@@ -47,7 +47,9 @@ type LeftTab = "layers" | "add" | "files";
 type PanelEdit = { key: string; ids: string[]; operation: PatchRequest["operation"]; extra: Partial<PatchRequest> };
 type PageTab = { id: string; path: string; name: string; file: string; selectedId: string | null; selectedIds: string[]; inspectorTab: InspectorTab; zoom: number; kind?: "route" | "design"; componentId?: string };
 type CanvasPosition = { elementId: string; instanceIndex: number };
-type CanvasItem = { elementId: string | null; instanceIndex: number; component: boolean; roots?: string[] };
+/** `rendered` holds the id for each source version the page may still show. */
+type CanvasId = { elementId: string; rendered: Record<string, string> };
+type CanvasItem = CanvasId & { instanceIndex: number; component: boolean; roots?: CanvasId[] };
 type PlacementRequest = { dx?: number; dy?: number; align?: "top" | "bottom" | "left" | "right" };
 type Placement = {
   token: number;
@@ -708,7 +710,7 @@ export default function App() {
     const { report, selectedId, selectedIds } = latest.current;
     setProject(value.projectRoot);
     const remap = createIdRemap(report?.elements ?? [], value.elements, change);
-    if (change) renderedIds.current.apply(change.file, report?.elements ?? [], remap);
+    if (change) renderedIds.current.apply(change, report?.elements ?? [], remap);
     const remapAll = (ids: string[]) => [...new Set(ids.flatMap((id) => remap(id) ?? []))];
     const nextSelectedIds = remapAll(selectedIds);
     const nextSelectedId = remap(selectedId);
@@ -852,7 +854,6 @@ export default function App() {
       if (event.origin !== origin) return;
       if (event.data?.type === "uiux:loading") {
         setPreviewState("starting");
-        renderedIds.current.reset();
         localPlacement.current = false;
         placementReply.current?.resolve(null);
       }
@@ -868,7 +869,7 @@ export default function App() {
       if (event.data?.type === "uiux:scroll") {
         const { instanceIndex, left, top } = event.data;
         if (!activeTabId || ![instanceIndex, left, top].every(Number.isFinite)) return;
-        const elementId = typeof event.data.elementId === "string" ? renderedIds.current.toCurrent(event.data.elementId) : null;
+        const elementId = typeof event.data.elementId === "string" ? renderedIds.current.toCurrent(event.data.elementId, event.data.version) : null;
         if (event.data.elementId !== null && !elementId) return;
         const positions = scrollPositions.current.get(activeTabId) ?? new Map<string, ScrollPosition>();
         positions.set(elementId ? `${elementId}#${instanceIndex}` : "page", { elementId, instanceIndex, left, top });
@@ -916,7 +917,7 @@ export default function App() {
       }
       let placing = false;
       const data = typeof event.data?.elementId === "string"
-        ? { ...event.data, elementId: renderedIds.current.toCurrent(event.data.elementId) }
+        ? { ...event.data, elementId: renderedIds.current.toCurrent(event.data.elementId, event.data.version) }
         : event.data;
       try {
           if (data?.type === "uiux:marquee") {
@@ -924,7 +925,7 @@ export default function App() {
             const items: Array<Record<string, unknown>> = Array.isArray(data.items) ? data.items : [];
             const resolved: Array<{ element: JsxElement; item: Record<string, unknown> }> = [];
             for (const item of items) {
-              const id = typeof item.elementId === "string" ? renderedIds.current.toCurrent(item.elementId) : null;
+              const id = typeof item.elementId === "string" ? renderedIds.current.toCurrent(item.elementId, item.version) : null;
               const element = report?.elements.find((candidate) => candidate.id === id);
               if (element) resolved.push({ element: singleUsage(element) ?? element, item: { ...item, elementId: id } });
             }
@@ -1308,6 +1309,8 @@ export default function App() {
     setDuplicateValue(next);
   }, [duplicateCandidates]);
   useEffect(() => {
+    // The other screens have their own keys. A React element stays selected behind them.
+    if (screen !== "studio") return;
     const handler = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       const tablist = target.closest?.("[role=tablist]");
@@ -1338,16 +1341,6 @@ export default function App() {
       const typing =
         target.isContentEditable ||
         ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
-      if (
-        !typing &&
-        (event.ctrlKey || event.metaKey) &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === "z"
-      ) {
-        event.preventDefault();
-        requestUndo();
-        return;
-      }
       if (
         !typing &&
         !event.repeat &&
@@ -1382,7 +1375,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [mode, selectedId, selectedIds, report?.analyzedAt, busy, checkpoint, draftOpen, draftCount, activeTabId]);
+  }, [screen, mode, selectedId, selectedIds, report?.analyzedAt, busy, checkpoint, draftOpen, draftCount, activeTabId]);
   // After a press on the canvas, Tab hides or shows the panels. Elsewhere it keeps moving focus.
   useEffect(() => {
     if (screen !== "studio" || mode !== "design" || modal) return;
@@ -1450,13 +1443,14 @@ export default function App() {
     const position = previewSelections.current.get(element.id) ?? { elementId: element.id, instanceIndex: 0 };
     const component = !/^[a-z]/.test(element.tag);
     return {
-      elementId: renderedIds.current.toRendered(position.elementId),
+      elementId: position.elementId,
+      rendered: renderedIds.current.toRendered(position.elementId),
       instanceIndex: position.instanceIndex,
       component,
       roots: component && element.componentId
         ? (report?.elements ?? [])
             .filter((item) => item.ownerComponent === element.componentId && item.parentId === null)
-            .flatMap((item) => renderedIds.current.toRendered(item.id) ?? [])
+            .map((item) => ({ elementId: item.id, rendered: renderedIds.current.toRendered(item.id) }))
         : undefined,
     };
   }
@@ -1748,7 +1742,6 @@ export default function App() {
         reload: localPlacement.current || latest.current.previewState !== "ready",
       });
       if (navigatingTab.current) return;
-      if (result.hot) renderedIds.current.reset();
       setDraftPreviewStale(false);
       if (!result.hot && preview && frame.current && frameSrc) {
         const url = new URL(frameSrc);
@@ -4033,9 +4026,10 @@ export default function App() {
                     <div
                       className={`frame-shell ${viewport}`}
                       aria-busy={previewState === "starting"}
-                      onClick={(event) => {
+                      onPointerDown={(event) => {
                         // Only while the canvas waits for an edit: its frame ignores the pointer, so choose from here.
-                        if (previewState === "ready") postToCanvas({ type: "uiux:pick-at", ...canvasPoint(event), additive: event.ctrlKey || event.metaKey || event.shiftKey });
+                        // The press, because Ctrl+click on macOS has no click event.
+                        if (event.button === 0 && previewState === "ready") postToCanvas({ type: "uiux:pick-at", ...canvasPoint(event), additive: event.ctrlKey || event.metaKey || event.shiftKey });
                       }}
                       style={canvasSize.width ? { width: pageWidth, height: pageHeight, transform: `scale(${canvasScale})` } : undefined}
                     >

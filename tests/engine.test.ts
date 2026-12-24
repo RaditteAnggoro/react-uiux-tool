@@ -1,4 +1,4 @@
-import { createIdRemap, RenderedIds } from "../studio/src/source-ids.js";
+import { createIdRemap, RenderedIds, sourceVersion } from "../studio/src/source-ids.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -1069,18 +1069,22 @@ test("grouped edits keep every object identifiable and accept one hundred object
     const text = (id: string | null) => after.find((element) => element.id === id)?.text;
     for (const index of [0, 1, 50, 99, 100]) assert.equal(text(remap(rows[index]!.id)), `Row ${index}`);
 
-    // The open page still carries the ids from before the edit.
+    // The open page shows the source from before or after the edit, depending on the hot update.
     const rendered = new RenderedIds();
-    rendered.apply(patch.file, before, remap);
-    assert.equal(text(rendered.toCurrent(rows[50]!.id)), "Row 50");
-    assert.equal(rendered.toRendered(remap(rows[50]!.id)!), rows[50]!.id);
+    const old = sourceVersion(patch.beforeHash), current = sourceVersion(patch.afterHash), moved = remap(rows[50]!.id)!;
+    rendered.apply(patch, before, remap);
+    assert.equal(text(rendered.toCurrent(rows[50]!.id, old)), "Row 50");
+    assert.equal(rendered.toCurrent(moved, current), moved);
+    assert.deepEqual(rendered.toRendered(moved), { [old]: rows[50]!.id });
     const removal = createIdRemap(after, after.filter((element) => element.text !== "Row 50"), {
       file: patch.file, operation: "remove", before: patch.after, after: patch.after.replace(/<p[^>]*>Row 50<\/p>/, ""),
     });
-    rendered.apply(patch.file, after, removal);
-    assert.equal(rendered.toCurrent(rows[50]!.id), null);
-    rendered.reset();
-    assert.equal(rendered.toCurrent(rows[50]!.id), rows[50]!.id);
+    rendered.apply({ file: patch.file, beforeHash: patch.afterHash, afterHash: "removed-row" }, after, removal);
+    assert.equal(rendered.toCurrent(rows[50]!.id, old), null);
+    assert.equal(rendered.toCurrent(moved, current), null);
+    // Undo returns to the version the page still shows.
+    rendered.apply({ file: patch.file, beforeHash: "removed-row", afterHash: patch.afterHash }, after.filter((element) => element.text !== "Row 50"), (id) => id);
+    assert.equal(rendered.toCurrent(moved, current), moved);
   } finally {
     await f.cleanup();
   }

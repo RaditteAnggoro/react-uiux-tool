@@ -13,7 +13,7 @@ import {
 } from "vite";
 import type { AnalysisReport, SourcePatch } from "../engine/types.js";
 import { parseSource } from "../engine/analyzer.js";
-import { readProjectFile } from "../engine/safety.js";
+import { hashSource, readProjectFile } from "../engine/safety.js";
 import { isBoardProvider, MAX_BOARD_PROVIDERS } from "../engine/board-providers.js";
 
 type DesignTarget = {
@@ -42,6 +42,8 @@ export function instrumentSource(code: string, file: string): string {
     /\.tsx$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.JSX,
   );
   const inserts: { at: number; text: string }[] = [];
+  // Ids are source positions, so each element also says which version of the source they belong to.
+  const version = hashSource(code).slice(0, 10);
   const visit = (node: ts.Node) => {
     if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
       const opening = ts.isJsxElement(node) ? node.openingElement : node;
@@ -49,7 +51,7 @@ export function instrumentSource(code: string, file: string): string {
       if (/^[a-z][\w-]*$/.test(tag)) {
         const id = `${file}:${node.getStart(source)}`;
         const at = opening.attributes.end;
-        inserts.push({ at, text: ` data-uiux-id=${JSON.stringify(id)}` });
+        inserts.push({ at, text: ` data-uiux-id=${JSON.stringify(id)} data-uiux-version="${version}"` });
       }
     }
     ts.forEachChild(node, visit);
@@ -106,10 +108,15 @@ export function bridgeSource(parentOrigin: string): string {
     // Lines keep their thickness on screen when the canvas is zoomed out.
     const lineWidth=()=>Math.max(1,1/canvasScale)+'px';
     const hostOf=el=>hosts.get(el)||el;
+    // A hot update replaces the ids in the page a moment after Studio has moved on. The version tells them apart.
+    const isElement=(el,value)=>{
+      const known=value?.rendered?.[el.getAttribute('data-uiux-version')];
+      return el.getAttribute('data-uiux-id')===(known===undefined?value?.elementId:known);
+    };
     const resolveHost=(item,el=findPosition(item))=>{
       if(!el||!item.component)return el;
       const roots=Array.isArray(item.roots)?item.roots:[];
-      for(let node=el;node;node=node.parentElement)if(roots.includes(node.getAttribute('data-uiux-id')))return node;
+      for(let node=el;node;node=node.parentElement)if(node.hasAttribute('data-uiux-id')&&roots.some(root=>isElement(node,root)))return node;
       return visualGroup(el);
     };
     const attach = () => { if (!outline.parentNode) document.documentElement.append(outline);if(!hoverOutline.parentNode)document.documentElement.append(hoverOutline); };
@@ -142,13 +149,14 @@ export function bridgeSource(parentOrigin: string): string {
     const sourcePosition = el => {
       const elementId=el?.getAttribute('data-uiux-id');
       if(!elementId)return {elementId:null,instanceIndex:-1};
+      const version=el.getAttribute('data-uiux-version');
       const matches=Array.from(document.querySelectorAll('[data-uiux-id]')).filter(candidate=>candidate.getAttribute('data-uiux-id')===elementId);
       const rect=el.getBoundingClientRect();
       const identity={}; for(const name of ['id','name','aria-label']){const value=el.getAttribute(name);if(value!==null)identity[name]=value.slice(0,500);}
-      return {elementId,instanceIndex:matches.indexOf(el),renderedText:(el.textContent||'').trim().slice(0,500),identity,rect:{left:rect.left,top:rect.top,width:rect.width,height:rect.height}};
+      return {elementId,version,instanceIndex:matches.indexOf(el),renderedText:(el.textContent||'').trim().slice(0,500),identity,rect:{left:rect.left,top:rect.top,width:rect.width,height:rect.height}};
     };
     const findPosition = value => {
-      const matches=Array.from(document.querySelectorAll('[data-uiux-id]')).filter(el=>el.getAttribute('data-uiux-id')===value?.elementId);
+      const matches=Array.from(document.querySelectorAll('[data-uiux-id]')).filter(el=>isElement(el,value));
       const index=Number(value?.instanceIndex);
       return Number.isInteger(index)&&index>=0?matches[index]||matches[0]:matches[0];
     };
@@ -249,7 +257,7 @@ export function bridgeSource(parentOrigin: string): string {
       const entries=(Array.isArray(data.items)?data.items:[]).map((item,index)=>{
         const host=resolveHost(item);
         if(!host)return null;
-        const copies=item.component?[]:Array.from(document.querySelectorAll('[data-uiux-id]')).filter(el=>el.getAttribute('data-uiux-id')===item.elementId);
+        const copies=item.component?[]:Array.from(document.querySelectorAll('[data-uiux-id]')).filter(el=>isElement(el,item));
         return {index,host,copies:copies.length?copies:[host],start:pageEdges(host),goals:[],changes:new Map()};
       });
       if(!entries.length||entries.includes(null)){parent.postMessage({type:'uiux:placed',token:data.token,missing:true},parentOrigin);return;}
@@ -307,7 +315,7 @@ export function bridgeSource(parentOrigin: string): string {
     let reportScroll=false,scrollQueue=new Set();
     const positionOf = el => {
       const elementId=el.getAttribute?.('data-uiux-id');
-      return elementId?{elementId,instanceIndex:Array.from(document.querySelectorAll('[data-uiux-id]')).filter(item=>item.getAttribute('data-uiux-id')===elementId).indexOf(el)}:null;
+      return elementId?{elementId,version:el.getAttribute('data-uiux-version'),instanceIndex:Array.from(document.querySelectorAll('[data-uiux-id]')).filter(item=>item.getAttribute('data-uiux-id')===elementId).indexOf(el)}:null;
     };
     window.addEventListener('scroll',event=>{
       if(!reportScroll)return;
@@ -428,7 +436,7 @@ export function bridgeSource(parentOrigin: string): string {
       selected=target;
       selectedMany=[target];
       show(selected);showMany();
-      parent.postMessage({type:'uiux:drop',elementId:target.getAttribute('data-uiux-id'),tag,componentId},parentOrigin);
+      parent.postMessage({type:'uiux:drop',elementId:target.getAttribute('data-uiux-id'),version:target.getAttribute('data-uiux-version'),tag,componentId},parentOrigin);
     };
     window.addEventListener('dragover',event=>{
       if(mode!=='design')return;
