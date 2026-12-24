@@ -5,6 +5,19 @@ authoritative history; entries describe user-visible behavior.
 
 ## Unreleased
 
+- Work on the canvas in the same way in React, native reports and `.yrf`. Resize one or several
+  objects with one frame, draw a selection box, copy, paste and duplicate, select all, spread
+  objects evenly, right-click for the actions that apply, and use one table of shortcuts.
+- Show pink lines and distances while an object lines up with another one. Alt switches them off
+  and Shift keeps the drag on one axis. Hold Space to move the canvas, and use Ctrl+scroll or a
+  pinch to zoom.
+- Show where a new React element will go before it is dropped: before, after or inside. Areas that
+  code controls say so at the pointer. **Element with settings** offers the same places.
+- Double-click plain text on the React canvas or a `.yrf` caption to edit it in place.
+- Line up React objects with their container or the page as well as with each other.
+- Keep the keys of the React editor to that editor. Delete and Ctrl+Z in Report Studio could also
+  change the React project that was open behind it.
+- Write new inline style properties without a stray space before the comma.
 - Use the same side panels for React, native reports and `.yrf`. The left one has Layers, Add and
   Files, plus Data for native reports. The right one keeps its sections in one order, and each
   section folds and stays folded. Press Tab on the canvas to hide or show both panels.

@@ -619,6 +619,8 @@ export async function startStudio(options: StudioOptions = {}) {
               ? await next.edit(data as any)
               : data.operation === "remove"
                 ? await next.removeGroup(Array.isArray(data.items) ? data.items as any : [])
+              : data.operation === "duplicate"
+                ? await next.duplicateGroup(Array.isArray(data.items) ? data.items as any : [], data.targetId === undefined ? undefined : string(data.targetId, "target"))
                 : await next.editGroup(Array.isArray(data.items) ? data.items as any : []);
             draft = next;
             preview.syncDraft(next.sources);

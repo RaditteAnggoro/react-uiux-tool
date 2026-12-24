@@ -1,48 +1,7 @@
 /** Words that every report canvas uses. */
-export const canvasText = {
-  en: {
-    objectMenu: "Object actions",
-    menuCopy: "Copy",
-    menuPaste: "Paste",
-    menuDuplicate: "Duplicate",
-    menuSelectAll: "Select all",
-    menuEditText: "Edit text",
-    menuFitPage: "Fit page",
-    menuLock: "Lock position",
-    menuUnlock: "Unlock position",
-    menuDelete: "Delete",
-    lockedStay: "{count} selected stay in place (locked)",
-    dropRefused: "Does not fit in this section",
-    alignTo: "Align to",
-    alignToSelection: "Selection",
-    alignToSection: "Section",
-    alignToPage: "Page",
-    pageHeightUnknown: "Sections flow over the page, so only left, centre, and right can follow the page.",
-    distributeX: "Distribute horizontally",
-    distributeY: "Distribute vertically",
-  },
-  id: {
-    objectMenu: "Aksi objek",
-    menuCopy: "Salin",
-    menuPaste: "Tempel",
-    menuDuplicate: "Duplikasi",
-    menuSelectAll: "Pilih semua",
-    menuEditText: "Edit teks",
-    menuFitPage: "Pas halaman",
-    menuLock: "Kunci posisi",
-    menuUnlock: "Buka kunci posisi",
-    menuDelete: "Hapus",
-    lockedStay: "{count} terpilih tetap di tempat (terkunci)",
-    dropRefused: "Tidak muat di bagian ini",
-    alignTo: "Rata terhadap",
-    alignToSelection: "Pilihan",
-    alignToSection: "Bagian",
-    alignToPage: "Halaman",
-    pageHeightUnknown: "Bagian mengalir di halaman, jadi hanya kiri, tengah, dan kanan yang bisa mengikuti halaman.",
-    distributeX: "Bagi jarak mendatar",
-    distributeY: "Bagi jarak tegak",
-  },
-} as const;
+import { canvasText } from "../../ui/canvas-text";
+
+export { canvasText };
 
 export const reportEn = {
   workspace: "Report Studio",

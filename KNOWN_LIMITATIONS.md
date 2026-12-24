@@ -132,11 +132,15 @@ it on LN02 requires an anonymized React checkout and the original steps.
   App preview can trigger real application requests when it loads.
 - Viewport presets change canvas width; they do not emulate every device API.
   This is a desktop editor, with limited inspection at narrow widths.
-- Supported React editor shortcuts include Esc, Command/Ctrl+Z to undo,
-  Command/Ctrl+Shift+Z or Command/Ctrl+Y to redo, Delete/Backspace, arrow movement,
-  Command/Ctrl+Arrow movement, and Command/Ctrl+Click or Shift+Click multi-selection.
-  Deleting several objects at once requires that they are in the same source file.
-  Command palette and Command/Ctrl+S are not shipped there; Report Studio has Command/Ctrl+S.
+- The three editors share one shortcut table (user guide, section 11). Command+[ and Command+]
+  are also browser history keys on macOS; the takeover has not been checked in Safari.
+  A command palette is not shipped.
+- Moving, resizing, copying or deleting several React objects at once requires that they are in the
+  same source file. Copies stay within one component, several copied objects may not carry an `id`,
+  `name`, `key` or spread, and React objects cannot be grouped or dragged into another container.
+- A React object moves through its margins and resizes through `width` and `height`. A layout that
+  fixes either one (flex or grid sizing, `max-width`, inline text) returns it with a reason.
+  Alignment lines consider the neighbours in the same container and the container itself.
 - Code mode links to the saved source in desktop VS Code. An extension that
   embeds Studio and synchronizes selection remains open. Screenshot comparison
   requires a separate check.
@@ -226,8 +230,8 @@ External processes may still edit source or build inputs.
 - `.yrf` style edits change the vendor `style` declaration string only; the approximate
   canvas applies a small CSS subset (weight/style/decoration/size/colour/align) and the
   result is still not a vendor-rendered preview. Multi-select alignment stages raw-unit
-  geometry patches. Arrow keys move the selection; the `.yrf` canvas has no selection box,
-  and its Delete key and Ctrl/Command+D do nothing.
+  geometry patches. `.yrf` objects without a known layout, and protected ones, cannot be moved,
+  copied or deleted; `.yrf` has no groups.
 - `.yrf` scalar patches refuse duplicated JSON keys, preserve BOM/CRLF/Unicode and unknown
   vendor properties, and reject parent-directory symlinks. Save and Save copy apply the
   same validation for scripts and format-specific fields outside the local allowlist.
@@ -252,9 +256,9 @@ External processes may still edit source or build inputs.
   session. Opening a React project never selects its root as the report folder by itself.
 - The Text and Appearance sections of native reports support style presets, bold/italic/underline/strike, lists,
   justify, line height, letter spacing, borders, wrap and rotation, plus multi-select,
-  six alignment modes, group/ungroup and group move. PDF simplifies these rich styles and
-  emits a warning. Font effects, arbitrary body-cell merges, real group resize and picture
-  effects are not implemented.
+  six alignment modes, group/ungroup, group move and one frame to resize several objects. PDF
+  simplifies these rich styles and emits a warning. Font effects, arbitrary body-cell merges and
+  picture effects are not implemented.
 - Canvas supports pointer move, eight resize handles, 1 mm snapping (toggle + Alt bypass),
   palette click and drag-to-band, Alt+Arrow keyboard resize, numeric X/Y/W/H and undo/redo.
   A Design object can lock its content or be hidden from preview and exports. Code can

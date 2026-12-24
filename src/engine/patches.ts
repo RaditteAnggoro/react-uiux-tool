@@ -515,6 +515,7 @@ export async function createPatch(
   const node = findNode(sf, request.elementId, request.file);
   const opening = jsxOpen(node)!;
   let after = before;
+  let created: SourcePatch["created"];
   if (request.operation === "text") {
     if (
       !ts.isJsxElement(node) ||
@@ -675,15 +676,7 @@ export async function createPatch(
           JSON.stringify(request.value),
         );
       } else {
-        const offset = expr.end - 1;
-        const text = expr.getText(sf).slice(1, -1).trim();
-        const comma = text && !text.endsWith(",") ? "," : "";
-        after = applySpan(
-          before,
-          offset,
-          offset,
-          `${comma} ${name}: ${JSON.stringify(request.value)} `,
-        );
+        after = addStyleProperty(before, sf, expr, name, request.value);
       }
     }
   } else if (request.operation === "insert") {
@@ -790,11 +783,18 @@ export async function createPatch(
       }
     } else {
       parent = node.parent;
-      if (!staticChildren(parent))
-        fail("Sibling insertion requires a static JSX container.");
+      // The new element goes right next to a written one, so what code adds elsewhere in the container stays as it is.
+      if (!ts.isJsxElement(parent))
+        fail("Sibling insertion requires a JSX container.");
       validateNesting(parent.openingElement.tagName.getText(sf), tag);
-      const offset = position === "before" ? node.getStart(sf) : node.end;
-      after = applySpan(before, offset, offset, markup);
+      const start = node.getStart(sf);
+      const lead = before.slice(before.lastIndexOf("\n", start - 1) + 1, start);
+      // An element on its own line gets its new neighbour on a line of its own.
+      const separator = /^[\t ]*$/.test(lead) && before.lastIndexOf("\n", start - 1) >= 0
+        ? `${before.includes("\r\n") ? "\r\n" : "\n"}${lead}` : "";
+      after = position === "before"
+        ? applySpan(before, start, start, `${markup}${separator}`)
+        : applySpan(before, node.end, node.end, `${separator}${markup}`);
     }
     if (
       requestedComponent &&
@@ -827,37 +827,20 @@ export async function createPatch(
   } else if (request.operation === "duplicate") {
     const duplicate = request.duplicateProp;
     if (!duplicate) {
-      let hasIdentity = false;
-      const inspect = (item: ts.Node) => {
-        if (ts.isJsxSpreadAttribute(item) || (ts.isJsxAttribute(item) && /^(?:key|id|name|fromName|toName|[A-Za-z_$][\w$]*(?:Id|ID))$/.test(item.name.getText(sf)))) hasIdentity = true;
-        ts.forEachChild(item, inspect);
-      };
-      inspect(node);
-      if (hasIdentity) fail("Choose an ID or name property for the copied component; dynamic identities and spreads require source review.");
+      if (hasIdentity(sf, node)) fail("Choose an ID or name property for the copied component; dynamic identities and spreads require source review.");
       if (request.targetId) {
-        const target = report.elements.find((candidate) => candidate.id === request.targetId && candidate.source.file === request.file);
-        if (!target || target.dynamic || !target.operations.includes("insert") || target.ownerComponent !== element.ownerComponent)
-          fail("Choose an editable destination in the same component and source file.");
-        const targetNode = findNode(sf, target.id, request.file);
-        if (!ts.isJsxElement(targetNode) || (targetNode.getStart(sf) >= node.getStart(sf) && targetNode.end <= node.end))
-          fail("Choose a destination outside the copied component.");
-        const scopes = (current: ts.Node) => {
-          const result: ts.Node[] = [];
-          for (let parent = current.parent; parent; parent = parent.parent)
-            if (ts.isBlock(parent) || ts.isFunctionLike(parent)) result.push(parent);
-          return result;
-        };
-        const sourceScopes = scopes(node), targetScopes = scopes(targetNode);
-        if (sourceScopes.length !== targetScopes.length || sourceScopes.some((scope, index) => scope !== targetScopes[index]))
-          fail("Copying across different variable scopes requires source review.");
-        validateNesting(targetNode.openingElement.tagName.getText(sf), opening.tagName.getText(sf));
-        after = applySpan(before, targetNode.closingElement.getStart(sf), targetNode.closingElement.getStart(sf), node.getText(sf));
+        const targetNode = copyDestination(report, sf, element, node, request.targetId);
+        const offset = targetNode.closingElement.getStart(sf);
+        after = applySpan(before, offset, offset, node.getText(sf));
+        created = [[offset, offset + node.getText(sf).length]];
       } else {
       if (!staticChildren(node.parent)) fail("Copying requires static siblings in one container.");
       const lineStart = before.lastIndexOf("\n", node.getStart(sf) - 1) + 1;
       const indent = before.slice(lineStart, node.getStart(sf)).match(/^\s*/)?.[0] ?? "";
       const newline = before.includes("\r\n") ? "\r\n" : "\n";
-      after = applySpan(before, node.end, node.end, `${newline}${indent}${node.getText(sf)}`);
+      const copy = `${newline}${indent}${node.getText(sf)}`;
+      after = applySpan(before, node.end, node.end, copy);
+      created = [[node.end + newline.length + indent.length, node.end + copy.length]];
       }
     } else {
     if (request.targetId) fail("Copying identified components to another container requires source review.");
@@ -947,7 +930,9 @@ export async function createPatch(
     const lineStart = before.lastIndexOf("\n", rootStart - 1) + 1;
     const indent = before.slice(lineStart, rootStart).match(/^\s*/)?.[0] ?? "";
     const newline = before.includes("\r\n") ? "\r\n" : "\n";
-    after = applySpan(before, node.end, node.end, `${newline}${indent}${clone}`);
+    const copy = `${newline}${indent}${clone}`;
+    after = applySpan(before, node.end, node.end, copy);
+    created = [[node.end + newline.length + indent.length, node.end + copy.length]];
     }
   } else if (request.operation === "move") {
     if (request.direction !== "up" && request.direction !== "down")
@@ -1018,6 +1003,7 @@ export async function createPatch(
         : [],
     operation: request.operation,
     object: element.tag,
+    ...(created ? { created } : {}),
     state: "PATCH_PREVIEW",
   };
 }
@@ -1025,7 +1011,7 @@ export async function createPatch(
 type GroupTarget = Pick<PatchRequest, "file" | "elementId" | "expectedHash" | "confirmScope"> & { scope: "instance" | "shared" };
 
 /** Checks a whole selection against one analysis of the current source. */
-async function resolveGroup<T extends GroupTarget>(root: string, requests: T[], operation: "style" | "remove", unavailable: string) {
+async function resolveGroup<T extends GroupTarget>(root: string, requests: T[], operation: "style" | "remove" | "duplicate", unavailable: string) {
   const file = requests[0]!.file;
   if (requests.some((request) => request.file !== file))
     fail("Grouped changes are limited to items in the same source file.");
@@ -1060,15 +1046,15 @@ async function resolveGroup<T extends GroupTarget>(root: string, requests: T[], 
       fail("Changing a shared component requires explicit scope confirmation.");
     return { request, element, component, knownUsages };
   });
-  return { file, before, beforeHash, resolved };
+  return { file, before, beforeHash, resolved, report };
 }
 
 export async function createMultiStylePatch(
   root: string,
   requests: Array<GroupTarget & { name: string; value: string | number }>,
 ): Promise<SourcePatch> {
-  // Two properties (horizontal and vertical) for up to 100 objects.
-  if (requests.length < 2 || requests.length > 200)
+  // Place and size, four properties, for up to 100 objects.
+  if (requests.length < 2 || requests.length > 400 || new Set(requests.map((request) => request.elementId)).size > 100)
     fail("Choose between 2 and 100 objects to change together.");
   const { file, before, resolved } = await resolveGroup(root, requests, "style",
     "One of the selected items cannot be positioned safely.");
@@ -1139,15 +1125,7 @@ export async function createMultiStylePatch(
         JSON.stringify(request.value),
       );
     } else {
-      const offset = expression.end - 1;
-      const text = expression.getText(sf).slice(1, -1).trim();
-      const comma = text && !text.endsWith(",") ? "," : "";
-      after = applySpan(
-        after,
-        offset,
-        offset,
-        `${comma} ${request.name}: ${JSON.stringify(request.value)} `,
-      );
+      after = addStyleProperty(after, sf, expression, request.name, request.value);
     }
   }
   if (after === before) fail("The grouped position does not change source.");
@@ -1176,10 +1154,96 @@ export async function createMultiRemovePatch(root: string, requests: GroupTarget
   return groupPatch(file, before, after, resolved, "remove");
 }
 
+/** Copies a selection: each object next to itself, or all of them at the end of one container. One draft step. */
+export async function createMultiDuplicatePatch(root: string, requests: GroupTarget[], targetId?: string): Promise<SourcePatch> {
+  if (requests.length < 2 || requests.length > 100)
+    fail("Choose between 2 and 100 objects to copy together.");
+  const { file, before, resolved, report } = await resolveGroup(root, requests, "duplicate", "One of the selected objects cannot be copied safely.");
+  const sf = parseSource(file, before);
+  const all = resolved.map(({ request, element }) => {
+    const node = findNode(sf, request.elementId, file);
+    return { element, node, start: node.getStart(sf), end: node.end };
+  });
+  // An object inside another selected object is copied with it.
+  const spans = all
+    .filter((item) => !all.some((other) => other !== item && other.start <= item.start && other.end >= item.end))
+    .sort((left, right) => left.start - right.start);
+  if (spans.some((item) => hasIdentity(sf, item.node)))
+    fail("One of the selected objects has an id, name, or key. Duplicate it on its own to give the copy a new one.");
+  const newline = before.includes("\r\n") ? "\r\n" : "\n";
+  let after = before;
+  const created: NonNullable<SourcePatch["created"]> = [];
+  if (targetId !== undefined) {
+    const targets = spans.map((item) => copyDestination(report, sf, item.element, item.node, targetId));
+    const offset = targets[0]!.closingElement.getStart(sf);
+    after = applySpan(before, offset, offset, spans.map((item) => item.node.getText(sf)).join(newline));
+    let at = offset;
+    for (const item of spans) {
+      const length = item.node.getText(sf).length;
+      created.push([at, at + length]);
+      at += length + newline.length;
+    }
+  } else {
+    // `moved` counts what the copies before this one have added.
+    let moved = 0;
+    for (const item of spans) {
+      if (!staticChildren(item.node.parent)) fail("Copying requires static siblings in one container.");
+      const lineStart = before.lastIndexOf("\n", item.start - 1) + 1;
+      const indent = before.slice(lineStart, item.start).match(/^\s*/)?.[0] ?? "";
+      const copy = `${newline}${indent}${item.node.getText(sf)}`, at = item.end + moved;
+      after = applySpan(after, at, at, copy);
+      created.push([at + newline.length + indent.length, at + copy.length]);
+      moved += copy.length;
+    }
+  }
+  return { ...groupPatch(file, before, after, resolved, "duplicate"), created };
+}
+
+/** Writes a new property right behind the last one, so the object keeps the form it has. */
+function addStyleProperty(code: string, sf: ts.SourceFile, object: ts.ObjectLiteralExpression, name: string, value: string | number): string {
+  const last = object.properties.at(-1), text = `${name}: ${JSON.stringify(value)}`;
+  if (last) return applySpan(code, last.end, last.end, `, ${text}`);
+  const at = object.getStart(sf) + 1, empty = !code.slice(at, object.end - 1).trim();
+  return applySpan(code, at, empty ? object.end - 1 : at, empty ? ` ${text} ` : ` ${text}`);
+}
+
+/** A copy would share this value with its original, or its value is only known when the code runs. */
+function hasIdentity(sf: ts.SourceFile, node: ts.Node): boolean {
+  let found = false;
+  const inspect = (item: ts.Node) => {
+    if (ts.isJsxSpreadAttribute(item) || (ts.isJsxAttribute(item) && /^(?:key|id|name|fromName|toName|[A-Za-z_$][\w$]*(?:Id|ID))$/.test(item.name.getText(sf)))) found = true;
+    ts.forEachChild(item, inspect);
+  };
+  inspect(node);
+  return found;
+}
+
+/** The container that receives a copy. It has to see the same variables as the original. */
+function copyDestination(report: AnalysisReport, sf: ts.SourceFile, element: JsxElement, node: ts.Node, targetId: string): ts.JsxElement {
+  const file = element.source.file;
+  const target = report.elements.find((candidate) => candidate.id === targetId && candidate.source.file === file);
+  if (!target || target.dynamic || !target.operations.includes("insert") || target.ownerComponent !== element.ownerComponent)
+    fail("Choose an editable destination in the same component and source file.");
+  const targetNode = findNode(sf, target.id, file);
+  if (!ts.isJsxElement(targetNode) || (targetNode.getStart(sf) >= node.getStart(sf) && targetNode.end <= node.end))
+    fail("Choose a destination outside the copied component.");
+  const scopes = (current: ts.Node) => {
+    const result: ts.Node[] = [];
+    for (let parent = current.parent; parent; parent = parent.parent)
+      if (ts.isBlock(parent) || ts.isFunctionLike(parent)) result.push(parent);
+    return result;
+  };
+  const sourceScopes = scopes(node), targetScopes = scopes(targetNode);
+  if (sourceScopes.length !== targetScopes.length || sourceScopes.some((scope, index) => scope !== targetScopes[index]))
+    fail("Copying across different variable scopes requires source review.");
+  validateNesting(targetNode.openingElement.tagName.getText(sf), element.tag);
+  return targetNode;
+}
+
 function groupPatch(
   file: string, before: string, after: string,
   resolved: Array<{ request: GroupTarget; component: ComponentInfo | undefined; knownUsages: number }>,
-  operation: "style" | "remove",
+  operation: "style" | "remove" | "duplicate",
 ): SourcePatch {
   if (Buffer.byteLength(after) > 1024 * 1024)
     fail("Proposed source exceeds the 1 MiB safety limit.");

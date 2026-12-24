@@ -131,3 +131,8 @@
 [data-pan="active"], [data-pan="active"] * { cursor: grabbing !important; user-select: none; }
 .ui-marquee { position: absolute; z-index: 50; border: 1px dashed var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); pointer-events: none; }
 .ui-lock-mark { position: absolute; z-index: 7; display: grid; place-items: center; width: 18px; height: 18px; margin: -9px 0 0 -9px; border: 1px solid var(--select); border-radius: 50%; background: #fff; color: #18202f; pointer-events: none; }
+
+.ui-thin-x > .w, .ui-thin-x > .nw, .ui-thin-x > .sw { margin-left: -4px; }
+.ui-thin-x > .e, .ui-thin-x > .ne, .ui-thin-x > .se { margin-right: -4px; }
+.ui-thin-y > .n, .ui-thin-y > .nw, .ui-thin-y > .ne { margin-top: -4px; }
+.ui-thin-y > .s, .ui-thin-y > .sw, .ui-thin-y > .se { margin-bottom: -4px; }

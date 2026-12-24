@@ -11,13 +11,15 @@ type Word = (typeof ALIGN)[number][1] | "alignTo" | "alignToSelection" | "alignT
   "pageHeightUnknown" | "distributeX" | "distributeY" | "sameBandRequired";
 
 /** Align and distribute for both report editors. */
-export function ArrangeControls({ word, count, apart: spansSections, fixed, alignTo: chosen, onAlignTo, onArrange }: {
+export function ArrangeControls({ word, count, apart: spansSections, fixed, pageHeight = false, alignTo: chosen, onAlignTo, onArrange }: {
   word: (key: Word) => string;
   count: number;
   /** The selection lies in more than one section. */
   apart: boolean;
   /** Nothing in the selection can move. */
   fixed: boolean;
+  /** The page has a height of its own to align with. Report sections flow over the page instead. */
+  pageHeight?: boolean;
   alignTo: AlignTo;
   onAlignTo: (value: AlignTo) => void;
   onArrange: (action: ArrangeAction) => void;
@@ -38,14 +40,14 @@ export function ArrangeControls({ word, count, apart: spansSections, fixed, alig
     </PropertyRow>
     <div className="ui-buttons" role="group" aria-label={word("alignObjects")}>
       {ALIGN.map(([mode, label, icon]) => {
-        const vertical = mode === "top" || mode === "middleV" || mode === "bottom", noPage = alignTo === "page" && vertical;
+        const vertical = mode === "top" || mode === "middleV" || mode === "bottom", noPage = alignTo === "page" && vertical && !pageHeight;
         return <IconButton key={mode} icon={icon} label={word(label)} disabled={fixed || apart && vertical || noPage}
           title={noPage ? word("pageHeightUnknown") : undefined} onClick={() => onArrange({ align: mode })} />;
       })}
       {many && <>
         <span className="gap" />
         <IconButton icon="distribute-x" label={word("distributeX")} disabled={fixed || tooFew} onClick={() => onArrange({ distribute: "x" })} />
-        <IconButton icon="distribute-y" label={word("distributeY")} disabled={fixed || apart || tooFew || alignTo === "page"} onClick={() => onArrange({ distribute: "y" })} />
+        <IconButton icon="distribute-y" label={word("distributeY")} disabled={fixed || apart || tooFew || alignTo === "page" && !pageHeight} onClick={() => onArrange({ distribute: "y" })} />
       </>}
     </div>
     {apart && <p className="ui-hint">{word("sameBandRequired")}</p>}

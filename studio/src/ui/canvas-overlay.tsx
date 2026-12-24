@@ -6,7 +6,9 @@ import "./ui.css";
 export function SelectionFrame({ box, scale, prefix, dataName, shared, onResize }: {
   box: Box; scale: number; prefix: "rs" | "yrf"; dataName: string; shared: boolean; onResize: (handle: Handle, event: ReactPointerEvent) => void;
 }) {
-  return <div className={`${prefix}-handles ${shared ? "ui-shared-frame" : ""}`} data-shared={shared || undefined}
+  // On a thin object the handles sit outside it, so its middle still takes clicks.
+  const thin = [box.width * scale < 24 && "ui-thin-x", box.height * scale < 24 && "ui-thin-y"].filter(Boolean).join(" ");
+  return <div className={`${prefix}-handles ${shared ? "ui-shared-frame" : ""} ${thin}`} data-shared={shared || undefined}
     style={{ left: box.x * scale, top: box.y * scale, width: Math.max(4, box.width * scale), height: Math.max(4, box.height * scale) }}>
     {HANDLES.map((handle) => <span key={handle} className={`${prefix}-handle ${handle}`} {...{ [dataName]: handle }}
       onPointerDown={(event) => onResize(handle, event)} />)}

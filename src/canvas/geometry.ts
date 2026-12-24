@@ -173,6 +173,6 @@ export function lockAxis(dx: number, dy: number, locked: boolean): { dx: number;
 
 /** The rules as script text. `__name` is added by some TypeScript runners and has no effect. */
 export function canvasRulesSource(): string {
-  const rules = [unionBox, resizeFrame, smallestFrame, scaleInto, nearestLine, guidesFor, snapMove, snapResize, lockAxis];
+  const rules = [unionBox, resizeFrame, smallestFrame, scaleInto, alignBoxes, distributeBoxes, nearestLine, guidesFor, snapMove, snapResize, lockAxis];
   return `const __name=(value)=>value;\n${rules.map((rule) => rule.toString()).join("\n")}`;
 }

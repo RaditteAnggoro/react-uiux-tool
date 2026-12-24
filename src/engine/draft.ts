@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { diffLines } from "diff";
 import { analyzeProject, parseErrors, parseSource } from "./analyzer.js";
-import { applyPatch, createMultiRemovePatch, createMultiStylePatch, createPatch, InstalledPatchError, undoPatch, unifiedDiff } from "./patches.js";
+import { applyPatch, createMultiDuplicatePatch, createMultiRemovePatch, createMultiStylePatch, createPatch, InstalledPatchError, undoPatch, unifiedDiff } from "./patches.js";
 import { hashSource, readProjectFile, resolveProjectPath, withSourceOverlay } from "./safety.js";
 import type { AnalysisReport, Checkpoint, PatchRequest, SourcePatch } from "./types.js";
 
@@ -62,7 +62,7 @@ export class SourceDraft {
   get canRedo(): boolean { return this.future.length > 0; }
   get undoChange(): SourcePatch | null {
     const patch = this.past.at(-1)?.patch;
-    return patch ? { ...patch, before: patch.after, after: patch.before, beforeHash: patch.afterHash, afterHash: patch.beforeHash } : null;
+    return patch ? { ...patch, before: patch.after, after: patch.before, beforeHash: patch.afterHash, afterHash: patch.beforeHash, created: undefined, removed: patch.created } : null;
   }
   get redoChange(): SourcePatch | null { return this.future.at(-1)?.patch ?? null; }
   get path(): string | null { return this.past.at(-1)?.patch.file ?? null; }
@@ -132,6 +132,10 @@ export class SourceDraft {
   async removeGroup(items: RemoveItem[]): Promise<{ patch: SourcePatch; analysis: AnalysisReport }> {
     if (!items.length) throw new Error("Choose items to delete.");
     return this.stage(items[0]!.file, () => createMultiRemovePatch(this.root, items));
+  }
+  async duplicateGroup(items: RemoveItem[], targetId?: string): Promise<{ patch: SourcePatch; analysis: AnalysisReport }> {
+    if (!items.length) throw new Error("Choose items to copy.");
+    return this.stage(items[0]!.file, () => createMultiDuplicatePatch(this.root, items, targetId));
   }
   async undo(): Promise<AnalysisReport> {
     const step = this.past.at(-1);

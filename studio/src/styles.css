@@ -1486,6 +1486,9 @@ details summary {
   width: 5px;
   height: 5px;
 }
+.statusbar .locked-count {
+  color: var(--warning, inherit);
+}
 .statusbar-end {
   margin-left: auto;
 }

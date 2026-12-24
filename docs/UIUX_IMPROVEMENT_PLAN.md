@@ -408,7 +408,7 @@ interaksi yang sama. U-15, U-16, dan U-20 boleh selesai di U2.
 
 **Selesai jika** setiap bug punya tes yang gagal di kode lama dan lolos setelah perbaikan.
 
-**Status:** selesai, kecuali U-07 (masuk U5) dan area seleksi `.yrf` dari U-13 (masuk U3). Tesnya ada di
+**Status:** selesai, kecuali U-07 (masuk U5). Area seleksi `.yrf` dari U-13 selesai bersama U3. Tesnya ada di
 `tests/e2e/direct-manipulation.spec.ts`, `tests/canvas-geometry.test.ts`, dan `tests/engine.test.ts`.
 Daftar shortcut ketiga editor ada di panduan pengguna bagian 11 dan di panduan dalam aplikasi.
 
@@ -441,6 +441,11 @@ mode canvas. Bagian 7 di atas juga memuat menu klik kanan, yang tetap dikerjakan
 
 **Selesai jika** seluruh tabel kemampuan di bagian 9 tercapai, jarak dalam grup tidak pernah berubah saat digeser, dan satu
 gerakan menjadi satu Undo.
+
+**Status:** selesai untuk ketiga editor. Aturannya ada di `src/canvas/geometry.ts` dan dipakai juga oleh script canvas
+React. Tesnya di `tests/canvas-geometry.test.ts`, `tests/e2e/canvas-interaction.spec.ts` (report native dan `.yrf`), dan
+`tests/e2e/react-canvas.spec.ts`. Yang belum diperiksa: ⌘[ dan ⌘] di Safari. React tidak punya grup karena source JSX
+tidak punya padanannya.
 
 ### U4 — Palette
 

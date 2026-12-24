@@ -1,4 +1,5 @@
 // Copyright (c) 2026 RA. MIT License.
+import { bridgeSource } from "../src/server/preview.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { alignBoxes, canvasRulesSource, clampOffset, distributeBoxes, groupOffsetRange, guidesFor, HANDLES, lockAxis, resizeFrame, scaleInto, smallestFrame, snapMove, snapResize, unionBox } from "../studio/src/canvas/geometry.js";
@@ -136,4 +137,9 @@ test("pasted report objects get new ids and refuse a section that is too low", (
   assert.equal(new Set(pasted.document.bands[0]!.elements.map((element) => element.id)).size, 4);
   assert.ok(added[0]!.groupId && added[0]!.groupId !== "g" && added[0]!.groupId === added[1]!.groupId);
   assert.equal(pasteObjects(document, copied, "x2", "band-2", 4).refused, true);
+});
+test("the script for the preview frame is valid and carries the shared rules", () => {
+  const source = bridgeSource("http://127.0.0.1:4000");
+  assert.doesNotThrow(() => new Function(source));
+  for (const rule of ["snapMove", "snapResize", "resizeFrame", "alignBoxes", "distributeBoxes"]) assert.match(source, new RegExp(`function ${rule}\\(`));
 });

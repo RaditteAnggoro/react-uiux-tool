@@ -1,6 +1,6 @@
 import type { JsxElement, SourcePatch } from "../../src/engine/types";
 
-type Change = Pick<SourcePatch, "before" | "after" | "file"> & Partial<Pick<SourcePatch, "operation">>;
+type Change = Pick<SourcePatch, "before" | "after" | "file"> & Partial<Pick<SourcePatch, "operation" | "created" | "removed">>;
 
 const identity = (element: JsxElement) =>
   element.props
@@ -24,11 +24,12 @@ export function createIdRemap(before: readonly JsxElement[], after: readonly Jsx
   let prefix = 0;
   let suffix = 0;
   if (change) {
-    const inFile = (elements: readonly JsxElement[]) => elements
-      .filter((element) => element.source.file === change.file)
+    // Copies can sit in several places at once. Without them every object keeps its order.
+    const inFile = (elements: readonly JsxElement[], left: SourcePatch["created"] = []) => elements
+      .filter((element) => element.source.file === change.file && !left.some(([start, end]) => element.source.start >= start && element.source.start < end))
       .sort((left, right) => left.source.start - right.source.start);
-    const old = inFile(before);
-    const current = inFile(after);
+    const old = inFile(before, change.removed);
+    const current = inFile(after, change.created);
     // A property edit can touch many places at once but keeps every object in its order.
     if (change.operation !== "move" && old.length === current.length &&
         old.every((element, index) => element.tag === current[index]!.tag))

@@ -128,6 +128,14 @@ two-group modifier selection. Boundaries: the outline wrapper is a DOM heuristic
 source-declared group; compound contract resolution covers statically assigned members,
 not arbitrary HOC/dynamic definitions; per-tab drafts and no-reload editing remain open.
 
+Shared canvas interaction (24 December 2026): React, native reports and `.yrf` use one set of
+rules for snapping, guides, resize frames, alignment and distribution (`src/canvas/geometry.ts`).
+Playwright with real pointer input in Chrome covers Shift+click at every edge followed by a drag at
+50%, 100% and 160%, one-frame resize of several objects, Alt and Shift while dragging, selection
+boxes, clipboard and duplicate with one undo step, the object menu, in-place text and the drop
+place in React. Boundaries: the React canvas was exercised with Vite projects on macOS Chrome;
+Safari and Firefox were not checked, and a real trackpad pinch was only simulated as Ctrl+wheel.
+
 Seamless UX Phase A (13 November 2026): React Studio now keeps only Pages/Components
 navigation and Design/Code modes, starts the controlled Vite preview with one explicit
 click (no second approval modal, no Inspect-only destination), and exposes a single

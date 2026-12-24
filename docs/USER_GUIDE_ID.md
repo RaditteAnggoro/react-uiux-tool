@@ -240,7 +240,18 @@ external edit, lakukan re-analysis. Patch lama tidak boleh menimpa source yang b
   untuk memaskan lagi. **Lebar panel** memakai ruang yang ada. **Shift+click** juga menambah objek.
 - **⌘+click** di macOS atau **Ctrl+click** di Windows/Linux menambah/menghapus objek
   logis dari seleksi. Satu drag atau nudge keyboard untuk multi-selection dicatat sebagai
-  satu langkah draft. Align dinonaktifkan bila geometri tidak bisa diukur.
+  satu langkah draft. Align menampilkan pesan bila geometri tidak bisa diukur.
+- Tarik salah satu dari delapan gagang untuk mengubah ukuran. Beberapa objek terpilih memakai
+  satu bingkai, dan tiap objek tetap menempati bagiannya. Tata letak halaman bisa menahan ukuran
+  sebuah objek; objek itu lalu kembali ke ukuran semula.
+- Selama menarik, garis merah muda menunjukkan tepi atau titik tengah yang sejajar dengan objek
+  tetangga atau wadahnya, dan angkanya adalah jarak ke sana. Tahan **Alt** untuk mematikannya dan
+  **Shift** untuk bergerak di satu arah saja. Tetangga yang ikut terdorong tidak dipakai sebagai garis.
+- Klik kanan sebuah objek, di canvas atau di **Layer**, untuk aksi yang berlaku. **Salin** dan
+  **Tempel** bekerja di dalam satu component pada satu file. Salinan masuk ke wadah yang terpilih
+  dan langsung terpilih. Objek dengan satu `id` atau `name` mendapat nilai baru; beberapa objek
+  yang punya id perlu diduplikasi satu per satu.
+- Klik dua kali teks biasa untuk mengeditnya di halaman. Teks yang dihasilkan kode tetap di kode.
 - Tarik dari area kosong halaman untuk membuat kotak seleksi. Yang terpilih adalah objek yang
   masuk seluruhnya; satu kartu dihitung satu objek. Klik biasa tetap memilih container di
   bawah pointer, dan container yang sudah terpilih bisa digeser.
@@ -322,9 +333,11 @@ Panel kiri memiliki tiga tab:
   `components`, `ui`, `shared`, `common`, `controls`, `widgets`, dan design-system lebih
   diutamakan.
 
-Buka **Tambah**, lalu drag item ke halaman. Container di bawah pointer diberi garis tepi dan
-item ditambahkan di sana. Jika container itu dikendalikan kode, dipakai container terdekat di
-luarnya yang bisa diedit. Cara lain: pilih container, lalu drag item ke kartu target penyisipan.
+Buka **Tambah**, lalu drag item ke halaman. Container di bawah pointer diberi garis tepi, dan
+garis biru menunjukkan apakah item masuk sebelum atau sesudah objek di bawah pointer. Jika
+container itu dikendalikan kode, dipakai container terdekat di luarnya yang bisa diedit, atau
+muncul keterangan bahwa tidak ada yang bisa ditambahkan di sana. **Tempat** di bagian **Elemen
+dengan pengaturan** memberi pilihan yang sama tanpa menarik. Cara lain: pilih container, lalu drag item ke kartu target penyisipan.
 Component project langsung menambahkan JSX dan relative import. Default export pola
 `memo(forwardRef(...))` dikenali. Component baru dipilih otomatis agar prop dan
 callback event dapat diatur. Klik item menjadi alternatif keyboard.
@@ -342,8 +355,9 @@ isi nilai baru, kemudian pilih **Duplikasi**. Salinan dibuat di samping original
 dan event aman yang mereferensikan function dalam scope. Aksi yang didukung masuk ke draft.
 Drag objek yang dipilih untuk memindahkannya. Tombol panah bergerak 1 px dan
 Ctrl/Command+panah bergerak 8 px. Ctrl/Command+klik memilih beberapa objek; drag salah
-satu objek untuk memindahkan kelompok. **Transform** menyediakan tombol ikon **Ratakan kiri**,
-**Ratakan kanan**, **Ratakan atas**, dan **Ratakan bawah**. Gunakan **Hapus objek terpilih**,
+satu objek untuk memindahkan kelompok. **Transform** meratakannya terhadap
+sesama pilihan, wadahnya, atau halaman, dan membagi jarak tiga objek atau lebih. Untuk satu
+objek, tombol ini ada di **Tata letak**. Gunakan **Hapus objek terpilih**,
 Delete, atau Backspace untuk menghapus satu atau beberapa objek tetap yang didukung dari
 layar yang sama dalam satu langkah. Command/Ctrl+Z
 mengembalikan perubahan terakhir. **Pindah ke atas** dan **Pindah ke bawah** mengubah urutan
@@ -378,20 +392,28 @@ Studio Laporan.
 | Aksi | Editor React | Report native | Report `.yrf` |
 | --- | --- | --- | --- |
 | Tambah atau keluarkan objek dari pilihan | Shift+klik atau Ctrl+klik | Shift+klik atau Ctrl+klik | Shift+klik atau Ctrl+klik |
-| Buat kotak seleksi | Tarik dari area kosong | Tarik dari area kosong | – |
+| Buat kotak seleksi dari area kosong | Memilih yang masuk seluruhnya | Memilih yang tersentuh | Memilih yang tersentuh |
+| Pilih semua | Ctrl+A: yang bersebelahan, lalu satu tingkat di atasnya | Ctrl+A: satu bagian, lalu seluruh halaman | Ctrl+A: satu bagian, lalu seluruh halaman |
 | Geser pilihan | Panah: 1 px | Panah: 1 mm | Panah: sekitar 1 mm |
 | Geser lebih jauh | Ctrl+panah: 8 px | Shift+panah: 5 mm | Shift+panah: sekitar 5 mm |
-| Ubah ukuran | – | Alt+panah: 1 mm; Alt+Shift+panah: 5 mm | – |
-| Geser atau ubah ukuran tanpa pembulatan | – | Tahan Alt saat menarik | – |
-| Edit teks di halaman | – | Klik dua kali atau Ctrl+E | Klik dua kali membuka kolom caption |
-| Duplikasi | – | Ctrl+D | – |
-| Hapus | Delete atau Backspace | Delete atau Backspace | – |
+| Ubah ukuran lewat keyboard | – | Alt+panah: 1 mm; Alt+Shift+panah: 5 mm | – |
+| Tarik tanpa menempel ke garis bantu | Tahan Alt saat menarik | Tahan Alt saat menarik | Tahan Alt saat menarik |
+| Tarik di satu arah saja | Tahan Shift saat menarik | Tahan Shift saat menarik | Tahan Shift saat menarik |
+| Edit teks di halaman | Klik dua kali atau Ctrl+E | Klik dua kali atau Ctrl+E | Klik dua kali atau Ctrl+E |
+| Salin, tempel, duplikasi | Ctrl+C, Ctrl+V, Ctrl+D | Ctrl+C, Ctrl+V, Ctrl+D | Ctrl+C, Ctrl+V, Ctrl+D |
+| Grup, lepas grup | – | Ctrl+G, Ctrl+Shift+G | – |
+| Ke depan, ke belakang | Ctrl+], Ctrl+[: satu posisi setelah atau sebelumnya di source | Ctrl+], Ctrl+[ | Ctrl+], Ctrl+[ |
+| Hapus | Delete atau Backspace | Delete atau Backspace | Delete atau Backspace |
 | Urungkan | Ctrl+Z | Ctrl+Z | Ctrl+Z |
-| Ulangi | Ctrl+Shift+Z atau Ctrl+Y | Ctrl+Shift+Z atau Ctrl+Y | Ctrl+Shift+Z |
+| Ulangi | Ctrl+Shift+Z atau Ctrl+Y | Ctrl+Shift+Z atau Ctrl+Y | Ctrl+Shift+Z atau Ctrl+Y |
+| Simpan | Ctrl+S | Ctrl+S | Ctrl+S |
+| Geser canvas | Tahan Spasi lalu tarik | Tahan Spasi lalu tarik | Tahan Spasi lalu tarik |
+| Zoom | Ctrl+scroll atau cubit | Ctrl+scroll atau cubit | Ctrl+scroll atau cubit |
+| Pas halaman, 100% | Shift+1, Shift+0 | Shift+1, Shift+0 | Shift+1, Shift+0 |
+| Menu objek | Klik kanan | Klik kanan | Klik kanan |
 | Sembunyikan atau tampilkan panel samping | Tab, setelah klik di canvas | Tab, setelah klik di canvas | Tab, setelah klik di canvas |
 | Ubah kolom angka | Panah atas/bawah: 1; dengan Shift: 10 | Panah atas/bawah: 1; dengan Shift: 10 | Panah atas/bawah: 1; dengan Shift: 10 |
 | Terapkan atau kembalikan isian | Enter atau pindah dari kolom; Esc mengembalikan | Enter atau pindah dari kolom; Esc mengembalikan | Enter atau pindah dari kolom; Esc mengembalikan |
-| Simpan | – | Ctrl+S | – |
 | Cari di Kode | Ctrl+F; Enter dan Shift+Enter berpindah hasil | – | – |
 | Batalkan geseran | Esc | Esc | Esc |
 
@@ -401,11 +423,12 @@ Tombol ini berlaku di seluruh aplikasi:
 - **Tab/Shift+Tab** berpindah antar kontrol dan di dalam dialog.
 - **Tombol panah** mengubah lebar panel saat pemisahnya terfokus dan menelusuri tree source.
 
-Saat kamu mengetik di kolom teks, Ctrl+Z, Ctrl+Y, dan Ctrl+D berlaku untuk kolom itu dan tidak
-mengubah canvas. Ctrl+S tetap menyimpan report native. Tombol pindah dan tambah tersedia
-sebagai alternatif drag-and-drop.
+Saat kamu mengetik di kolom teks, tombol ini berlaku untuk kolom itu dan tidak mengubah canvas.
+Ctrl+S tetap menyimpan report. Tombol pindah dan tambah tersedia sebagai alternatif drag-and-drop.
+Di Mac, Safari dan Chrome juga memakai Command+[ dan Command+] untuk riwayat halaman. Studio
+mengambil alih keduanya saat canvas aktif, tetapi ini belum diperiksa di Safari.
 
-Cmd/Ctrl+S, simpan otomatis, dan command palette belum tersedia di editor React.
+Simpan otomatis dan command palette belum tersedia di editor React.
 
 ![Theme dark Studio](screenshots/dark.png)
 
@@ -592,6 +615,9 @@ untuk laporan native; editor `.yrf` memiliki kemampuan berbeda di bawah.
 | Delete / Backspace | Hapus semua objek terpilih. |
 | Cmd/Ctrl + Z; Cmd/Ctrl + Shift + Z atau Y | Undo; Redo. |
 | Cmd/Ctrl + D; Cmd/Ctrl + S | Duplikasi; simpan. |
+| Cmd/Ctrl + C, V, A | Salin, tempel, pilih semua. |
+| Cmd/Ctrl + G; Cmd/Ctrl + Shift + G | Grup; lepas grup. |
+| Cmd/Ctrl + ]; Cmd/Ctrl + [ | Ke depan; ke belakang. |
 | Cmd/Ctrl + E | Mulai edit objek yang mendukung edit teks. |
 
 ### Mengisi nilai dan tampilan objek
@@ -805,8 +831,10 @@ Report YRF terbuka dengan seluruh halaman terlihat. Gunakan **Pas halaman**, **P
 atau tombol zoom. Garis putus-putus oranye menandai batas kertas. **Tampilkan tersembunyi**
 memunculkan objek dan bagian yang tidak dicetak WaiReport; tampilannya dibuat pudar.
 
-Shift-klik beberapa objek untuk memilihnya, lalu geser salah satu untuk memindahkan semuanya
-atau gunakan tombol perataan. Tombol panah menggeser pilihan sekitar 1 mm, atau 5 mm dengan
+Shift-klik beberapa objek atau buat kotak seleksi di sekelilingnya, lalu geser salah satu untuk
+memindahkan semuanya, tarik gagang untuk mengubah ukurannya bersama, atau gunakan tombol perataan.
+Objek yang dilindungi tetap di tempat dan jumlahnya tampil di status bar. Salin, tempel, duplikasi,
+dan hapus berlaku untuk objek yang tata letaknya dikenali. Tombol panah menggeser pilihan sekitar 1 mm, atau 5 mm dengan
 Shift. Pilih **Simpan** untuk menulis perubahan.
 
 ### YRF: gambar dan layout statis

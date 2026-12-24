@@ -1,12 +1,12 @@
 import { useState, type ReactNode } from "react";
 import type { JsxElement } from "../../../../src/engine/types";
 import type { Key } from "../../i18n";
+import { ArrangeControls, type AlignTo, type ArrangeAction } from "../../ui/arrange";
 import { ColorField } from "../../ui/fields";
 import { IconButton, PropertyRow, Section } from "../../ui/panel";
 
 type StyleValue = string | number;
 type Tr = (key: Key) => string;
-export type Alignment = "top" | "bottom" | "left" | "right";
 export const STYLE_PRESETS = ["heading", "body", "muted", "accent", "card", "danger"] as const;
 
 const DISPLAY = ["block", "inline", "inline-block", "flex", "inline-flex", "grid", "inline-grid", "none"];
@@ -62,7 +62,7 @@ function CssField({ label, name, title, value, disabled, unitless = false, place
 }
 
 /** The visual style of the selected elements. Every change goes to the draft as an inline style. */
-export default function DesignControls({ elements, pending, disabled, busy, tr, content, onStyle, onPreset, onNudge, onAlign, onInvalid }: {
+export default function DesignControls({ elements, pending, disabled, busy, tr, content, alignTo, onAlignTo, onStyle, onPreset, onNudge, onArrange, onInvalid }: {
   elements: JsxElement[];
   /** Values already sent but not yet part of the source report. */
   pending: Record<string, unknown>;
@@ -73,7 +73,9 @@ export default function DesignControls({ elements, pending, disabled, busy, tr, 
   onStyle: (name: string, value: StyleValue) => void;
   onPreset: (preset: string) => void;
   onNudge: (direction: string) => void;
-  onAlign: (alignment: Alignment) => void;
+  alignTo: AlignTo;
+  onAlignTo: (value: AlignTo) => void;
+  onArrange: (action: ArrangeAction) => void;
   onInvalid: (value: string) => void;
 }) {
   const read = (name: string) => sharedStyle(elements, pending, name);
@@ -110,12 +112,12 @@ export default function DesignControls({ elements, pending, disabled, busy, tr, 
   const display = String(read("display").value ?? "");
   const spaced = /flex|grid/.test(display) || read("gap").value !== undefined;
 
+  // One object lines up with its container, which is needed less often than its text and colours.
+  const arrange = <ArrangeControls word={tr} count={elements.length} apart={false} fixed={busy || disabled} pageHeight alignTo={alignTo} onAlignTo={onAlignTo} onArrange={onArrange} />;
+
   return <>
     <Section id="transform" title={tr("transform")}>
-      {elements.length > 1 && <div className="ui-buttons" role="group" aria-label={tr("alignObjects")}>
-        {([["left", "alignLeft"], ["right", "alignRight"], ["top", "alignTop"], ["bottom", "alignBottom"]] as const).map(([alignment, label]) =>
-          <IconButton key={alignment} icon={`align-${alignment}`} label={tr(label)} disabled={busy || disabled} onClick={() => onAlign(alignment)} />)}
-      </div>}
+      {elements.length > 1 && arrange}
       <div className="ui-grid">
         {css("marginLeft", "marginLeft", { short: "X" })}
         {css("marginTop", "marginTop", { short: "Y" })}
@@ -172,6 +174,7 @@ export default function DesignControls({ elements, pending, disabled, busy, tr, 
     </Section>
 
     <Section id="layout" title={tr("layoutSection")}>
+      {elements.length === 1 && arrange}
       {choice("display", "display", DISPLAY)}
       {display.includes("flex") && <>
         {choice("flexDirection", "flexDirection", DIRECTION)}

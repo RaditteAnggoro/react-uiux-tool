@@ -16,6 +16,7 @@ import os from "node:os";
 import {
   analyzeProject,
   createPatch,
+  createMultiDuplicatePatch,
   createMultiStylePatch,
   applyPatch,
   undoPatch,
@@ -1407,5 +1408,77 @@ test("several objects are removed in one draft step and one undo restores them",
     const root = report.elements.find((element) => element.tag === "main")!;
     await assert.rejects(draft.removeGroup([item(one), item(root)]), /cannot be removed/);
     assert.equal(draft.count, 0);
+  } finally { await f.cleanup(); }
+});
+
+test("a selection is copied in one step, next to itself or into a container, and every object stays identifiable", async () => {
+  const source = `export default function App(){
+  return <main>
+    <section><b>One</b><i>Two</i></section>
+    <p>Three</p>
+    <p>Four</p>
+    <aside id="only">Five</aside>
+    <ul></ul>
+  </main>
+}`;
+  const f = await fixture(source);
+  try {
+    const before = (await analyzeProject(f.root)).elements;
+    const find = (tag: string, text?: string) => before.find((element) => element.tag === tag && (text === undefined || element.text === text))!;
+    const item = (element: (typeof before)[number]) => ({ file: element.source.file, elementId: element.id, expectedHash: element.hash, scope: "instance" as const });
+    const section = find("section"), one = find("b"), three = find("p", "Three"), four = find("p", "Four");
+
+    // The object inside the selected section goes along with it.
+    const patch = await createMultiDuplicatePatch(f.root, [item(four), item(one), item(section)]);
+    assert.match(patch.after, /<section><b>One<\/b><i>Two<\/i><\/section>\n {4}<section><b>One<\/b><i>Two<\/i><\/section>\n {4}<p>Three<\/p>\n {4}<p>Four<\/p>\n {4}<p>Four<\/p>\n/);
+    assert.deepEqual(patch.created!.map(([start, end]) => patch.after.slice(start, end)), ["<section><b>One</b><i>Two</i></section>", "<p>Four</p>"]);
+    await applyPatch(f.root, patch, true);
+    const after = (await analyzeProject(f.root)).elements;
+    const remap = createIdRemap(before, after, patch);
+    for (const element of before) {
+      const next = after.find((candidate) => candidate.id === remap(element.id));
+      assert.deepEqual([next?.tag, next?.text], [element.tag, element.text]);
+    }
+    for (const [start] of patch.created!) assert.ok(after.some((element) => element.id === `${patch.file}:${start}`));
+    // Undo takes the copies away and gives the originals their old ids back.
+    const undo = createIdRemap(after, before, { file: patch.file, before: patch.after, after: patch.before, operation: "duplicate", removed: patch.created });
+    for (const element of before) assert.equal(undo(remap(element.id)), element.id);
+    assert.equal(undo(`${patch.file}:${patch.created![0]![0]}`), null);
+    await writeFile(path.join(f.root, "src/App.tsx"), source);
+
+    const pasted = await createMultiDuplicatePatch(f.root, [item(four), item(three)], section.id);
+    assert.match(pasted.after, /<i>Two<\/i><p>Three<\/p>\n<p>Four<\/p><\/section>/);
+    await assert.rejects(createMultiDuplicatePatch(f.root, [item(three), item(four)], find("ul").id), /li children only/);
+    await assert.rejects(createMultiDuplicatePatch(f.root, [item(three), item(section)], section.id), /outside the copied component/);
+    await assert.rejects(createMultiDuplicatePatch(f.root, [item(three), item(find("aside"))]), /has an id, name, or key/);
+    await assert.rejects(createMultiDuplicatePatch(f.root, [item(three)]), /between 2 and 100/);
+  } finally { await f.cleanup(); }
+});
+test("an element goes right before or after a written one, also beside a list that code draws", async () => {
+  const f = await fixture(`export default function App(){
+  return <main>
+    {[1, 2].map((n) => <b key={n}>{n}</b>)}
+    <p>Text</p>
+  </main>
+}`);
+  try {
+    const { elements } = await analyzeProject(f.root);
+    const p = elements.find((element) => element.tag === "p")!;
+    const place = (element: (typeof elements)[number], position: "before" | "after") =>
+      createPatch(f.root, { ...req(element, "insert"), name: "h2", value: "New", position });
+    assert.match((await place(p, "before")).after, /\)\}\n {4}<h2>New<\/h2>\n {4}<p>Text<\/p>\n {2}<\/main>/);
+    assert.match((await place(p, "after")).after, /<p>Text<\/p>\n {4}<h2>New<\/h2>\n {2}<\/main>/);
+    await assert.rejects(place(elements.find((element) => element.tag === "b")!, "after"), /Dynamic or repeated/);
+    await assert.rejects(place(elements.find((element) => element.tag === "main")!, "after"), /JSX container/);
+  } finally { await f.cleanup(); }
+});
+test("a new style property is written like the ones around it", async () => {
+  const f = await fixture(`export default function App(){return <main><p style={{ color: "red" }}>A</p><b style={{}}>B</b><i style={{ color: "red", }}>C</i></main>}`);
+  try {
+    const { elements } = await analyzeProject(f.root);
+    const style = async (tag: string) => (await createPatch(f.root, { ...req(elements.find((element) => element.tag === tag)!, "style"), name: "width", value: "10px" })).after;
+    assert.match(await style("p"), /<p style=\{\{ color: "red", width: "10px" \}\}>/);
+    assert.match(await style("b"), /<b style=\{\{ width: "10px" \}\}>/);
+    assert.match(await style("i"), /<i style=\{\{ color: "red", width: "10px", \}\}>/);
   } finally { await f.cleanup(); }
 });

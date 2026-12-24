@@ -181,12 +181,14 @@ test("each guide lists the shortcuts of its own editor", async ({ page }) => {
   const guide = page.getByRole("dialog", { name: "Interactive user guide" });
   await guide.getByRole("button", { name: /Keyboard shortcuts/ }).click();
   await expect(guide.locator(".shortcut-list")).toContainText("Move the selection 8 px");
+  await expect(guide.locator(".shortcut-list")).not.toContainText("Group or ungroup");
   await page.keyboard.press("Escape");
   await openReport(page);
   await page.getByRole("button", { name: "Report guide" }).click();
   const report = page.getByRole("dialog", { name: "Report guide" });
   await report.getByRole("button", { name: /Keyboard shortcuts/ }).click();
-  await expect(report.locator(".shortcut-list")).toContainText("Duplicate the selection");
+  await expect(report.locator(".shortcut-list")).toContainText("Copy, paste, duplicate");
+  await expect(report.locator(".shortcut-list")).toContainText("Group or ungroup");
   await expect(report.locator(".shortcut-list")).not.toContainText("8 px");
   expect(await report.locator(".shortcut-list").evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
 });

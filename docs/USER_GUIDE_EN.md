@@ -233,7 +233,17 @@ always possible. After an external edit, re-analyze. A stale patch cannot be app
   the logical owner, not just the inner input. The right panel shows its source path.
 - **⌘+click** on macOS or **Ctrl+click** on Windows/Linux adds or removes a logical object
   from the selection. One drag or keyboard nudge of a multi-selection is recorded as a
-  single draft step. Align is disabled when the selected geometry cannot be measured.
+  single draft step. Align reports an error when the selected geometry cannot be measured.
+- Pull one of the eight handles to resize. Several selected objects share one frame and each
+  keeps its part of it. The page layout can hold an object at its size; it then returns to it.
+- While you drag, pink lines show which edge or centre lines up with a neighbour or with the
+  container, and the number is the distance to it. Hold **Alt** to switch that off and **Shift**
+  to stay on one axis. A neighbour that the drag itself pushes away is not used as a line.
+- Right-click an object, on the canvas or in **Layers**, for the actions that apply to it.
+  **Copy** and **Paste** work within one component of one file. A copy is added in the selected
+  container and is selected afterwards. An object with one `id` or `name` gets a new value for
+  it; several objects with ids have to be duplicated one by one.
+- Double-click plain text to edit it on the page. Text that code produces stays in code.
 - Drag from an empty part of the page to draw a selection box. It selects the objects it
   fully encloses; an enclosed card counts as one object. A plain click still selects the
   container under the pointer, and dragging a selected container moves it.
@@ -317,8 +327,10 @@ The left panel has three tabs:
   preferred.
 
 Open **Add**, then drag an item onto the page. The container under the pointer is
-outlined, and the item is added there. If that container is controlled by code, the nearest
-editable one around it is used. You can also select a container and drag the item onto the
+outlined, and a blue line shows whether the item will come before or after the object under the
+pointer. If that container is controlled by code, the nearest editable one around it is used, or
+the pointer says that nothing can be added there. **Place** under **Element with settings** offers
+the same choice without dragging. You can also select a container and drag the item onto the
 target card. A project component adds its JSX and relative import directly. Wrapped
 `memo(forwardRef(...))` default exports are recognized. The inserted project component
 is selected so its props and callback events can be configured immediately. Clicking
@@ -337,8 +349,9 @@ value and choose **Duplicate**. The subtree is copied beside the original with t
 a safe event that references an existing in-scope function. Supported actions go to the draft.
 Drag a selected object directly to reposition it. Arrow keys move 1 px and
 Ctrl/Command+Arrow moves 8 px. Ctrl/Command-click selects multiple objects; dragging
-one selected object moves the group. **Transform** has the visual Align left/right/top/
-bottom controls. Use **Delete selected object**, Delete, or Backspace to remove one or
+one selected object moves the group. **Transform** aligns them with
+each other, their container or the page, and spreads three or more at equal distances. For one
+object these buttons are under **Layout**. Use **Delete selected object**, Delete, or Backspace to remove one or
 several eligible fixed objects from the same screen in one step. Command/Ctrl+Z restores the latest edit. **Move Up**
 and **Move Down** change source order. The tool never invents handler logic.
 
@@ -370,20 +383,28 @@ Click the canvas or an object first so the canvas receives the keys. On a Mac, u
 | Action | React editor | Native report | `.yrf` report |
 | --- | --- | --- | --- |
 | Add or remove an object from the selection | Shift+Click or Ctrl+Click | Shift+Click or Ctrl+Click | Shift+Click or Ctrl+Click |
-| Draw a selection box | Drag from an empty area | Drag from an empty area | – |
+| Draw a selection box from an empty area | Selects what it encloses | Selects what it touches | Selects what it touches |
+| Select all | Ctrl+A: next to the selection, then one level up | Ctrl+A: the section, then the page | Ctrl+A: the section, then the page |
 | Move the selection | Arrow: 1 px | Arrow: 1 mm | Arrow: about 1 mm |
 | Move the selection further | Ctrl+Arrow: 8 px | Shift+Arrow: 5 mm | Shift+Arrow: about 5 mm |
-| Resize | – | Alt+Arrow: 1 mm; Alt+Shift+Arrow: 5 mm | – |
-| Move or resize without snapping | – | Alt while dragging | – |
-| Edit text on the page | – | Double-click or Ctrl+E | Double-click opens the caption field |
-| Duplicate | – | Ctrl+D | – |
-| Delete | Delete or Backspace | Delete or Backspace | – |
+| Resize with keys | – | Alt+Arrow: 1 mm; Alt+Shift+Arrow: 5 mm | – |
+| Drag without snapping | Alt while dragging | Alt while dragging | Alt while dragging |
+| Drag along one axis | Shift while dragging | Shift while dragging | Shift while dragging |
+| Edit text on the page | Double-click or Ctrl+E | Double-click or Ctrl+E | Double-click or Ctrl+E |
+| Copy, paste, duplicate | Ctrl+C, Ctrl+V, Ctrl+D | Ctrl+C, Ctrl+V, Ctrl+D | Ctrl+C, Ctrl+V, Ctrl+D |
+| Group, ungroup | – | Ctrl+G, Ctrl+Shift+G | – |
+| Bring to front, send to back | Ctrl+], Ctrl+[: one place later or earlier in source | Ctrl+], Ctrl+[ | Ctrl+], Ctrl+[ |
+| Delete | Delete or Backspace | Delete or Backspace | Delete or Backspace |
 | Undo | Ctrl+Z | Ctrl+Z | Ctrl+Z |
-| Redo | Ctrl+Shift+Z or Ctrl+Y | Ctrl+Shift+Z or Ctrl+Y | Ctrl+Shift+Z |
+| Redo | Ctrl+Shift+Z or Ctrl+Y | Ctrl+Shift+Z or Ctrl+Y | Ctrl+Shift+Z or Ctrl+Y |
+| Save | Ctrl+S | Ctrl+S | Ctrl+S |
+| Move the canvas | Hold Space and drag | Hold Space and drag | Hold Space and drag |
+| Zoom | Ctrl+scroll or pinch | Ctrl+scroll or pinch | Ctrl+scroll or pinch |
+| Fit the page, 100% | Shift+1, Shift+0 | Shift+1, Shift+0 | Shift+1, Shift+0 |
+| Object menu | Right-click | Right-click | Right-click |
 | Hide or show the side panels | Tab, after a click on the canvas | Tab, after a click on the canvas | Tab, after a click on the canvas |
 | Change a number field | Arrow Up/Down: 1; with Shift: 10 | Arrow Up/Down: 1; with Shift: 10 | Arrow Up/Down: 1; with Shift: 10 |
 | Apply or restore a field | Enter or leaving the field; Esc restores | Enter or leaving the field; Esc restores | Enter or leaving the field; Esc restores |
-| Save | – | Ctrl+S | – |
 | Find in Code | Ctrl+F; Enter and Shift+Enter move between matches | – | – |
 | Cancel a drag | Esc | Esc | Esc |
 
@@ -394,11 +415,12 @@ These keys work across the application:
   Tab hides or shows the side panels instead.
 - **Arrow keys** resize a focused panel separator and move through the source tree.
 
-While you type in a text field, Ctrl+Z, Ctrl+Y and Ctrl+D belong to that field and leave the
-canvas alone. Ctrl+S still saves a native report. Use the visible Move/Insert buttons as
-alternatives to drag-and-drop.
+While you type in a text field, these keys belong to that field and leave the canvas alone.
+Ctrl+S still saves a report. Use the visible Move/Insert buttons as alternatives to
+drag-and-drop. On a Mac, Safari and Chrome also use Command+[ and Command+] for the page
+history; Studio takes them over while the canvas has focus, but this was not checked in Safari.
 
-Cmd/Ctrl+S, automatic save, and a command palette are not shipped in the React editor.
+Automatic save and a command palette are not shipped in the React editor.
 
 ![Studio dark theme](screenshots/dark.png)
 
@@ -570,6 +592,9 @@ not imply that the `.yrf` editor supports the same operations.
 | Delete / Backspace | Remove the selected objects. |
 | Cmd/Ctrl + Z; Cmd/Ctrl + Shift + Z or Y | Undo; Redo. |
 | Cmd/Ctrl + D; Cmd/Ctrl + S | Duplicate; save. |
+| Cmd/Ctrl + C, V, A | Copy, paste, select all. |
+| Cmd/Ctrl + G; Cmd/Ctrl + Shift + G | Group; ungroup. |
+| Cmd/Ctrl + ]; Cmd/Ctrl + [ | Bring to front; send to back. |
 | Cmd/Ctrl + E | Start editing an object that supports text editing. |
 
 ### Set object values and appearance
@@ -774,8 +799,10 @@ A YRF report opens with the whole page in view. Use **Fit page**, **Fit width** 
 zoom buttons. An orange dashed line marks the end of the paper. **Show hidden** displays
 objects and sections that WaiReport does not print; they appear faded.
 
-Shift-click objects to select several, then drag one of them to move the group or use the
-align buttons. Arrow keys move the selection about 1 mm, or 5 mm with Shift. Choose **Save**
+Shift-click objects or draw a box around them to select several, then drag one of them to move
+the group, pull a handle to resize them together, or use the align buttons. Protected objects
+stay in place and the status bar counts them. Copy, paste, duplicate and delete work on objects
+whose layout is known. Arrow keys move the selection about 1 mm, or 5 mm with Shift. Choose **Save**
 to write the changes.
 
 ### YRF: image and static layouts

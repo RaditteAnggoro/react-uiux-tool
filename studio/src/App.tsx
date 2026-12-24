@@ -24,7 +24,7 @@ import NextRuntimeView from "./NextRuntimeView";
 import { vscodeSourceUrl } from "./source-location";
 import { sourceLineRange } from "./code-location";
 import Shortcuts from "./Shortcuts";
-import { createIdRemap, RenderedIds } from "./source-ids";
+import { createIdRemap, RenderedIds, sourceVersion } from "./source-ids";
 import ComponentBoards from "./ComponentBoards";
 import { flushSync } from "react-dom";
 import { isBoardProvider } from "../../src/engine/board-providers";
@@ -35,7 +35,12 @@ import { releaseHistory } from "./release-history";
 import { Icon } from "./ui/icons";
 import { TextField } from "./ui/fields";
 import { IconButton, PanelResizer, PanelTabs, PropertyRow, Section, usePanels, usePanelWidth, useStoredChoice } from "./ui/panel";
-import DesignControls, { type Alignment } from "./features/react-studio/DesignControls";
+import DesignControls from "./features/react-studio/DesignControls";
+import { ContextMenu, isSelectionClick, type MenuEntry } from "./ui/context-menu";
+import { canvasAction, isTyping, type CanvasAction } from "./ui/shortcuts";
+import { wheelZoom } from "./ui/canvas";
+import type { AlignTo, ArrangeAction } from "./ui/arrange";
+import type { AlignMode, Box, Handle } from "./canvas/geometry";
 import InsertElement from "./features/react-studio/InsertElement";
 import { EventEditor, PropsEditor } from "./features/react-studio/PropsEditor";
 const ReportStudio = lazy(() => import("./features/report-studio/ReportStudio"));
@@ -50,12 +55,30 @@ type CanvasPosition = { elementId: string; instanceIndex: number };
 /** `rendered` holds the id for each source version the page may still show. */
 type CanvasId = { elementId: string; rendered: Record<string, string> };
 type CanvasItem = CanvasId & { instanceIndex: number; component: boolean; roots?: CanvasId[] };
-type PlacementRequest = { dx?: number; dy?: number; align?: "top" | "bottom" | "left" | "right" };
+type PlacementRequest = {
+  dx?: number; dy?: number;
+  align?: AlignMode; distribute?: "x" | "y"; to?: "selection" | "parent" | "page";
+  /** Frames in page pixels. Every object keeps its share of the frame. */
+  resize?: { from: Box; to: Box; handle: Handle };
+};
+type InsertPosition = NonNullable<PatchRequest["position"]>;
+type ActionKeys = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">;
+/** Copy and paste of elements stay inside Studio, so they are ordinary keys here and not clipboard events. */
+function studioAction(event: ActionKeys): CanvasAction | "copy" | "paste" | null {
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+    const key = event.key.toLowerCase();
+    if (key === "c") return "copy";
+    if (key === "v") return "paste";
+  }
+  return canvasAction(event);
+}
+const IDENTITY = /^(?:id|name|fromName|toName|[A-Za-z_$][\w$]*(?:Id|ID))$/;
+const MAX_ZOOM = 200;
 type Placement = {
   token: number;
   missing: boolean;
   blocked?: boolean;
-  items?: { left: number; top: number; changes: { name: string; value: string }[] }[];
+  items?: { left: number; top: number; width?: number; height?: number; changes: { name: string; value: string }[] }[];
 };
 type ScrollPosition = { elementId: string | null; instanceIndex: number; left: number; top: number };
 /** Real page widths. "panel" uses whatever space the canvas has. */
@@ -412,10 +435,16 @@ export default function App() {
   const renderedIds = useRef(new RenderedIds());
   // The open page already shows a placed object, so it must reload instead of hot-updating.
   const localPlacement = useRef(false);
-  const pendingMove = useRef<{ ids: string[]; dx: number; dy: number } | null>(null);
+  const pendingMove = useRef<{ ids: string[]; request: PlacementRequest } | null>(null);
+  /** A drag or resize is running in the canvas, so Escape belongs to it. */
+  const canvasGesture = useRef(false);
+  /** The element whose text is being edited on the canvas. */
+  const editedText = useRef<string | null>(null);
+  const [canvasMenu, setCanvasMenu] = useState<{ x: number; y: number } | null>(null);
+  const [alignTo, setAlignTo] = useState<AlignTo>("selection");
   const placementToken = useRef(0);
   const placementReply = useRef<{ token: number; resolve: (value: Placement | null) => void } | null>(null);
-  const placementCheck = useRef<{ id: string; left: number; top: number }[] | null>(null);
+  const placementCheck = useRef<{ id: string; left: number; top: number; width?: number; height?: number }[] | null>(null);
   const scrollPositions = useRef(new Map<string, Map<string, ScrollPosition>>());
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const measureCanvas = useCallback((node: HTMLDivElement | null) => {
@@ -466,8 +495,8 @@ export default function App() {
     window.addEventListener("keydown", onFind);
     return () => window.removeEventListener("keydown", onFind);
   }, [screen, mode]);
-  const [copiedElement, setCopiedElement] = useState<JsxElement | null>(null);
-  useEffect(() => { setCopiedElement(null); }, [report?.projectRoot]);
+  const [copiedIds, setCopiedIds] = useState<string[]>([]);
+  useEffect(() => { setCopiedIds([]); }, [report?.projectRoot]);
   useEffect(() => { if (screen !== "studio") setSelectionWarning(""); }, [screen]);
   const [propRequest, setPropRequest] = useState<string | null>(null);
   const panelEdits = useRef<PanelEdit[]>([]);
@@ -528,38 +557,34 @@ export default function App() {
     }
     return result;
   }, [report?.elements]);
-  const duplicateCandidates = useMemo(() => {
-    if (!selected) return [];
-    const candidates: {
-      key: string;
-      elementId: string;
-      tag: string;
-      name: string;
-      value: string | number | boolean;
-    }[] = [];
+  /** Ids and names inside an element that a copy may not share with it. */
+  const identitiesOf = (root: JsxElement) => {
+    const found: { key: string; elementId: string; tag: string; name: string; value: string | number }[] = [];
     const visit = (element: JsxElement) => {
       for (const prop of element.props)
-        if (
-          /^(?:id|name|fromName|toName|[A-Za-z_$][\w$]*(?:Id|ID))$/.test(
-            prop.name,
-          ) &&
-          ["string", "number"].includes(typeof prop.value)
-        )
-          candidates.push({
-            key: JSON.stringify([element.id, prop.name]),
-            elementId: element.id,
-            tag: element.tag,
-            name: prop.name,
-            value: prop.value as string | number | boolean,
-          });
-      element.children
-        .map((id) => elementById.get(id))
-        .filter((child): child is JsxElement => !!child)
-        .forEach(visit);
+        if (IDENTITY.test(prop.name) && (typeof prop.value === "string" || typeof prop.value === "number"))
+          found.push({ key: JSON.stringify([element.id, prop.name]), elementId: element.id, tag: element.tag, name: prop.name, value: prop.value });
+      for (const id of element.children) {
+        const child = elementById.get(id);
+        if (child) visit(child);
+      }
     };
-    visit(selected);
-    return candidates;
-  }, [selectedId, report?.analyzedAt]);
+    visit(root);
+    return found;
+  };
+  /** The next value for a copied id or name that nothing in the project uses. */
+  const freeIdentity = ({ name, value }: { name: string; value: string | number }) => {
+    const used = new Set(allElements.flatMap((element) => element.props.filter((prop) => prop.name === name).map((prop) => String(prop.value))));
+    if (typeof value === "number") {
+      let next = value + 1;
+      while (used.has(String(next))) next++;
+      return next;
+    }
+    let next = `${value}Copy`;
+    for (let suffix = 2; used.has(next); suffix++) next = `${value}Copy${suffix}`;
+    return next;
+  };
+  const duplicateCandidates = useMemo(() => selected ? identitiesOf(selected) : [], [selectedId, report?.analyzedAt]);
   const frameUrl = preview?.url ? new URL(route, preview.url) : null;
   if (frameUrl && previewRevision) frameUrl.searchParams.set("__view", String(previewRevision));
   const frameSrc = frameUrl?.href;
@@ -706,6 +731,10 @@ export default function App() {
   // An edit can finish after another object was selected, so its result must not use the older selection.
   const latest = useRef({ report, selectedId, selectedIds, previewState });
   latest.current = { report, selectedId, selectedIds, previewState };
+  /** The canvas commands, always with the values of the latest drawing. */
+  const runAction = useRef<(action: CanvasAction | "copy" | "paste") => void>(() => {});
+  const canvasWheel = useRef<{ zoom: (direction: 1 | -1) => void; at: { x: number; y: number } | null; turn: ReturnType<typeof wheelZoom> }>(null!);
+  canvasWheel.current ??= { zoom: () => {}, at: null, turn: wheelZoom((direction) => canvasWheel.current.zoom(direction)) };
   const applyReport = (value: AnalysisReport, change?: SourcePatch) => {
     const { report, selectedId, selectedIds } = latest.current;
     setProject(value.projectRoot);
@@ -727,6 +756,7 @@ export default function App() {
       })));
     if (pendingMove.current) pendingMove.current.ids = remapAll(pendingMove.current.ids);
     for (const edit of panelEdits.current) edit.ids = remapAll(edit.ids);
+    editedText.current = remap(editedText.current);
     // Draw at once: a click before the next drawing would still carry the old object ids.
     flushSync(() => {
       setExpandedNodes((keys) => new Set([...keys].flatMap((key) => {
@@ -737,6 +767,7 @@ export default function App() {
       setPageTabs((tabs) => tabs.map((tab) => ({ ...tab, selectedId: remap(tab.selectedId), selectedIds: remapAll(tab.selectedIds) })));
       setReport(value);
       setSourceChanged(false);
+      setCopiedIds(remapAll);
       setSelectedIds(nextSelectedIds);
       setSelectedId(
         nextSelectedId && nextSelectedIds.includes(nextSelectedId)
@@ -853,6 +884,7 @@ export default function App() {
       }
       if (event.origin !== origin) return;
       if (event.data?.type === "uiux:loading") {
+        canvasGesture.current = false;
         setPreviewState("starting");
         localPlacement.current = false;
         placementReply.current?.resolve(null);
@@ -885,9 +917,9 @@ export default function App() {
       }
       if (event.data?.type === "uiux:selection-applied" && event.data.token === readySelectionToken.current && readySelectionToken.current > 0) {
         setPreviewState("ready");
-        const items = (placementCheck.current ?? []).flatMap(({ id, left, top }) => {
+        const items = (placementCheck.current ?? []).flatMap(({ id, ...place }) => {
           const element = report?.elements.find((candidate) => candidate.id === id);
-          return element ? [{ ...canvasItem(element), left, top }] : [];
+          return element ? [{ ...canvasItem(element), ...place }] : [];
         });
         if (items.length) postToCanvas({ type: "uiux:verify", items });
       }
@@ -909,6 +941,47 @@ export default function App() {
       }
       if (event.data?.type === "uiux:move-blocked") {
         setSelectionWarning(t("positionLocked"));
+        return;
+      }
+      if (event.data?.type === "uiux:gesture") {
+        canvasGesture.current = event.data.active === true;
+        return;
+      }
+      if (event.data?.type === "uiux:key") {
+        const { key, code } = event.data;
+        const action = typeof key === "string" && typeof code === "string" ? studioAction({
+          key, code, ctrlKey: event.data.ctrlKey === true, metaKey: event.data.metaKey === true, shiftKey: event.data.shiftKey === true, altKey: false,
+        }) : null;
+        if (action) runAction.current(action);
+        return;
+      }
+      if (event.data?.type === "uiux:wheel") {
+        const { deltaY, x, y } = event.data;
+        if ([deltaY, x, y].every(Number.isFinite)) canvasWheel.current.at = { x, y }, canvasWheel.current.turn({ deltaY });
+        return;
+      }
+      if (event.data?.type === "uiux:pan-by") {
+        if (Number.isFinite(event.data.dx)) frame.current?.closest(".canvas-area")?.scrollBy({ left: -event.data.dx, behavior: "instant" });
+        return;
+      }
+      if (event.data?.type === "uiux:context") {
+        const rect = frame.current?.getBoundingClientRect(), { x, y } = event.data;
+        if (rect && Number.isFinite(x) && Number.isFinite(y)) setCanvasMenu({ x: rect.left + x * canvasScale, y: rect.top + y * canvasScale });
+        return;
+      }
+      if (event.data?.type === "uiux:text") {
+        const id = editedText.current;
+        editedText.current = null;
+        if (id && typeof event.data.value === "string" && event.data.value.length <= 10_000) {
+          const edit: PanelEdit = { key: "text:", ids: [id], operation: "text", extra: { value: event.data.value } };
+          if (busy) panelEdits.current.push(edit);
+          else runPanelEdit(edit);
+        }
+        return;
+      }
+      if (event.data?.type === "uiux:text-closed") {
+        // Keys go back to Studio, where the panels are.
+        if (document.activeElement === frame.current) frame.current?.blur();
         return;
       }
       if (event.data?.type === "uiux:drop-missed") {
@@ -952,6 +1025,8 @@ export default function App() {
           "uiux:drop",
           "uiux:nudge",
           "uiux:move",
+          "uiux:resize",
+          "uiux:edit-text",
           "uiux:delete",
         ].includes(data?.type) &&
         typeof data.elementId === "string"
@@ -1071,8 +1146,9 @@ export default function App() {
             return;
           }
           if (data.type === "uiux:move") {
-            const dx = Math.round(Number(data.dx));
-            const dy = Math.round(Number(data.dy));
+            // A snapped object can end between two pixels.
+            const dx = Math.round(Number(data.dx) * 100) / 100;
+            const dy = Math.round(Number(data.dy) * 100) / 100;
             if (
               Number.isFinite(dx) &&
               Number.isFinite(dy) &&
@@ -1085,6 +1161,23 @@ export default function App() {
             }
             return;
           }
+          if (data.type === "uiux:resize") {
+            const frameOf = (value: unknown): Box | null => {
+              const box = value as Partial<Box> | null;
+              return box && [box.x, box.y, box.width, box.height].every((size) => Number.isFinite(size) && Math.abs(size!) <= 100_000) && box.width! > 0 && box.height! > 0
+                ? { x: box.x!, y: box.y!, width: box.width!, height: box.height! } : null;
+            };
+            const from = frameOf(data.from), to = frameOf(data.to);
+            if (from && to && /^(?:[ns][ew]?|[ew])$/.test(String(data.handle))) {
+              placing = true;
+              placeOnCanvas(movedGroup(target), { resize: { from, to, handle: data.handle as Handle } });
+            }
+            return;
+          }
+          if (data.type === "uiux:edit-text") {
+            editTextOnCanvas(target);
+            return;
+          }
           if (data.type === "uiux:delete") {
             removeSelectedElement(target);
             return;
@@ -1093,15 +1186,21 @@ export default function App() {
             const component = report?.components.find(
               (candidate) => candidate.id === data.componentId,
             );
-            if (component) stageDroppedComponent(target, component);
+            const beside = data.beside as { elementId?: unknown; version?: unknown; position?: unknown } | null;
+            const nextId = typeof beside?.elementId === "string" ? renderedIds.current.toCurrent(beside.elementId, beside.version) : null;
+            const next = report?.elements.find((element) => element.id === nextId);
+            const neighbour = next && (singleUsage(next) ?? next);
+            const position: InsertPosition = neighbour && takesNeighbour(neighbour) && (beside?.position === "before" || beside?.position === "after") ? beside.position : "inside";
+            const place = position === "inside" ? target : neighbour!;
+            if (component) stageDroppedComponent(place, component, position);
             else if (typeof data.tag === "string" && data.tag)
-              stageDroppedElement(target, data.tag);
+              stageDroppedElement(place, data.tag, position);
           }
         }
       }
       } finally {
         // A drop that cannot be applied returns to its saved place.
-        if (data?.type === "uiux:move" && !placing) cancelPlacement();
+        if ((data?.type === "uiux:move" || data?.type === "uiux:resize") && !placing) cancelPlacement();
       }
     };
     window.addEventListener("message", handler);
@@ -1247,22 +1346,33 @@ export default function App() {
   useEffect(() => {
     if (screen !== "studio") return;
     const handler = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey)) return;
-      const target = event.target as HTMLElement | null;
-      if (target && (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable)) return;
-      const key = event.key.toLowerCase();
-      if (key === "z") {
-        event.preventDefault();
-        if (event.shiftKey) void redoDraft();
-        else requestUndo();
-      } else if (key === "y") {
-        event.preventDefault();
-        void redoDraft();
-      }
+      if (modal || isTyping(event.target)) return;
+      const action = studioAction(event);
+      if (!action || mode !== "design" && !["save", "undo", "redo"].includes(action)) return;
+      // Text that someone selected on the page is copied by the browser.
+      if (action === "copy" && !getSelection()?.isCollapsed) return;
+      event.preventDefault();
+      if (!event.repeat || action === "undo" || action === "redo") runAction.current(action);
     };
+    // Holding Space moves the page in the canvas. The canvas does not take focus, so its frame has to be told.
+    const pan = (held: boolean) => (event: KeyboardEvent) => {
+      if (event.key !== " " || held && (event.repeat || modal || mode !== "design" || isTyping(event.target) || (event.target as HTMLElement).closest?.("button,a,summary,[role=tab],[role=treeitem]"))) {
+        if (event.key === " " && event.repeat && (event.target === document.body)) event.preventDefault();
+        return;
+      }
+      if (held) event.preventDefault();
+      postToCanvas({ type: "uiux:pan", held });
+    };
+    const press = pan(true), release = pan(false);
     window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [screen, draftOpen, draftCount, draftRedo, checkpoint, busy]);
+    window.addEventListener("keydown", press);
+    window.addEventListener("keyup", release);
+    return () => {
+      window.removeEventListener("keydown", handler);
+      window.removeEventListener("keydown", press);
+      window.removeEventListener("keyup", release);
+    };
+  }, [screen, mode, modal, preview]);
 
   useEffect(() => {
     setSelectedIds((current) => {
@@ -1289,24 +1399,7 @@ export default function App() {
       return;
     }
     setDuplicateIdentity(candidate.key);
-    const used = new Set(
-      allElements.flatMap((element) =>
-        element.props
-          .filter((prop) => prop.name === candidate.name)
-          .map((prop) => String(prop.value)),
-      ),
-    );
-    if (typeof candidate.value === "number") {
-      let next = candidate.value + 1;
-      while (used.has(String(next))) next++;
-      setDuplicateValue(String(next));
-      return;
-    }
-    const base = `${String(candidate.value)}Copy`;
-    let next = base;
-    let suffix = 2;
-    while (used.has(next)) next = `${base}${suffix++}`;
-    setDuplicateValue(next);
+    setDuplicateValue(String(freeIdentity(candidate)));
   }, [duplicateCandidates]);
   useEffect(() => {
     // The other screens have their own keys. A React element stays selected behind them.
@@ -1338,6 +1431,7 @@ export default function App() {
           return;
         }
       }
+      if (modal) return;
       const typing =
         target.isContentEditable ||
         ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
@@ -1368,6 +1462,10 @@ export default function App() {
         return;
       }
       if (event.key === "Escape") {
+        if (canvasGesture.current || draggingPalette) {
+          postToCanvas({ type: "uiux:cancel" });
+          return;
+        }
         setSelectedId(null);
         setSelectedIds([]);
         previewSelections.current.clear();
@@ -1375,7 +1473,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [screen, mode, selectedId, selectedIds, report?.analyzedAt, busy, checkpoint, draftOpen, draftCount, activeTabId]);
+  }, [screen, mode, modal, draggingPalette, selectedId, selectedIds, report?.analyzedAt, busy, checkpoint, draftOpen, draftCount, activeTabId]);
   // After a press on the canvas, Tab hides or shows the panels. Elsewhere it keeps moving focus.
   useEffect(() => {
     if (screen !== "studio" || mode !== "design" || modal) return;
@@ -2049,7 +2147,7 @@ export default function App() {
       requestCodeSource(file, anchor ?? (first ? { line: first.source.line, hash: first.hash } : null));
     }
   };
-  function stageDroppedElement(element: JsxElement, tag: string) {
+  function stageDroppedElement(element: JsxElement, tag: string, position: InsertPosition = "inside") {
     setSelectedId(element.id);
     setPendingInsert(tag);
     const classNames = new Set((report?.elements ?? [])
@@ -2058,13 +2156,14 @@ export default function App() {
     void editElement(element, "insert", {
       name: tag,
       value: tag === "button" ? "New button" : tag === "p" ? "New paragraph" : "",
-      position: "inside",
+      position,
       insertProps: classNames.size === 1 ? [{ name: "className", value: [...classNames][0] }] : undefined,
     }).finally(() => setPendingInsert(""));
   }
   function stageDroppedComponent(
     element: JsxElement,
     component: AnalysisReport["components"][number],
+    position: InsertPosition = "inside",
   ) {
     setSelectedId(element.id);
     setPendingInsert(component.name);
@@ -2086,7 +2185,7 @@ export default function App() {
     }
     void editElement(element, "insert", {
       name: component.name,
-      position: "inside",
+      position,
       insertProps,
       insertComponent: {
         name: component.name,
@@ -2211,9 +2310,9 @@ export default function App() {
       try {
         if (measured) {
           changes = group.flatMap((element, index) => (measured[index]?.changes ?? []).map((change) => ({ element, ...change })));
-          if (!changes.length && placed?.blocked) throw new Error(t("positionBlocked"));
+          if (!changes.length && placed?.blocked) throw new Error(t(request.resize ? "sizeBlocked" : "positionBlocked"));
         } else {
-          if (request.align) throw new Error(t("selectOnCanvasForAlign"));
+          if (request.align || request.distribute || request.resize) throw new Error(t("selectOnCanvasForAlign"));
           changes = group.flatMap((element) => [
             ...(request.dx ? [{ element, name: "marginLeft", value: `${currentOffset(element, "marginLeft") + request.dx}px` }] : []),
             ...(request.dy ? [{ element, name: "marginTop", value: `${currentOffset(element, "marginTop") + request.dy}px` }] : []),
@@ -2230,7 +2329,8 @@ export default function App() {
         // A component decides itself whether it uses the position, so render the draft and compare.
         const components = measured ? group.flatMap((element, index) => {
           const id = /^[a-z]/.test(element.tag) ? null : remap(element.id);
-          return id ? [{ id, left: measured[index]!.left, top: measured[index]!.top }] : [];
+          const { left, top, width, height } = measured[index]!;
+          return id ? [{ id, left, top, width, height }] : [];
         }) : [];
         placementCheck.current = components.length ? components : null;
         if (!measured || components.length) {
@@ -2258,26 +2358,174 @@ export default function App() {
     const vertical = direction === "ArrowUp" || direction === "ArrowDown";
     void placeElements(movedGroup(element), vertical ? { dy: distance } : { dx: distance });
   }
-  function moveOnCanvas(element: JsxElement, dx: number, dy: number) {
-    const group = movedGroup(element);
+  function placeOnCanvas(group: JsxElement[], request: PlacementRequest) {
     // The dropped object stays where it is until the running action ends.
-    if (busy) pendingMove.current = { ids: group.map((item) => item.id), dx, dy };
-    else void placeElements(group, { dx, dy });
+    if (busy) pendingMove.current = { ids: group.map((item) => item.id), request };
+    else void placeElements(group, request);
   }
+  const moveOnCanvas = (element: JsxElement, dx: number, dy: number) => placeOnCanvas(movedGroup(element), { dx, dy });
   useEffect(() => {
     const move = pendingMove.current;
     if (busy || !move || panelEdits.current.length) return;
     pendingMove.current = null;
     const group = move.ids.flatMap((id) => elementById.get(id) ?? []);
-    if (group.length) void placeElements(group, { dx: move.dx, dy: move.dy });
+    if (group.length) void placeElements(group, move.request);
     else cancelPlacement();
   }, [busy]);
-  function alignSelected(
-    alignment: Alignment,
-  ) {
-    if (busy || selectedElements.length < 2) return;
-    void placeElements(selectedElements, { align: alignment });
+  function arrangeSelected(action: ArrangeAction) {
+    if (busy || !selected) return;
+    const group = selectedElements.length > 1 ? selectedElements : [selected];
+    const to = group.length < 2 && alignTo === "selection" || alignTo === "section" ? "parent" : alignTo === "page" ? "page" : "selection";
+    void placeElements(group, { ...action, to });
   }
+  /** Whether a new element can be written right before or after this one. */
+  const takesNeighbour = (element: JsxElement) => {
+    const container = element.parentId ? elementById.get(element.parentId) : undefined;
+    return !element.dynamic && !!container && container.ownerComponent === element.ownerComponent && container.operations.includes("insert");
+  };
+  /** Tells the canvas where source can take new content, so it can show the place before the drop. */
+  function sendDropRules() {
+    if (!report) return;
+    const ids = (elements: JsxElement[]) => elements.map((element) => ({ [sourceVersion(element.hash)]: element.id, ...renderedIds.current.toRendered(element.id) }));
+    postToCanvas({
+      type: "uiux:drop-rules",
+      inside: ids(report.elements.filter((element) => (singleUsage(element) ?? element).operations.includes("insert") || element.operations.includes("insert"))),
+      beside: ids(report.elements.filter((element) => takesNeighbour(element.parentId ? element : singleUsage(element) ?? element))),
+      words: { before: t("dropBefore"), after: t("dropAfter"), inside: t("dropInside"), refused: t("dropRefusedByCode") },
+    });
+  }
+  function editTextOnCanvas(element: JsxElement) {
+    if (!element.operations.includes("text") || element.text === null) return setSelectionWarning(t("textHint"));
+    if (previewState !== "ready" || mode !== "design") return;
+    editedText.current = element.id;
+    frame.current?.focus({ preventScroll: true });
+    // Line breaks and indentation in source are single spaces on the page.
+    postToCanvas({ type: "uiux:text-edit", ...canvasItem(element), value: element.text.replace(/\s*\n\s*/g, " ").trim(), label: t("text") });
+  }
+  const parentOf = (element: JsxElement) => element.parentId ? elementById.get(element.parentId) : undefined;
+  /** An object inside another selected object goes along with it. */
+  const outermost = (group: JsxElement[]) => group.filter((element) => {
+    for (let parent = parentOf(element); parent; parent = parentOf(parent)) if (group.includes(parent)) return false;
+    return true;
+  });
+  function selectElements(ids: string[]) {
+    previewSelections.current.clear();
+    setSelectedIds(ids);
+    setSelectedId(ids.at(-1) ?? null);
+    setSelectionWarning("");
+  }
+  /** Everything next to the selection. Once that is selected, everything one level up. */
+  function selectAll() {
+    const file = pageTabs.find((tab) => tab.id === activeTabId)?.file;
+    const root = report?.elements.find((element) => element.parentId === null && element.source.file === file);
+    let anchor = selected ?? (root?.children[0] ? elementById.get(root.children[0]) : root);
+    if (!anchor) return;
+    const level = (element: JsxElement) => (parentOf(element)?.children ?? [element.id]).filter((id) => elementById.get(id)?.ownerComponent === element.ownerComponent);
+    let ids = level(anchor);
+    for (let parent = parentOf(anchor); parent && ids.every((id) => selectedIds.includes(id)); parent = parentOf(anchor)) {
+      anchor = parent;
+      ids = level(anchor);
+    }
+    selectElements(ids);
+  }
+  /** Copies objects next to themselves, or into a container, and selects the copies. */
+  async function copyElements(elements: JsxElement[], targetId?: string) {
+    const group = outermost(elements);
+    if (busy || !group.length) return;
+    if (group.some((element) => !element.operations.includes("duplicate"))) return setSelectionWarning(t("copyLocked"));
+    if (new Set(group.map((element) => element.source.file)).size > 1) return setSelectionWarning(t("copySameScreen"));
+    const items = group.map((element) => {
+      const shared = isSharedImplementation(element);
+      return { file: element.source.file, elementId: element.id, expectedHash: element.hash, scope: shared ? "shared" : "instance", confirmScope: shared };
+    });
+    const identity = group.length === 1 ? identitiesOf(group[0]!) : [];
+    const duplicateProp = identity.length === 1
+      ? { elementId: identity[0]!.elementId, name: identity[0]!.name, value: freeIdentity(identity[0]!) } : undefined;
+    await act(async () => {
+      const result = await api<{ analysis: AnalysisReport; patch: SourcePatch; count: number; canRedo: boolean; files: string[] }>(
+        items.length === 1 ? "draft/edit" : "draft/edit-group",
+        items.length === 1 ? { ...items[0], operation: "duplicate", targetId, duplicateProp } : { operation: "duplicate", items, targetId },
+      );
+      applyReport(result.analysis, result.patch);
+      setDraftFiles(result.files);
+      recordChange(result.patch, group.length === 1 ? group[0]!.tag : "selection", "duplicate");
+      const known = new Set(result.analysis.elements.map((element) => element.id));
+      const copies = (result.patch.created ?? []).map(([start]) => `${result.patch.file}:${start}`).filter((id) => known.has(id));
+      if (copies.length) selectElements(copies);
+      setDraftOpen(true); setDraftCount(result.count); setDraftRedo(result.canRedo); setDraftPreviewStale(true);
+      scheduleDraftPreview();
+    });
+  }
+  const copiedElements = copiedIds.flatMap((id) => elementById.get(id) ?? []);
+  function pasteCopied() {
+    if (!copiedElements.length) return;
+    const parents = new Set(outermost(copiedElements).map((element) => element.parentId));
+    const holds = (element?: JsxElement | null) => !!element && element.operations.includes("insert") && !copiedIds.includes(element.id);
+    // Into the selected container, or into the one around the selected object.
+    const target = selected && (holds(selected) ? selected : holds(parentOf(selected)) ? parentOf(selected) : undefined);
+    // Back into the same container means next to the original.
+    if (!selected || target && parents.size === 1 && parents.has(target.id)) return void copyElements(copiedElements);
+    if (!target) return setSelectionWarning(t("pasteNeedsContainer"));
+    void copyElements(copiedElements, target.id);
+  }
+  function zoomTo(percent: number) {
+    const before = canvasScale, { x, y } = canvasWheel.current.at ?? { x: 0, y: 0 };
+    const area = frame.current?.closest(".canvas-area"), left = frame.current?.getBoundingClientRect().left ?? 0;
+    flushSync(() => setZoom(percent));
+    const after = percent / 100;
+    if (!area || !canvasWheel.current.at) return;
+    // The point under the pointer stays there.
+    area.scrollLeft += (frame.current?.getBoundingClientRect().left ?? 0) + x * after - (left + x * before);
+    postToCanvas({ type: "uiux:scroll-by", top: y * (1 - before / after) });
+  }
+  const zoomBy = (direction: 1 | -1) => zoomTo(direction > 0
+    ? Math.min(MAX_ZOOM, Math.floor(zoomPercent / 10) * 10 + 10) : Math.max(20, Math.ceil(zoomPercent / 10) * 10 - 10));
+  canvasWheel.current.zoom = (direction) => { zoomBy(direction); canvasWheel.current.at = null; };
+  runAction.current = (action) => {
+    const group = selectedElements.length > 1 ? selectedElements : selected ? [selected] : [];
+    if (action === "undo") requestUndo();
+    else if (action === "redo") { if (!busy) void redoDraft(); }
+    else if (action === "save") { if (busy) pendingSave.current = true; else if (draftOpen && draftCount > 0) void saveDraft(); }
+    else if (action === "selectAll") selectAll();
+    else if (action === "copy") {
+      if (!group.length) return;
+      if (group.some((element) => !element.operations.includes("duplicate"))) return setSelectionWarning(t("copyLocked"));
+      setCopiedIds(group.map((element) => element.id));
+      flash(t("copiedCount").replace("{count}", String(group.length)));
+    }
+    else if (action === "paste") pasteCopied();
+    else if (action === "duplicate") void copyElements(group);
+    // Later in source is drawn later, so on top of what comes before it.
+    else if (action === "front" || action === "back") { if (!busy && group.length === 1 && group[0]!.operations.includes("move")) void editElement(group[0]!, "move", { direction: action === "front" ? "down" : "up" }); }
+    else if (action === "editText") { if (group.length === 1) editTextOnCanvas(group[0]!); }
+    else if (action === "fit") setZoom(0);
+    else if (action === "actual") setZoom(100);
+  };
+  const lockedCount = selectedElements.filter((element) => !isMovable(element)).length;
+  const menu = useMemo(() => {
+    if (!canvasMenu) return null;
+    const group = selectedElements.length > 1 ? selectedElements : selected ? [selected] : [];
+    const one = group.length === 1 ? group[0]! : null, run = (action: CanvasAction | "copy" | "paste") => () => runAction.current(action);
+    const copies = group.length > 0 && group.every((element) => element.operations.includes("duplicate"));
+    const parent = one && parentOf(one);
+    const entries: MenuEntry[] = [
+      { label: t("menuEditText"), keys: "Ctrl+E", run: run("editText"), disabled: !one?.operations.includes("text"), reason: t("textHint") },
+      "-",
+      { label: t("menuCopy"), keys: "Ctrl+C", run: run("copy"), disabled: !copies, reason: t("copyLocked") },
+      { label: t("menuPaste"), keys: "Ctrl+V", run: run("paste"), disabled: !copiedElements.length || busy },
+      { label: t("menuDuplicate"), keys: "Ctrl+D", run: run("duplicate"), disabled: !copies || busy, reason: t("copyLocked") },
+      "-",
+      { label: t("moveUp"), keys: "Ctrl+[", run: run("back"), disabled: busy || !one?.operations.includes("move") },
+      { label: t("moveDown"), keys: "Ctrl+]", run: run("front"), disabled: busy || !one?.operations.includes("move") },
+      "-",
+      { label: t("selectParent"), run: () => parent && selectElements([parent.id]), disabled: !parent },
+      { label: t("menuSelectAll"), keys: "Ctrl+A", run: run("selectAll") },
+      { label: t("viewSource"), run: () => setMode("code"), disabled: !one },
+      "-",
+      { label: t("menuDelete"), keys: "Delete", danger: true, run: () => { if (selected) removeSelectedElement(selected); }, disabled: busy || !group.length || group.some((element) => !element.operations.includes("remove")), reason: t("deleteLocked") },
+    ];
+    return { ...canvasMenu, entries };
+  }, [canvasMenu, selectedId, selectedIds, report?.analyzedAt, busy, language, copiedIds]);
   const canvasPoint = (event: { clientX: number; clientY: number }) => {
     const rect = frame.current?.getBoundingClientRect();
     return rect && { x: (event.clientX - rect.left) / canvasScale, y: (event.clientY - rect.top) / canvasScale };
@@ -2309,6 +2557,7 @@ export default function App() {
   }
   function startPaletteDrag(event: DragEvent<HTMLElement>, type: "uiux/tag" | "uiux/component", value: string) {
     setDraggingPalette(true);
+    sendDropRules();
     event.dataTransfer.setData(type, value);
     event.dataTransfer.setData("text/plain", JSON.stringify({ kind: type === "uiux/tag" ? "tag" : "component", value }));
     event.dataTransfer.effectAllowed = "copy";
@@ -2390,6 +2639,13 @@ export default function App() {
             }
             setSelectedIds([element.id]);
             setSelectedId(element.id);
+          }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            if (isSelectionClick(event)) return;
+            if (!selectedIds.includes(element.id)) selectElements([element.id]);
+            const row = event.currentTarget.getBoundingClientRect();
+            setCanvasMenu({ x: event.clientX || row.left + 24, y: event.clientY || row.bottom });
           }}
           onDragOver={(event) => {
             if (element.operations.includes("insert")) event.preventDefault();
@@ -3004,7 +3260,9 @@ export default function App() {
         onStyle={(name, value) => commitEdit("style", { name, value })}
         onPreset={applyStylePreset}
         onNudge={(direction) => nudgeElement(element, direction, 1)}
-        onAlign={alignSelected}
+        alignTo={alignTo}
+        onAlignTo={setAlignTo}
+        onArrange={arrangeSelected}
         onInvalid={(value) => setSelectionWarning(t("invalidCss").replace("{value}", value))}
         content={!many && (canText || !!element.text?.trim()) && <Section id="content" title={t("text")}>
           <TextField multiline accessibleName={t("text")} disabled={!canText}
@@ -3040,9 +3298,9 @@ export default function App() {
               value: typeof selectedDuplicate.value === "number" ? Number(duplicateValue) : duplicateValue,
             } } : {})}><Icon name="duplicate" size={15} />{t("duplicateNow")}</button>
           {!duplicateCandidates.length && <button type="button" className="ui-button" disabled={busy || !element.operations.includes("duplicate")}
-            onClick={() => { setCopiedElement(element); flash(t("copiedSelectDestination")); }}>{t("copyToAnotherArea")}</button>}
-          {copiedElement && element.id !== copiedElement.id && <button type="button" className="ui-button" disabled={busy || !element.operations.includes("insert")}
-            onClick={() => void editElement(copiedElement, "duplicate", { targetId: element.id })}>{t("pasteCopiedInside")}</button>}
+            onClick={() => { setCopiedIds([element.id]); flash(t("copiedSelectDestination")); }}>{t("copyToAnotherArea")}</button>}
+          {copiedElements.length > 0 && !copiedIds.includes(element.id) && <button type="button" className="ui-button" disabled={busy || !element.operations.includes("insert")}
+            onClick={() => void copyElements(copiedElements, element.id)}>{t("pasteCopiedInside")}</button>}
         </div>
       </Section>}
     </>;
@@ -3658,6 +3916,7 @@ export default function App() {
               <button
                 className="ui-button primary"
                 disabled={!Object.keys(pendingValues).length && (busy || !draftOpen || draftCount === 0)}
+                aria-keyshortcuts="Control+S Meta+S"
                 onClick={() => { if (busy) pendingSave.current = true; else void saveDraft(); }}
               >
                 {t("save")}
@@ -3770,7 +4029,7 @@ export default function App() {
                       ))}
                     </div>
                   </Section>
-                  <InsertElement disabled={busy || !selected?.operations.includes("insert")} tr={t} onInsert={(extra) => void stage("insert", extra)} />
+                  <InsertElement busy={busy} inside={!!selected?.operations.includes("insert")} beside={!!selected && takesNeighbour(selected)} tr={t} onInsert={(extra) => void stage("insert", extra)} />
                 </>}
                 {leftTab === "files" && <>
                   <div className="ui-tree-tools">
@@ -3841,7 +4100,7 @@ export default function App() {
                   </select>
                   <button
                     className="mini-button"
-                    onClick={() => setZoom(Math.max(20, Math.ceil(zoomPercent / 10) * 10 - 10))}
+                    onClick={() => zoomBy(-1)}
                     aria-label="Zoom out"
                   >
                     <Icon name="line" size={14} />
@@ -3857,7 +4116,7 @@ export default function App() {
                   </button>
                   <button
                     className="mini-button"
-                    onClick={() => setZoom(Math.min(150, Math.floor(zoomPercent / 10) * 10 + 10))}
+                    onClick={() => zoomBy(1)}
                     aria-label="Zoom in"
                   >
                     <Icon name="add" size={14} />
@@ -4030,6 +4289,10 @@ export default function App() {
                         // Only while the canvas waits for an edit: its frame ignores the pointer, so choose from here.
                         // The press, because Ctrl+click on macOS has no click event.
                         if (event.button === 0 && previewState === "ready") postToCanvas({ type: "uiux:pick-at", ...canvasPoint(event), additive: event.ctrlKey || event.metaKey || event.shiftKey });
+                      }}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        if (previewState === "ready" && !isSelectionClick(event)) postToCanvas({ type: "uiux:pick-at", ...canvasPoint(event), menu: true });
                       }}
                       style={canvasSize.width ? { width: pageWidth, height: pageHeight, transform: `scale(${canvasScale})` } : undefined}
                     >
@@ -4204,10 +4467,12 @@ export default function App() {
             <span className="multi-select-hint" title={multiSelectHint}>
               {multiSelectHint} {t("multiSelect")}
             </span>
+            {lockedCount > 0 && <span className="locked-count" role="status"><Icon name="lock" size={12} /> {t("lockedByCode").replace("{count}", String(lockedCount))}</span>}
             <span className="statusbar-end">{t("noPush")}</span>
           </footer>
         </>
       )}
+      {menu && screen === "studio" && <ContextMenu menu={menu} label={t("canvasMenu")} onClose={() => setCanvasMenu(null)} />}
       {modal === "leave-project" && (
         <Modal
           closeLabel={t("close")}

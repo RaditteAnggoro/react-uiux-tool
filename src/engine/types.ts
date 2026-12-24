@@ -197,6 +197,10 @@ export interface SourcePatch {
   warnings: string[];
   operation: PatchRequest["operation"];
   object?: string;
+  /** Start and end of every copy in `after`. */
+  created?: Array<[start: number, end: number]>;
+  /** The same places in `before`, when undo takes the copies away again. */
+  removed?: Array<[start: number, end: number]>;
   state: "PATCH_PREVIEW";
 }
 export interface BuildResult {

@@ -188,8 +188,8 @@ test("Desktop renders at its real width, fits the canvas and stays reachable whe
   await expect(frame.getByRole("heading", { name: "Home" })).toHaveCSS("color", "rgb(200, 0, 0)");
   expect(await inside()).toBe(true);
   await page.getByLabel("Canvas width").selectOption("desktop");
-  for (let step = 0; step < 12; step += 1) await page.getByLabel("Zoom in").click();
-  await expect(page.locator(".zoom-label")).toHaveText("150%");
+  for (let step = 0; step < 20; step += 1) await page.getByLabel("Zoom in").click();
+  await expect(page.locator(".zoom-label")).toHaveText("200%");
   await area.evaluate((element) => { element.scrollLeft = 0; });
   expect((await stage.boundingBox())!.x).toBeGreaterThanOrEqual((await area.boundingBox())!.x);
   await page.getByRole("button", { name: /Fit to canvas/ }).click();
