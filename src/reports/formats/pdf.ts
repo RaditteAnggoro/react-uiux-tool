@@ -13,6 +13,7 @@ import { decodePdfImage, type PdfImageData } from "./pdf-image.js";
 import { CHART_PALETTE, reportChartOptions } from "../renderers/chart.js";
 import { summarizeCrosstab } from "../core/crosstab.js";
 import { reportBarcode } from "../core/barcode.js";
+import { lineStroke } from "../core/line.js";
 import { brokenText, drawOrder, wrappedText } from "../core/text-wrap.js";
 
 const MM = 72 / 25.4;
@@ -218,7 +219,7 @@ function drawBand(
       const dx = cx * (1 - cos) + cy * sin, dy = cy * (1 - cos) - cx * sin;
       content.push(`q ${cos.toFixed(7)} ${sin.toFixed(7)} ${(-sin).toFixed(7)} ${cos.toFixed(7)} ${points(dx)} ${points(dy)} cm`);
     }
-    if (element.type === "text" || element.type === "field") {
+    if (element.type === "text" || element.type === "field" || element.type === "pageNumber") {
       const rgb = (value: unknown) => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)
         ? [1, 3, 5].map((index) => (parseInt(value.slice(index, index + 2), 16) / 255).toFixed(3)).join(" ") : null;
       const fill = rgb(element.props.background);
@@ -296,9 +297,12 @@ function drawBand(
       else for (const line of brokenText(element, value).lines) boxLine(content, element, x, valueTop - line.top, line.text, size, bold);
       content.push("Q");
     } else if (element.type === "line") {
-      content.push(
-        `0.6 w ${(x * MM).toFixed(2)} ${(y * MM).toFixed(2)} m ${((x + element.box.width) * MM).toFixed(2)} ${(y * MM).toFixed(2)} l S`,
-      );
+      const { vertical, thickness, color, dash } = lineStroke(element);
+      const { width, height } = element.box;
+      // A stroke lies on both sides of its path, so the path runs through the middle of the box.
+      const [fromX, fromY] = vertical ? [x + width / 2, y] : [x, y - height / 2];
+      const [toX, toY] = vertical ? [fromX, y - height] : [x + width, fromY];
+      if (thickness > 0) content.push(`q ${rgb(color)} RG ${points(thickness)} w ${dash ? `[${dash.map(points).join(" ")}] 0 d ` : ""}${points(fromX)} ${points(fromY)} m ${points(toX)} ${points(toY)} l S Q`);
     } else if (element.type === "rect") {
       const rgb = (value: unknown, fallback: string) => {
         const hex = typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
@@ -311,7 +315,10 @@ function drawBand(
         `q ${rgb(element.props.borderColor ?? element.props.color, "#cbd5e1")} RG ${(Math.max(0, Number.isFinite(width) ? width : 0.4) * MM).toFixed(2)} w ${rect} S Q`,
       );
     } else if (element.type === "pageNumber") {
-      boxLine(content, element, x, y, pageNumberText(document, element, pageNumber, totalPages), size, false);
+      const color = typeof element.props.color === "string" && /^#[0-9a-f]{6}$/i.test(element.props.color) ? rgb(element.props.color) : "0 0 0";
+      content.push(`q ${color} rg`);
+      boxLine(content, element, x, y, pageNumberText(document, element, pageNumber, totalPages), size, bold);
+      content.push("Q");
     } else if (element.type === "table") {
       const columns = Array.isArray(element.props.columns)
         ? (element.props.columns as Array<Record<string, unknown>>)

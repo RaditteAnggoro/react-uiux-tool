@@ -213,6 +213,189 @@ test("tools draw report objects at the drawn size and move the page", async ({ p
   await expect(page.locator(".rs-dirty")).toHaveText("Saved");
 });
 
+test("a report line can stand upright, and has the same colour, thickness and dashes on the canvas and on paper", async ({ page }) => {
+  const { scale, saved } = await openNative(page);
+  const factor = await scale(), band = (await page.locator('.rs-band[data-band-id="first"]').boundingBox())!;
+  await tools(page).getByRole("button", { name: "Draw a line" }).click();
+  await drag(page, band.x + 60 * factor, band.y + 40 * factor, factor, 45 * factor);
+  const line = page.locator(".rs-el-line"), look = await openSection(page, "Appearance");
+  await expect(line).toHaveClass(/\bon\b/);
+  await pick(look.locator('input[type="color"]'), "#cc0000");
+  await expect(line).toHaveCSS("background-color", "rgb(204, 0, 0)");
+  await look.getByLabel("Thickness").fill("1.5");
+  await look.getByLabel("Thickness").press("Enter");
+  await look.getByLabel("Line style").selectOption("Dashed");
+  await expect(line).toHaveCSS("background-image", /^repeating-linear-gradient\(rgb\(204, 0, 0\) 0px/);
+  const drawn = (await line.boundingBox())!;
+  expect(drawn.width).toBeCloseTo(1.5 * factor, 0);
+  expect(drawn.height).toBeCloseTo(45 * factor, 0);
+  const only = async () => (await saved()).bands[0]!.elements.at(-1)!;
+  expect(await only()).toMatchObject({ type: "line", box: { x: 60, y: 40, width: 1.5, height: 45 }, props: { color: "#cc0000", lineStyle: "dashed" } });
+
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(page.frameLocator("iframe").first().locator(".el-line")).toHaveCSS("background-image", /^repeating-linear-gradient\(rgb\(204, 0, 0\) 0px/);
+  await page.getByRole("button", { name: "Design", exact: true }).click();
+  await line.click();
+  // The section is 100 mm high and the page is wide enough, so the turned line keeps its length.
+  await (await openSection(page, "Appearance")).getByLabel("Direction").selectOption("Horizontal");
+  await expect.poll(async () => (await line.boundingBox())!.width).toBeCloseTo(45 * factor, 0);
+  expect((await only()).box).toEqual({ x: 60, y: 40, width: 45, height: 1.5 });
+});
+
+/** A picture made in the browser: red on the left, blue on the right, or noise that hardly compresses. */
+const picture = async (page: Page, type: string, width: number, height: number, noise = false) => Buffer.from(await page.evaluate(([type, width, height, noise]) => {
+  const canvas = document.createElement("canvas");
+  canvas.width = width; canvas.height = height;
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#ff0000"; context.fillRect(0, 0, width / 2, height);
+  context.fillStyle = "#0000ff"; context.fillRect(width / 2, 0, width / 2, height);
+  if (noise) {
+    const pixels = context.getImageData(0, 0, width, height);
+    let seed = 7;
+    for (let at = 0; at < pixels.data.length; at++) if (at % 4 !== 3) { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; pixels.data[at] = seed >>> 24; }
+    context.putImageData(pixels, 0, 0);
+  }
+  return canvas.toDataURL(type).split(",")[1]!;
+}, [type, width, height, noise] as const), "base64");
+/** Drops files, or pastes them, as the system would. */
+const deliver = (target: Locator, kind: "drop" | "paste", files: Array<{ name: string; type: string; bytes: Buffer }>, at = { x: 0, y: 0 }) =>
+  target.evaluate((node, { kind, files, at }) => {
+    const data = new DataTransfer();
+    for (const file of files) data.items.add(new File([Uint8Array.from(atob(file.bytes), (character) => character.charCodeAt(0))], file.name, { type: file.type }));
+    if (kind === "paste") { node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })); return; }
+    for (const name of ["dragover", "drop"]) node.dispatchEvent(new DragEvent(name, { dataTransfer: data, bubbles: true, cancelable: true, clientX: at.x, clientY: at.y }));
+  }, { kind, at, files: files.map((file) => ({ ...file, bytes: file.bytes.toString("base64") })) });
+const natural = (image: Locator) => image.evaluate((node: HTMLImageElement) => [node.naturalWidth, node.naturalHeight]);
+
+test("pictures go straight to the page: chosen, dropped or pasted, with their own proportions", async ({ page }) => {
+  const { scale, saved } = await openNative(page);
+  const factor = await scale(), images = page.locator(".rs-el-image");
+  const second = page.locator('.rs-band[data-band-id="second"]');
+  await page.locator('.rs-band[data-band-id="first"]').click({ position: { x: 5, y: 150 } });
+  await openTab(page, "left", "Add");
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Add image", exact: true }).click()]);
+  await expect(images).toHaveCount(0);
+  await chooser.setFiles({ name: "logo.png", mimeType: "image/png", buffer: await picture(page, "image/png", 192, 96) });
+  await expect(images).toHaveCount(1);
+  await expect(images).toHaveClass(/\bon\b/);
+
+  // A section of 30 mm holds a tall picture completely.
+  const from = (await second.boundingBox())!;
+  await deliver(second, "drop", [{ name: "tall.webp", type: "image/webp", bytes: await picture(page, "image/webp", 400, 800) }], { x: from.x + 40 * factor, y: from.y + 5 * factor });
+  await expect(images).toHaveCount(2);
+  await page.locator(".rs-page").click({ position: { x: 3, y: 3 } });
+  await expect(page.locator(".rs-el.on")).toHaveCount(0);
+  await deliver(page.locator(".rs-canvas"), "paste", [{ name: "image.png", type: "image/png", bytes: await picture(page, "image/png", 96, 96) }]);
+  await expect(images).toHaveCount(3);
+  await undo(page);
+  await expect(images).toHaveCount(2);
+
+  const [first, other] = (await saved()).bands.map((band) => band.elements.filter((item) => item.type === "image"));
+  expect(first).toHaveLength(1);
+  expect(first![0]).toMatchObject({ box: { x: 8, y: 8, width: 50.8, height: 25.4 }, props: { alt: "logo.png" } });
+  expect(other![0]).toMatchObject({ box: { x: 40, y: 0, width: 15, height: 30 }, props: { alt: "tall.webp" } });
+  // A PDF cannot hold WebP.
+  expect(String(other![0]!.props.src)).toMatch(/^data:image\/png;base64,/);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export", exact: true }).click()]);
+  expect((await readFile((await download.path())!)).toString("latin1").match(/\/Im\d+ Do/g)).toHaveLength(2);
+});
+
+test("an empty image frame takes a picture, and other files are refused", async ({ page }) => {
+  const { scale } = await openNative(page);
+  const factor = await scale(), band = (await page.locator('.rs-band[data-band-id="first"]').boundingBox())!;
+  await tools(page).getByRole("button", { name: "Place an image" }).click();
+  const [asked] = await Promise.all([page.waitForEvent("filechooser"), drag(page, band.x + 20 * factor, band.y + 40 * factor, 40 * factor, 20 * factor)]);
+  expect(asked.isMultiple()).toBe(false);
+  const frame = page.locator(".rs-el-image"), size = (await frame.boundingBox())!;
+  await expect(frame).toHaveText("LOGO");
+  await deliver(frame, "drop", [{ name: "notes.txt", type: "text/plain", bytes: Buffer.from("text") }]);
+  await expect(page.locator(".rs-status, .rs-footer, body").getByText("Only PNG, JPEG or WebP images are accepted.").first()).toBeVisible();
+  await expect(frame).toHaveText("LOGO");
+  const [again] = await Promise.all([page.waitForEvent("filechooser"), frame.dblclick()]);
+  await again.setFiles({ name: "stamp.png", mimeType: "image/png", buffer: await picture(page, "image/png", 60, 60) });
+  await expect(frame.locator("img")).toHaveAttribute("alt", "stamp.png");
+  await expect(page.getByText("Only PNG, JPEG or WebP images are accepted.")).toHaveCount(0);
+  expect(await frame.boundingBox()).toEqual(size);
+});
+
+test("a picture that is too heavy is made smaller, and a phone photo is stored upright", async ({ page }) => {
+  await openNative(page);
+  const canvas = page.locator(".rs-canvas"), images = page.locator(".rs-el-image img");
+  const heavy = await picture(page, "image/png", 1400, 1000, true);
+  expect(heavy.length).toBeGreaterThan(2 * 1024 * 1024);
+  await deliver(canvas, "paste", [{ name: "heavy.png", type: "image/png", bytes: heavy }]);
+  await expect(images).toHaveCount(1);
+  await expect(images).toHaveAttribute("src", /^data:image\/jpeg;base64,/);
+  expect((await images.getAttribute("src"))!.length).toBeLessThan(1.4 * 1024 * 1024);
+
+  // The same bytes with an EXIF note that says "turn a quarter to the right".
+  const flat = await picture(page, "image/jpeg", 80, 40);
+  const exif = Buffer.from("ffe1002245786966000049492a0008000000010012010300010000000600000000000000", "hex");
+  await deliver(canvas, "paste", [{ name: "phone.jpg", type: "image/jpeg", bytes: Buffer.concat([flat.subarray(0, 2), exif, flat.subarray(2)]) }]);
+  await expect(images).toHaveCount(2);
+  const photo = images.last();
+  expect(await natural(photo)).toEqual([40, 80]);
+  // After a click on a picture, a paste replaces it.
+  await photo.click();
+  await deliver(canvas, "paste", [{ name: "small.png", type: "image/png", bytes: await picture(page, "image/png", 30, 10) }]);
+  await expect.poll(() => natural(photo)).toEqual([30, 10]);
+  await expect(images).toHaveCount(2);
+  await undo(page);
+  await expect.poll(() => natural(photo)).toEqual([40, 80]);
+  // The stored file has no note any more, so every reader shows it upright.
+  expect(Buffer.from((await photo.getAttribute("src"))!.split(",")[1]!, "base64").includes(Buffer.from([0x12, 0x01, 0x03, 0x00]))).toBe(false);
+});
+
+const palettes = (page: Page, name: string) => openTab(page, "left", "Add").then(() => page.locator(".rs-palette").getByRole("button", { name, exact: true }));
+test("a page number goes to the footer that prints on every page, and its text can be changed", async ({ page }) => {
+  const { saved } = await openNative(page);
+  await page.locator('.rs-band[data-band-id="first"]').click({ position: { x: 5, y: 150 } });
+  await (await palettes(page, "Page number")).click();
+  const number = page.locator(".rs-el-pageNumber");
+  await expect(number).toHaveText("Halaman 1 dari 1");
+  await expect(page.locator(".rs-band-pageFooter").locator(number)).toHaveClass(/\bon\b/);
+  await (await openSection(page, "Content and data")).getByLabel("Page number text").fill("{page} / {total}");
+  await expect(number).toHaveText("1 / 1");
+  // The footer is there now, and the next number takes a free place in it.
+  await (await palettes(page, "Page number")).click();
+  await expect(number).toHaveCount(2);
+  const { bands } = await saved();
+  expect(bands).toHaveLength(3);
+  expect(bands[2]!.elements.map(({ box, props }) => [box, props.align, props.format])).toEqual([
+    [{ x: 128, y: 2, width: 50, height: 5 }, "right", "{page} / {total}"], [{ x: 64, y: 2, width: 50, height: 5 }, "center", undefined]]);
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(page.frameLocator('iframe[title="report-preview"]').locator(".el-page-number")).toHaveText(["1 / 1", "Halaman 1 dari 1"]);
+});
+
+test("a signature block gets its own section, moves as one and stays editable", async ({ page }) => {
+  const { saved, element } = await openNative(page);
+  await (await palettes(page, "3 signatures")).click();
+  await expect(page.locator(".rs-el.on")).toHaveCount(12);
+  const block = page.locator(".rs-band-summary"), role = block.getByText("Diperiksa oleh", { exact: true });
+  await expect(block.getByText("( Nama )")).toHaveCount(3);
+  const before = (await role.boundingBox())!, rule = (await block.locator(".rs-el-line").nth(1).boundingBox())!;
+  expect(Math.abs(before.x + before.width / 2 - rule.x - rule.width / 2)).toBeLessThan(2);
+  // The first double-click opens the group, the second one the text.
+  await role.dblclick();
+  await role.dblclick();
+  await page.locator(".rs-inline-edit").fill("Menyetujui");
+  await page.keyboard.press("Enter");
+  await expect(block.getByText("Menyetujui", { exact: true })).toBeVisible();
+
+  // In a section that is too low, the section grows with the block.
+  await openTab(page, "left", "Add");
+  const factor = (await element("t0").boundingBox())!.width / 28;
+  await (await palettes(page, "2 signatures")).dragTo(page.locator('.rs-band[data-band-id="second"]'), { targetPosition: { x: 40 * factor, y: 10 * factor } });
+  await expect(page.locator(".rs-el.on")).toHaveCount(8);
+  const { bands } = await saved() as { bands: Array<Saved["bands"][number] & { kind: string; height: number }> };
+  expect(bands.map(({ kind, height, elements }) => [kind, height, elements.length])).toEqual([["detail", 100, 10], ["detail", 46, 8], ["summary", 40, 12]]);
+  for (const band of bands.slice(1)) for (const { box } of band.elements) {
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(178.01);
+    expect(box.y + box.height).toBeLessThanOrEqual(band.height);
+  }
+});
+
 test("the eyedropper colours the selection, and is not offered where the browser has none", async ({ page }) => {
   await page.addInitScript(() => { (window as unknown as Record<string, unknown>).EyeDropper = class { open = async () => ({ sRGBHex: "#0F766E" }); }; });
   const { all, element } = await openNative(page);

@@ -38,6 +38,17 @@ authoritative history; entries describe user-visible behavior.
 - Save text that is being typed on the React canvas with Ctrl+S.
 - Keep the tab or dialog that is open on the React canvas after two quick edits. The page could reload
   and close it.
+- Print lines of native reports in their own color, thickness and direction in PDF. Every line was thin
+  and black, and a vertical one was almost invisible. Design shows the color too, which was always grey.
+- Draw vertical lines, and set the direction, thickness and a dashed or dotted style. A new `.yrf` made
+  from a native report keeps vertical lines vertical.
+- Print the lines, box fills and table header colors of an exported HTML report. Browsers left them out.
+- Put pictures straight on a native report: choose a file with **Add image**, drop files on the page or
+  paste. The picture keeps its proportions. One that is too heavy, or that a PDF cannot print, is
+  converted, and a photo that a phone stored sideways is turned upright.
+- Add a page number with one click. It goes to the footer that prints on every page, and its text can be
+  changed. PDF uses its color and weight.
+- Add a signature block with two, three or four columns, in the language of the report.
 - Keep finding the right React object after many moves in a row.
 - Refuse a second table in one report section when copying, since it showed the rows of the first, and
   refuse a section that is too low for an object that moves with its text.

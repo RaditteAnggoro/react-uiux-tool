@@ -57,7 +57,7 @@ function fidelityWarnings(document: ReportDocumentV1, format: ExportFormat): str
   if (format === "pdf") {
     const hasRichFormatting = document.bands.some((band) => band.elements.some(({ props, type }) =>
       props.underline === true || props.strike === true || props.list === "bullet" ||
-      props.list === "number" || (Number(props.borderWidth ?? 0) > 0 && !["rect", "text", "field", "image"].includes(type)) ||
+      props.list === "number" || (Number(props.borderWidth ?? 0) > 0 && !["rect", "text", "field", "image", "line", "pageNumber"].includes(type)) ||
       props.wrap === false,
     ));
     if (hasRichFormatting) warnings.push("PDF: underline, strikethrough, lists, borders or text wrapping may not be rendered");

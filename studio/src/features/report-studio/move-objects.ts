@@ -12,6 +12,13 @@ const tidyBox = (box: Box): Box => ({ x: tidy(box.x), y: tidy(box.y), width: tid
 /** Objects are positioned from the left margin, so only the printable width is available to them. */
 export const contentWidth = ({ page }: ReportDocumentV1) => page.width - page.margins.left - page.margins.right;
 
+/** The place of a new picture: its own size, or as large as the section and the page allow, with its proportions. */
+export function pictureBox(size: { width: number; height: number }, at: { x: number; y: number }, room: { width: number; height: number }): Box {
+  const scale = Math.min(1, room.width / size.width, room.height / size.height);
+  const width = size.width * scale, height = size.height * scale;
+  return tidyBox({ x: Math.max(0, Math.min(at.x, room.width - width)), y: Math.max(0, Math.min(at.y, room.height - height)), width, height });
+}
+
 /** Whether a section has room for these objects. Copies come on top of the objects they were made from. */
 export const canHold = (band: ReportBand, elements: ReportElement[], copies = false) => {
   const ids = new Set(copies ? [] : elements.map((element) => element.id));

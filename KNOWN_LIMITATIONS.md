@@ -279,9 +279,16 @@ External processes may still edit source or build inputs.
   explicitly change those properties. Chromium tests simulate touch drag and pen resize.
   Physical-device verification remains open. The grid and ruler are visual aids. YRF rulers
   use unverified raw units.
-  Images can be imported from local PNG/JPEG/WebP files (≤ 2 MiB).
-  CSV, TSV and XLSX columns can be mapped with a preview. Pasting a supported
-  image replaces the selected native image. Large-dataset virtualisation remains open.
+  Images can be chosen, dropped or pasted from local PNG/JPEG/WebP files (≤ 25 MiB). A file over 2 MiB
+  is drawn again below 1 MiB with at most 2480 pixels on its long side, so it loses detail. WebP,
+  interlaced PNG, PNG without 8 bits per channel and JPEG with an EXIF turn are converted as well.
+  CMYK JPEG and PNG with a single transparent color stay as they are and give a PDF warning. A report with all
+  its images is limited to 5 MiB.
+  CSV, TSV and XLSX columns can be mapped with a preview. Large-dataset virtualisation remains open.
+- Native lines are horizontal or vertical; a slanted line needs Rotation. Lines have no arrowheads.
+  A new `.yrf` gets the place and direction of a line, not its color, thickness or style. A signature
+  block is made of ordinary text and lines: it does not sign the document digitally, and names are not
+  filled in from data.
 - The native Code tab edits the JSON draft and rejects invalid JSON. The `.yrf` Code tab
   displays source inertly and starts read-only; **Edit source** enables a draft that can
   be applied to the opened file or a separately named copy. The inspector keeps vendor

@@ -133,8 +133,8 @@ choice on Home and works in a folder that you pick.
 
 ![Report Studio with an invoice template and a selected title](docs/screenshots/report-studio.png)
 
-- Place text, fields, tables, charts, images, Code 128 barcodes and QR codes, with sizes in
-  millimetres.
+- Place text, fields, tables, charts, images, lines, Code 128 barcodes and QR codes, with sizes in
+  millimetres. Drop or paste pictures on the page, and add page numbers and signature columns.
 - Load CSV, TSV or XLSX as sample data and check the result in **Preview**. The sample data stays in
   the browser tab.
 - Insert PDF pages as images, or take simple text from a PDF as editable objects (experimental,

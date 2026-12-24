@@ -12,6 +12,7 @@ import { pageNumberText } from "../core/print-layout.js";
 import { renderChartSvg, reportChartOptions } from "./chart.js";
 import { summarizeCrosstab } from "../core/crosstab.js";
 import { reportBarcode } from "../core/barcode.js";
+import { lineBackground, lineStroke } from "../core/line.js";
 
 export interface RenderOptions {
   /** Synthetic rows keyed by dataset id, used instead of live data. */
@@ -216,12 +217,12 @@ function renderElement(
       return renderCrosstab(document, element, options.data, style);
     }
     case "line":
+      // A line has no border of its own, even when a style for boxes was applied to it.
+      return `<div class="el el-line" data-id="${escapeHtml(element.id)}" style="${boxStyle({ ...element, props: { rotation: props.rotation } }, `background:${lineBackground(lineStroke(element), mm)}`)}"></div>`;
     case "rect": {
       const colorValue = props.borderColor ?? props.color;
       const color = typeof colorValue === "string" && /^#[0-9A-Fa-f]{3,8}$/.test(colorValue) ? colorValue : "#CBD5E1";
-      const fill = element.type === "line"
-        ? `background:${color}`
-        : `border:${Number(props.borderWidth ?? props.strokeWidth) || 0.4}mm solid ${color};background:${typeof props.background === "string" && /^#[0-9A-Fa-f]{3,8}$/.test(props.background) ? props.background : "transparent"}`;
+      const fill = `border:${Number(props.borderWidth ?? props.strokeWidth) || 0.4}mm solid ${color};background:${typeof props.background === "string" && /^#[0-9A-Fa-f]{3,8}$/.test(props.background) ? props.background : "transparent"}`;
       return `<div class="el el-${element.type}" data-id="${escapeHtml(element.id)}" style="${boxStyle(element, fill)}"></div>`;
     }
     case "pageNumber": {
@@ -401,7 +402,8 @@ ${bands}
 html, body { margin: 0; padding: 0; background: #EDEFF2; }
 .report-page { display: block; position: relative; box-sizing: border-box; width: ${page.width}mm; min-height: ${page.height}mm; background: ${background}; padding: ${page.margins.top}mm ${page.margins.right}mm ${page.margins.bottom}mm ${page.margins.left}mm; margin: 0 auto; page-break-after: always; }
 .report-page:last-child { page-break-after: auto; }
-.band { box-sizing: border-box; }
+/* Lines and fills are backgrounds, which browsers leave out of a print unless they are asked for. */
+.band { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .el-line { position: absolute; white-space: pre; text-decoration: inherit; }
 .el-table table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 8pt; }
 .el-table th, .el-table td { padding: 1.2mm 1.5mm; border-bottom: 0.2mm solid #D6DCE5; }

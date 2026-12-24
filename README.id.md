@@ -138,7 +138,8 @@ lain. Pilihannya terpisah di Home dan bekerja di folder yang kamu pilih.
 
 ![Studio Laporan dengan template invoice dan judul terpilih](docs/screenshots/report-studio.png)
 
-- Letakkan teks, field, tabel, chart, gambar, barcode Code 128, dan QR code dengan ukuran milimeter.
+- Letakkan teks, field, tabel, chart, gambar, garis, barcode Code 128, dan QR code dengan ukuran
+  milimeter. Jatuhkan atau tempel gambar di halaman, lalu tambahkan nomor halaman dan kolom tanda tangan.
 - Muat CSV, TSV, atau XLSX sebagai data contoh, lalu periksa hasilnya di **Pratinjau**. Data contoh
   tetap di tab browser.
 - Sisipkan halaman PDF sebagai gambar, atau ambil teks sederhana dari PDF sebagai objek yang bisa

@@ -3,6 +3,8 @@ import type { PageOrientation, PageSizeName, ReportBand, ReportDocumentV1, Repor
 import { ArrangeControls, type AlignTo, type ArrangeAction } from "../../ui/arrange";
 import { wrapObstacle } from "../../../../src/reports/core/text-wrap";
 import { imagePosition } from "../../../../src/reports/core/image-position";
+import { pageNumberText } from "../../../../src/reports/core/print-layout";
+import { LINE_STYLES, lineStroke } from "../../../../src/reports/core/line";
 import type { ReportKey } from "./i18n";
 import { STYLE_NAMES } from "./style-presets";
 import { colorPatch, colorTargets, holdsText, shared } from "./saved-styles";
@@ -21,9 +23,14 @@ type Tr = (key: ReportKey) => string;
 const TOTAL_PATH = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
 const PAGE_SIZES: Record<string, [number, number]> = { A4: [210, 297], A5: [148, 210], Letter: [215.9, 279.4], Legal: [215.9, 355.6] };
 
+const LINE_STYLE_NAMES: Record<(typeof LINE_STYLES)[number], ReportKey> = { solid: "lineSolid", dashed: "lineDashed", dotted: "lineDotted" };
+const lineStyle = (element: ReportElement) => LINE_STYLES.find(value => value === element.props.lineStyle) ?? "solid";
+
 export interface ReportPropertiesProps {
   tr: Tr;
   language: "en" | "id";
+  /** Of the report, which decides its usual words. */
+  locale: string;
   elements: ReportElement[];
   /** Objects in more than one section have no shared vertical origin. */
   spansBands: boolean;
@@ -36,6 +43,7 @@ export interface ReportPropertiesProps {
   onProps: (patch: Row) => void;
   onElement: (patch: Partial<ReportElement>) => void;
   onBox: (box: (element: ReportElement) => Partial<ReportElement["box"]>) => void;
+  onLineDirection: (vertical: boolean) => void;
   onPreset: (preset: string) => void;
   onArrange: (action: ArrangeAction) => void;
   alignTo: AlignTo;
@@ -66,6 +74,7 @@ export default function ReportProperties(props: ReportPropertiesProps) {
     onChange={checked => onProps({ [key]: checked })} />;
   const isText = all(holdsText);
   const isLine = all(item => item.type === "line");
+  const lineDirection = shared(elements, item => lineStroke(item).vertical ? "vertical" : "horizontal");
   const isWords = all(item => item.type === "text" || item.type === "field");
   const font = shared(elements, item => String(item.props.font ?? ""));
   const color = (id: ColorTarget["id"], label: ReportKey, fallback: string) => {
@@ -151,6 +160,14 @@ export default function ReportProperties(props: ReportPropertiesProps) {
         <PropertyRow label={tr("barcodeValue")}><input maxLength={256} value={String(element.props.barcodeValue ?? "")} onChange={event => onProps({ barcodeValue: event.target.value })} /></PropertyRow>
         <PropertyRow label={tr("barcodeBinding")}><input placeholder="invoice.number" value={path} onChange={event => onElement({ bindings: { path: event.target.value } })} /></PropertyRow>
       </>}
+      {element.type === "pageNumber" && <>
+        <PropertyRow label={tr("pageNumberFormat")}>
+          <input list="rs-page-number-formats" value={String(element.props.format ?? "")} placeholder={pageNumberText({ locale: props.locale }, { ...element, props: {} }, "{page}", "{total}")}
+            onChange={event => onProps({ format: event.target.value || undefined })} />
+        </PropertyRow>
+        <datalist id="rs-page-number-formats">{["{page} / {total}", "{page}", "- {page} -"].map(value => <option key={value} value={value} />)}</datalist>
+        <p className="ui-hint">{tr("pageNumberHint")}</p>
+      </>}
       {element.type === "image" && <>
         <input ref={image} type="file" accept="image/png,image/jpeg,image/webp" hidden
           onChange={event => { props.onImage(event.target.files?.[0]); event.currentTarget.value = ""; }} />
@@ -211,7 +228,24 @@ export default function ReportProperties(props: ReportPropertiesProps) {
 
     <Section id="appearance" title={tr("appearance")}>
       {!isText && !isLine && style}
-      {isLine ? color("border", "color", "#cbd5e1") : <>
+      {isLine ? <>
+        {color("border", "color", "#cbd5e1")}
+        <PropertyRow label={tr("lineDirection")}>
+          <select value={lineDirection ?? ""} disabled={layoutLocked} onChange={event => props.onLineDirection(event.target.value === "vertical")}>
+            {lineDirection === null && <option value="" disabled>{mixed}</option>}
+            <option value="horizontal">{tr("lineHorizontal")}</option><option value="vertical">{tr("lineVertical")}</option>
+          </select>
+        </PropertyRow>
+        <PropertyRow label={tr("lineStyle")}>
+          <select value={shared(elements, lineStyle) ?? ""} onChange={event => onProps({ lineStyle: event.target.value === "solid" ? undefined : event.target.value })}>
+            {shared(elements, lineStyle) === null && <option value="" disabled>{mixed}</option>}
+            {LINE_STYLES.map(value => <option key={value} value={value}>{tr(LINE_STYLE_NAMES[value])}</option>)}
+          </select>
+        </PropertyRow>
+        <div className="ui-fields"><NumberField label={tr("lineThickness")} unit="mm" min={0.1} max={Math.min(...elements.map(item => Math.max(item.box.width, item.box.height)))}
+          value={shared(elements, item => lineStroke(item).thickness)} placeholder={mixed} disabled={layoutLocked}
+          onCommit={thickness => onBox(item => lineStroke(item).vertical ? { width: thickness } : { height: thickness })} /></div>
+      </> : <>
         {color("fill", "background", "#ffffff")}
         {color("border", "borderColor", "#cbd5e1")}
         <div className="ui-fields"><NumberField label={tr("borderWidth")} unit="mm" min={0} value={shared(elements, item => Number(item.props.borderWidth ?? (item.type === "rect" ? item.props.strokeWidth : 0) ?? 0))} placeholder={mixed} onCommit={borderWidth => onProps({ borderWidth })} /></div>
