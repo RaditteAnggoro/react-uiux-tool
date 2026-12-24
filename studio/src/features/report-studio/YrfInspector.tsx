@@ -19,15 +19,19 @@ import { revealJsonObject } from "./code-location";
 import YrfProperties, { yrfCaption, yrfIcon } from "./YrfProperties";
 import LayerTree from "../../ui/layer-tree";
 import { Icon } from "../../ui/icons";
-import { dragMarquee, rememberedZoom, rememberZoom, useCanvasTab, useCanvasView } from "../../ui/canvas";
+import { dragMarquee, rememberedZoom, rememberZoom, useCanvasTab, useCanvasView, useDrawing, type Drawn } from "../../ui/canvas";
 import { ALIGN_TO, type AlignTo, type ArrangeAction } from "../../ui/arrange";
 import { canvasAction, isTyping } from "../../ui/shortcuts";
 import { heldObjects, holdObjects } from "../../ui/clipboard";
+import { cssHex, rememberColor, type ColorTarget } from "../../ui/colors";
+import { colorPalettes, PaletteDock, ToolStrip, useColorTarget, useToolEscape, type Tool } from "../../ui/palettes";
 import { ContextMenu, isSelectionClick, type MenuEntry } from "../../ui/context-menu";
 import { GuideLines, SelectionFrame } from "../../ui/canvas-overlay";
 import { IconButton, PanelResizer, PanelTabs, PropertyRow, Section, usePanels, usePanelWidth, useStoredChoice } from "../../ui/panel";
 
 const BarcodePreview = lazy(() => import("./BarcodePreview"));
+
+const COLOR_KEYS = { text: "color", fill: "background-color", border: "border-color" } as const;
 
 interface YrfInspectorProps {
   token: string;
@@ -271,6 +275,8 @@ const dict = {
     noChanges: "No changes to save",
     mixed: "Mixed",
     notSet: "Not set",
+    swatchFile: "Colors used in this file.",
+    wrapYrf: "a .yrf file has no known setting for this, so only the drawing order can be changed.",
     toolsPanel: "Report panel",
     tabLayers: "Layers",
     tabAdd: "Add",
@@ -429,6 +435,8 @@ const dict = {
     noChanges: "Tidak ada perubahan untuk disimpan",
     mixed: "Campuran",
     notSet: "Belum diatur",
+    swatchFile: "Warna yang dipakai di file ini.",
+    wrapYrf: "file .yrf tidak punya pengaturan yang diketahui untuk ini, jadi hanya urutan gambarnya yang bisa diubah.",
     toolsPanel: "Panel laporan",
     tabLayers: "Layer",
     tabAdd: "Tambah",
@@ -487,6 +495,8 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
   const [filePath, setFilePath] = useState("");
   const [report, setReport] = useState<OpenResult | null>(null);
   const [zoomMode, setZoomMode] = useState<number | "page" | "width">("width");
+  const [tool, setTool] = useState<Tool>("select");
+  useToolEscape(tool, setTool);
   const [canvasElement, setCanvasElement] = useState<HTMLDivElement | null>(null);
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
@@ -874,6 +884,25 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     }));
   };
 
+  const colorTargets: ColorTarget[] = selectedObjects.length ? (["text", "fill", "border"] as const).map((id) => {
+    const values = selectedObjects.map((object) => styleOf(object)[COLOR_KEYS[id]]);
+    return { id, value: values.every((value) => value === values[0]) ? values[0] : null, disabled: selectedObjects.some((object) => !object.supported || object.hasScript) };
+  }) : [];
+  const [colorTarget, setColorTarget] = useColorTarget(colorTargets);
+  /** The colours this file already uses, the most common ones first. */
+  const swatches = useMemo(() => {
+    const counts = new Map<string, number>();
+    const bands = report ? [...report.inspection.sideBands, ...report.inspection.pages.flatMap((page) => page.bands)] : [];
+    for (const object of bands.flatMap((band) => band.objects)) {
+      const style = styleOf(object);
+      for (const key of Object.values(COLOR_KEYS)) {
+        const hex = style[key] ? cssHex(style[key]) : null;
+        if (hex) counts.set(hex, (counts.get(hex) ?? 0) + 1);
+      }
+    }
+    return [...counts].sort((a, b) => b[1] - a[1]).slice(0, 36).map(([color]) => ({ name: color.toUpperCase(), value: color, color }));
+  }, [report?.inspection, draftChanges]);
+
   const scalarProperties = useMemo(() => {
     if (!selected || !report?.source) return [];
     try {
@@ -1015,12 +1044,15 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     } catch (caught) { setError((caught as Error).message); }
   };
 
-  const addObject = (kind: "label" | "textbox" | "shape" | "line" | "image" | "table" | "form", bandPath?: string, position?: { x: number; y: number }) => {
+  const addObject = (kind: "label" | "textbox" | "shape" | "line" | "image" | "table" | "form", bandPath?: string, position?: { x: number; y: number; size?: Drawn["size"] }) => {
     if (!report?.source) return;
     changeStructure((text) => {
       const target = bandPath ?? (selected ? bandPathOf(selected.path) : report.inspection.pages[pageIndex]?.bands[0]?.path);
       if (!target) throw new Error("No report band is available");
       const left = Math.max(0, Math.round(position?.x ?? 80)), top = Math.max(0, Math.round(position?.y ?? 40));
+      const size = position?.size ? { width: Math.max(1, Math.round(position.size.width)), height: Math.max(1, Math.round(position.size.height)) } : null;
+      // A line is level or upright, whichever way it was drawn further.
+      const upright = !!size && size.height > size.width;
       const layout = kind === "table" ? [
         { type: "label", left, top, width: 250, height: 80, caption: "Column 1" },
         { type: "label", left: left + 250, top, width: 250, height: 80, caption: "Column 2" },
@@ -1030,11 +1062,19 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
       ] : kind === "form" ? [
         { type: "label", left, top, width: 200, height: 80, caption: "Field" },
         { type: "textbox", left: left + 210, top, width: 290, height: 80, text: "", dataField: "" },
-      ] : [{ type: kind, ...(kind === "line" ? { x1: left, y1: top, x2: left + 500, y2: top } : { left, top, width: 500, height: kind === "image" ? 300 : 100 }), ...(kind === "label" ? { caption: "Text" } : kind === "textbox" ? { text: "", dataField: "" } : kind === "image" ? { data: "" } : {}) }];
+      ] : [{ type: kind, ...(kind === "line" ? { x1: left, y1: top, x2: upright ? left : left + (size?.width ?? 500), y2: upright ? top + size.height : top } : { left, top, width: size?.width ?? 500, height: size?.height ?? (kind === "image" ? 300 : 100) }), ...(kind === "label" ? { caption: "Text" } : kind === "textbox" ? { text: "", dataField: "" } : kind === "image" ? { data: "" } : {}) }];
       const result = pasteYrfObjects(text, layout.map((object) => ({ bandPath: target, object: { ...object, name: object.type } })), 0);
       return { text: result.text, paths: result.objectPaths.slice(-1) };
     });
   };
+
+  const drawObject = ({ band, x, y, size }: Drawn) => {
+    const kind = ({ text: "label", rect: "shape", line: "line", image: "image" } as const)[tool as "text" | "rect" | "line" | "image"];
+    setTool("select");
+    canvasElement?.focus({ preventScroll: true });
+    if (kind) addObject(kind, band, { x, y, size });
+  };
+  const applyColor = (color: string) => { if (colorTarget && !colorTarget.disabled) updateSelectedStyle({ [COLOR_KEYS[colorTarget.id]]: color }); };
 
   const setObjectProperty = (field: string, value: string | number | boolean) => {
     if (selected && !selected.hasScript && !hasYrfScriptField(field)) editObjects([[selected.path, field, value]]);
@@ -1061,6 +1101,14 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     reader.readAsDataURL(file);
   };
 
+  /** Later objects are drawn over earlier ones. */
+  const layerOf = (object: YrfObjectRef): "front" | "behind" | null => {
+    const siblings = allBands.find(({ band }) => band.path === bandPathOf(object.path))?.band.objects ?? [], at = siblings.findIndex((item) => item.path === object.path), own = currentBox(object);
+    const touching = siblings.map((item, index) => ({ index, box: currentBox(item) })).filter(({ index, box }) => index !== at &&
+      box.x < own.x + own.width && box.x + box.width > own.x && box.y < own.y + own.height && box.y + box.height > own.y);
+    if (touching.every(({ index }) => index < at)) return "front";
+    return touching.every(({ index }) => index > at) ? "behind" : null;
+  };
   const moveObjectLayer = (position: "front" | "back" | "up" | "down") => {
     if (!selected || !selectedPaths.length) return;
     changeStructure((text) => {
@@ -1141,7 +1189,10 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     changeZoom(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, next / 10)));
   };
 
-  useCanvasView(canvasElement, ".yrf-page", stepZoom);
+  useCanvasView(canvasElement, ".yrf-page", stepZoom, tool === "hand");
+  useDrawing(canvasElement, tool !== "select" && tool !== "hand", {
+    page: () => pageElement.current, bandSelector: ".yrf-band", bandKey: "band", scale, show: setMarquee, done: drawObject,
+  });
 
   const visibleBoxes = (bandPath: string, except: string[]) => {
     const placement = allBands.find(({ band }) => band.path === bandPath);
@@ -1552,6 +1603,7 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
 
           <main className="ui-canvas yrf-canvas-wrap">
           {!inspection ? <div className="yrf-empty"><h2>{tr.title}</h2><p>{tr.empty}</p><p className="yrf-hint">{tr.readonlyNote}</p></div> : <>
+            <ToolStrip word={(key) => tr[key]} tools={["select", "text", "rect", "line", "image", "hand"]} value={tool} onChange={setTool} onColor={(color) => { rememberColor(color); applyColor(color); }} />
             <div className="yrf-view-controls">
               <button type="button" className="yrf-ghost" aria-label="Zoom out" disabled={zoom <= ZOOM_MIN} onClick={() => stepZoom(-1)}>−</button>
               <span className="yrf-zoom-value">{Math.round(zoom * 100)}%</span>
@@ -1609,6 +1661,7 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
               {pageLayout?.placements.map(({ band, top, height, hidden }) => (
                     <div
                       key={band.path}
+                      data-band={band.path}
                       className={`yrf-band ${hidden ? "yrf-band-hidden" : ""}`}
                       style={{ top: top * scale, height: height * scale }}
                       onDragOver={(event) => { if (event.dataTransfer.types.includes("application/x-yrf-object")) event.preventDefault(); }}
@@ -1706,13 +1759,16 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
                 apart={selectedBands.length > 1} alignTo={alignTo} onAlignTo={setAlignTo} onBox={updateSelectedBoxes} onArrange={arrange} onFinish={finishDraftField}
                 onCaption={(value) => changeDraftField("caption", () => setCaption(value))}
                 onDataField={(value) => changeDraftField("dataField", () => setDataField(value))}
-                onStyle={updateSelectedStyle} onScalar={setObjectProperty} onImage={importImage} onRemove={removeSelected}
+                onStyle={updateSelectedStyle} onScalar={setObjectProperty} onImage={importImage} onRemove={removeSelected} layer={layerOf(selected)} onLayer={moveObjectLayer}
                 onOpenLinked={() => { if (report) attemptLeave(() => void open(report.file, selected.localFields.reportName)); }} />
                 : <Section id="page" title={tr.page}>
                   {inspection && <p className="ui-hint">{inspection.paper.width} × {inspection.paper.height} {tr.rawUnits}</p>}
                   <p className="ui-hint">{inspection ? tr.selectHint : tr.empty}</p>
                 </Section>}
             </div>
+            {inspection && <PaletteDock word={(key) => tr[key]} palettes={colorPalettes({
+              word: (key) => tr[key], targets: colorTargets, target: colorTarget, onTarget: setColorTarget, onColor: applyColor, swatches, swatchHint: tr.swatchFile,
+            })} />}
           </aside>}
         </div>
       )}

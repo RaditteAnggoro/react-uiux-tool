@@ -136,6 +136,19 @@ boxes, clipboard and duplicate with one undo step, the object menu, in-place tex
 place in React. Boundaries: the React canvas was exercised with Vite projects on macOS Chrome;
 Safari and Firefox were not checked, and a real trackpad pinch was only simulated as Ctrl+wheel.
 
+Text around objects (24 December 2026): on one fixture with 65 lines around a box, a diamond outline
+and a full-width object, every line starts within 0.5 mm in Design, HTML and PDF (Playwright in
+Chrome on macOS). Unit tests cover all modes, sides, distances, two objects, text that does not fit
+and the checks of the file format. The PDF text of 13 of the 15 templates did not change; in
+`preAnalysis` and `approvalMemo` only the paragraphs that ran off the page did. React wrapping was
+exercised in one Vite project with a floated element, an SVG outline and a flex child.
+
+Tools and palettes (24 December 2026): Playwright in Chrome covers font, color and alignment of ten
+native report objects as one undo step each, a CSS variable written as `var(--name)` to ten React
+objects in one step, colors from the file in `.yrf`, drawn boxes and lines, saved styles and pieces,
+and the remembered palette order. The screen color picker was tested with a stand-in for the
+browser's `EyeDropper`, and is hidden where a browser has none.
+
 Seamless UX Phase A (13 November 2026): React Studio now keeps only Pages/Components
 navigation and Design/Code modes, starts the controlled Vite preview with one explicit
 click (no second approval modal, no Inspect-only destination), and exposes a single

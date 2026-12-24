@@ -55,4 +55,10 @@ export const STYLE_KEYS: ReadonlySet<string> = new Set([
   "justifyContent",
   "gridTemplateColumns",
   "gridTemplateRows",
+  "float",
+  "clear",
+  "shapeOutside",
+  "shapeMargin",
+  "zIndex",
+  "verticalAlign",
 ]);

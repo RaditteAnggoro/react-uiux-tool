@@ -403,10 +403,67 @@ Click the canvas or an object first so the canvas receives the keys. On a Mac, u
 | Fit the page, 100% | Shift+1, Shift+0 | Shift+1, Shift+0 | Shift+1, Shift+0 |
 | Object menu | Right-click | Right-click | Right-click |
 | Hide or show the side panels | Tab, after a click on the canvas | Tab, after a click on the canvas | Tab, after a click on the canvas |
+| Back to the Select tool | Esc | Esc | Esc |
+| Move a palette tab | Alt+Left/Right | Alt+Left/Right | Alt+Left/Right |
 | Change a number field | Arrow Up/Down: 1; with Shift: 10 | Arrow Up/Down: 1; with Shift: 10 | Arrow Up/Down: 1; with Shift: 10 |
 | Apply or restore a field | Enter or leaving the field; Esc restores | Enter or leaving the field; Esc restores | Enter or leaving the field; Esc restores |
 | Find in Code | Ctrl+F; Enter and Shift+Enter move between matches | – | – |
 | Cancel a drag | Esc | Esc | Esc |
+
+### Tools and palettes
+
+The **tools** are at the left of the canvas. A drawing tool is used once and then returns to
+**Select**.
+
+| Tool | React editor | Native report | `.yrf` report |
+| --- | --- | --- | --- |
+| Select | Yes | Yes | Yes |
+| Text | Click plain text to edit it | Click or drag to add text | Click or drag to add a label |
+| Box, line, image | – | Drag to give the size, or click for the usual size | Drag to give the size, or click for the usual size |
+| Move the canvas | Drag | Drag | Drag |
+| Pick a color from the screen | Where the browser supports it | Where the browser supports it | Where the browser supports it |
+
+The **palettes** are at the bottom of the right panel. Click a tab to open or fold it, and drag a
+tab to change the order. The browser remembers both.
+
+- **Color** changes the text, fill or border of every selected object, by picker, HEX, RGB or a
+  recent color. React objects also have **Opacity**. One choice is one step to undo.
+- **Swatches** shows colors that are already in use. In React these are the CSS variables of the
+  project, and the object keeps the reference, for example `var(--brand)`. In a native report they
+  are the colors of the report and the ones you keep with **Keep this color**; in a `.yrf` file,
+  the colors used in the file. Report objects get a copy of the color.
+- **Styles** (native reports) saves the look of an object under a name and applies it to others.
+  The style is stored in the report file.
+
+In a native report, **Add → Reusable pieces** keeps selected objects for use in any report. They are
+stored in this browser only.
+
+### Text around an object
+
+Select an image, box, chart or barcode and open **Text around object** in the right panel.
+
+| Text wrapping | Native report | React editor | `.yrf` report |
+| --- | --- | --- | --- |
+| In front of / Behind text | Yes | Yes | Yes, through the drawing order |
+| Square, Top and bottom | Yes | Yes, except in flex, grid or absolute layouts | – |
+| Tight | Yes | For an image | – |
+| Through | Yes | – | – |
+| In line with text | – | Yes | – |
+
+In a native report you can also choose:
+
+- **Text on**: both sides, one side, or the side with more room.
+- **Distance to text**, in millimetres.
+- **Edit outline** (Tight and Through): drag a point or press **+** to add one. With the keyboard,
+  arrows move a point, with Shift in larger steps, and Delete removes it. **Follow the image** makes
+  the outline from the visible part of a transparent image.
+- **Move with**: the object follows a text in the same section when you move that text.
+- **Use for new objects**: new images, boxes and barcodes start with this wrapping in this browser.
+
+Text in Design, preview, HTML and PDF breaks at the same words. When a text no longer fits in its box,
+Design marks it and the export gives a warning; make the box higher or the object smaller.
+
+In React, one choice writes several CSS properties and is one step to undo.
 
 These keys work across the application:
 
@@ -416,7 +473,7 @@ These keys work across the application:
 - **Arrow keys** resize a focused panel separator and move through the source tree.
 
 While you type in a text field, these keys belong to that field and leave the canvas alone.
-Ctrl+S still saves a report. Use the visible Move/Insert buttons as alternatives to
+Ctrl+S still saves, together with the value you are typing. Use the visible Move/Insert buttons as alternatives to
 drag-and-drop. On a Mac, Safari and Chrome also use Command+[ and Command+] for the page
 history; Studio takes them over while the canvas has focus, but this was not checked in Safari.
 

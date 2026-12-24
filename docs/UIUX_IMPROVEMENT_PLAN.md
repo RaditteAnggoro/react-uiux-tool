@@ -1,6 +1,6 @@
 # Analisa dan rencana peningkatan UI/UX
 
-Tanggal: 23 Desember 2026. Status: **U1 dan U2 selesai**, U3 sampai U5 masih usulan.
+Tanggal: 23 Desember 2026. Status: **U1 sampai U4 selesai. U5 selesai kecuali** gambar di dalam baris (report) dan posisi tetap pada halaman.
 Cakupan: editor React, Report Studio (`.report.json`), dan editor WaiReport (`.yrf`).
 
 ## 1. Ringkasan
@@ -452,10 +452,25 @@ tidak punya padanannya.
 **Selesai jika** mengganti font, warna, dan align pada 10 objek cukup satu langkah per properti dan satu Undo, serta
 swatch token React menulis `var(--nama)`.
 
+**Status:** selesai. Kodenya ada di `studio/src/ui/palettes.tsx`, `studio/src/ui/colors.ts`, dan
+`studio/src/features/report-studio/saved-styles.ts`; tesnya di `tests/e2e/palettes.spec.ts` dan
+`tests/reports/subreport.test.ts`. Karakter, Paragraf, dan Align tidak dibuat sebagai palette terpisah, karena bagian
+**Teks** dan **Transform** di panel kanan sudah memuatnya. Report belum punya rujukan warna, jadi swatch report menyalin
+nilai HEX.
+
 ### U5 — Wrap text
 
 **Selesai jika** posisi awal setiap baris di Desain, HTML, dan PDF berselisih paling banyak 0,5 mm pada fixture wrap,
 dan report lama menghasilkan output yang sama seperti sebelumnya, kecuali baris yang dulu keluar dari kotak.
+
+**Status:** U-07, tahap 1, dan tahap 2 selesai. Dari tahap 3, `through` dan **Bergerak bersama** selesai. Pada fixture wrap
+(65 baris), selisih awal baris terbesar 0,42 mm antara Desain dan HTML dan 0,46 mm antara Desain dan PDF. Dari 15
+template, hanya `preAnalysis` dan `approvalMemo` yang PDF-nya berubah, yaitu paragraf yang dulu keluar halaman. Kodenya
+ada di `src/reports/core/text-wrap.ts`; tesnya di `tests/reports/text-wrap.test.ts` dan `tests/e2e/wrap.spec.ts`.
+
+**Belum dikerjakan:** `inline` di report, karena posisi objek harus ikut dihitung dari baris teks; dan **posisi tetap pada
+halaman**, karena objek selalu milik satu section. `inline` tampil nonaktif dengan alasan. Di React, kontur sendiri
+diketik sebagai `polygon()` dan belum punya titik yang bisa digeser.
 
 ## 12. Pengujian
 
@@ -488,5 +503,5 @@ Perbarui panduan EN/ID, [batasan](../KNOWN_LIMITATIONS.md), [matriks kompatibili
 | Keputusan | Saran | Sebelum |
 | --- | --- | --- |
 | Ganti aksen ungu menjadi biru netral | Ya. Ungu tetap boleh dipakai di logo | U2 |
-| Font untuk ukuran teks report | Tunggu hasil percobaan F2.0 | U5 |
+| Font untuk ukuran teks report | Diputuskan untuk U5: ukuran Helvetica dari PDF dipakai di ketiga tampilan. F2.0 bisa menggantinya nanti | U5 |
 | Pindah elemen React antar induk | Kerjakan setelah U3, terbatas pada JSX statis dalam satu file | Akhir U3 |

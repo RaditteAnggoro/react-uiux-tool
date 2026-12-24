@@ -37,6 +37,44 @@ export function offsetObjects(document: ReportDocumentV1, ids: string[], dx: num
 }
 
 /**
+ * Moves the objects that belong to a text (`props.wrapAnchor`) along with it, also to another section.
+ * Resizing a text leaves them where they are.
+ */
+export function followTexts(before: ReportDocumentV1, after: ReportDocumentV1): ReportDocumentV1 {
+  if (before === after || !after.bands.some((band) => band.elements.some((element) => typeof element.props.wrapAnchor === "string"))) return after;
+  const old = new Map(before.bands.flatMap((band) => band.elements.map((element) => [element.id, { element, bandId: band.id }] as const)));
+  const moved = new Map<string, { bandId: string; dx: number; dy: number }>();
+  for (const band of after.bands) for (const element of band.elements) {
+    const from = old.get(element.id);
+    if (!from || element.type !== "text" || from.element.box.width !== element.box.width || from.element.box.height !== element.box.height) continue;
+    const dx = element.box.x - from.element.box.x, dy = element.box.y - from.element.box.y;
+    if (dx || dy || from.bandId !== band.id) moved.set(element.id, { bandId: band.id, dx, dy });
+  }
+  if (!moved.size) return after;
+  const arriving = new Map<string, ReportElement[]>();
+  const bands = after.bands.map((band) => ({ ...band, elements: band.elements.filter((element) => {
+    const step = moved.get(String(element.props.wrapAnchor)), from = old.get(element.id);
+    // An object that was selected as well has already moved.
+    if (!step || !from || element.props.layoutLocked === true || from.bandId !== band.id || JSON.stringify(from.element.box) !== JSON.stringify(element.box)) return true;
+    const target = after.bands.find((item) => item.id === step.bandId)!;
+    const range = groupOffsetRange([element.box], { width: contentWidth(after), height: target.height });
+    const next = shifted(element, clampOffset(step.dx, range.x), clampOffset(step.dy, range.y));
+    arriving.set(step.bandId, [...arriving.get(step.bandId) ?? [], { ...next, id: element.id }]);
+    return false;
+  }) }));
+  // Objects that stay in their section keep their place in the drawing order.
+  return { ...after, bands: bands.map((band, index) => {
+    const incoming = new Map((arriving.get(band.id) ?? []).map((element) => [element.id, element]));
+    const own = after.bands[index]!.elements.flatMap((element) => {
+      const next = incoming.get(element.id);
+      incoming.delete(element.id);
+      return next ? [next] : band.elements.includes(element) ? [element] : [];
+    });
+    return { ...band, elements: [...own, ...incoming.values()] };
+  }) };
+}
+
+/**
  * Finishes a drag. The section under the pointer becomes the owner, because a report object
  * prints with the section that holds it. `offsetY` is how far that section starts from the original one.
  */
@@ -201,7 +239,9 @@ const copyGroups = (originals: ReportElement[], stamp: string) => {
 const copyOf = (element: ReportElement, dx: number, dy: number, names: Map<string, string>, groupId: (element: ReportElement) => string | undefined) => {
   const { groupId: _original, ...rest } = shifted(element, dx, dy);
   const group = groupId(element);
-  return { ...rest, id: names.get(element.id)!, props: { ...element.props }, ...(group ? { groupId: group } : {}) };
+  // A copy belongs to the copied text, or to no text.
+  const { wrapAnchor, ...props } = element.props, anchor = names.get(String(wrapAnchor));
+  return { ...rest, id: names.get(element.id)!, props: { ...props, ...(anchor ? { wrapAnchor: anchor } : {}) }, ...(group ? { groupId: group } : {}) };
 };
 
 /** Copies a selection inside its own sections. Copied groups become new groups. */

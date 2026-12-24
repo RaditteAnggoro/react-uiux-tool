@@ -132,6 +132,14 @@ it on LN02 requires an anonymized React checkout and the original steps.
   App preview can trigger real application requests when it loads.
 - Viewport presets change canvas width; they do not emulate every device API.
   This is a desktop editor, with limited inspection at narrow widths.
+- React swatches list CSS variables whose value on `:root` is a color, or leads to one. Variables that
+  hold only channels, such as `0 0% 100%`, are left out. Swatches of native reports and `.yrf` copy
+  the color into the object, because those files have no reference to a named color.
+- React text wrapping writes inline CSS. Text only goes around an element when both are in the same
+  normal block; flex, grid and absolute layouts are refused with a reason. **Tight** needs one image
+  whose `src` is plain text and that the browser may read (same origin or CORS). An outline of your
+  own is typed as `polygon(...)`; it has no points to drag. `.yrf` offers only in front and behind.
+- Reusable report pieces stay in the browser where they were added and are lost when its site data is cleared.
 - The three editors share one shortcut table (user guide, section 11). Command+[ and Command+]
   are also browser history keys on macOS; the takeover has not been checked in Safari.
   A command palette is not shipped.
@@ -183,8 +191,14 @@ External processes may still edit source or build inputs.
   repeated headers/footers, grouped sections, table row splitting, page X of Y.
   Design shows sections in the same order, but not page breaks or repeated rows.
   The PDF writer reports crosstabs that exceed the frame and table cells that
-  may be clipped. Text objects in fixed sections do not wrap in PDF: a line wider
-  than its box runs past the frame without a warning. Justified text is left-aligned.
+  may be clipped. Justified text is left-aligned in PDF. A single word that is wider than its box
+  still runs past it, and a long field value can run below its box without a warning.
+- Text goes around objects in the same section only. Tables, fields, text that continues on the next
+  page, text on one line and rotated objects do not take part. Lines are measured with the widths of
+  Helvetica, the PDF font: with a wider font in Design and HTML a line can come close to the object
+  or touch it. Justified text beside an object is left-aligned. An object cannot sit inside a line of
+  text or keep its place on the page while its section moves. Earlier versions of Studio ignore the
+  setting and draw the text behind the object.
 - The expression evaluator is available as a library and covered by unit tests, but
   the canvas inspector does not expose expression editing yet.
 - The design canvas renders bands in a single column; preview and exports use

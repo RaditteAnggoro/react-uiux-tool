@@ -1,3 +1,4 @@
+import { MAX_WRAP_DISTANCE, MAX_WRAP_POINTS, WRAP_MODES, WRAP_SIDES } from "./text-wrap.js";
 import { parseUniqueJson } from "../formats/yrf/patch.js";
 import { barcodeValueValid } from "./barcode-value.js";
 import {
@@ -294,6 +295,22 @@ function validateElement(
         collector.error("INVALID_BARCODE", `${path}.props.barcodeValue`, "Code 128 requires 1–80 printable ASCII characters. QR Code requires 1–256 UTF-8 bytes.");
       }
     }
+  }
+  if (props.textWrap !== undefined && !(WRAP_MODES as readonly unknown[]).includes(props.textWrap)) {
+    collector.error("INVALID_TEXT_WRAP", `${path}.props.textWrap`, `Use one of: ${WRAP_MODES.join(", ")}`);
+  }
+  if (props.wrapSide !== undefined && !(WRAP_SIDES as readonly unknown[]).includes(props.wrapSide)) {
+    collector.error("INVALID_TEXT_WRAP", `${path}.props.wrapSide`, `Use one of: ${WRAP_SIDES.join(", ")}`);
+  }
+  if (props.wrapDistance !== undefined && !(Array.isArray(props.wrapDistance) && props.wrapDistance.length === 4 && props.wrapDistance.every(value => typeof value === "number" && value >= 0 && value <= MAX_WRAP_DISTANCE))) {
+    collector.error("INVALID_TEXT_WRAP", `${path}.props.wrapDistance`, `Give the top, right, bottom and left distance from 0 to ${MAX_WRAP_DISTANCE} mm`);
+  }
+  if (props.wrapAnchor !== undefined && typeof props.wrapAnchor !== "string") {
+    collector.error("INVALID_TEXT_WRAP", `${path}.props.wrapAnchor`, "Give the id of a text object in the same section");
+  }
+  if (props.wrapPoints !== undefined && !(Array.isArray(props.wrapPoints) && props.wrapPoints.length >= 3 && props.wrapPoints.length <= MAX_WRAP_POINTS &&
+    props.wrapPoints.every(point => Array.isArray(point) && point.length === 2 && point.every(value => typeof value === "number" && value >= 0 && value <= 1)))) {
+    collector.error("INVALID_TEXT_WRAP", `${path}.props.wrapPoints`, `Give 3 to ${MAX_WRAP_POINTS} points as [x, y] shares of the box, from 0 to 1`);
   }
   if (props.layoutLocked !== undefined && typeof props.layoutLocked !== "boolean") {
     collector.error("INVALID_BOOLEAN", `${path}.props.layoutLocked`, "Position lock must be true or false");

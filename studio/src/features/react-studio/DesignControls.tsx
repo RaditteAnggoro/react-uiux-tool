@@ -1,3 +1,5 @@
+import { WrapSelect } from "../../ui/wrap";
+import { outlineUrl, wrapChoice, wrapStyles, type Styles } from "./wrap-styles";
 import { useState, type ReactNode } from "react";
 import type { JsxElement } from "../../../../src/engine/types";
 import type { Key } from "../../i18n";
@@ -19,12 +21,14 @@ const cssName = (name: string) => name.replace(/[A-Z]/g, letter => `-${letter.to
 const NUMBER = /^-?\d*\.?\d+$/;
 
 /** The inline value every element shares: `undefined` when none sets it, `null` when they differ. */
-function sharedStyle(elements: JsxElement[], pending: Record<string, unknown>, name: string): { value: StyleValue | null | undefined; locked: boolean } {
+export function sharedStyle(elements: JsxElement[], pending: Record<string, unknown>, name: string): { value: StyleValue | null | undefined; locked: boolean } {
   if (name in pending) return { value: pending[name] as StyleValue, locked: false };
   const props = elements.map(element => element.props.find(prop => prop.name === `style.${name}`));
   const values = props.map(prop => prop ? (prop.value ?? prop.expression ?? "") as StyleValue : undefined);
   return { value: values.every(value => value === values[0]) ? values[0] : null, locked: props.some(prop => prop && !prop.editable) };
 }
+
+const WRAP_STYLES = ["float", "clear", "shapeOutside", "shapeMargin", "position", "zIndex", "display", "verticalAlign"];
 
 /** A CSS length or number. A plain number means pixels, or no unit where CSS has none. */
 function CssField({ label, name, title, value, disabled, unitless = false, placeholder, onCommit, onInvalid }: {
@@ -62,15 +66,21 @@ function CssField({ label, name, title, value, disabled, unitless = false, place
 }
 
 /** The visual style of the selected elements. Every change goes to the draft as an inline style. */
-export default function DesignControls({ elements, pending, disabled, busy, tr, content, alignTo, onAlignTo, onStyle, onPreset, onNudge, onArrange, onInvalid }: {
+export default function DesignControls({ elements, pending, resolve, disabled, busy, tr, content, place, alignTo, onAlignTo, onStyle, onStyles, onPreset, onNudge, onArrange, onInvalid }: {
   elements: JsxElement[];
   /** Values already sent but not yet part of the source report. */
   pending: Record<string, unknown>;
+  /** The colour behind a reference such as `var(--brand)`. */
+  resolve: (value: string) => string | null;
   disabled: boolean;
   busy: boolean;
   tr: Tr;
   content: ReactNode;
   onStyle: (name: string, value: StyleValue) => void;
+  /** Several styles as one change. */
+  onStyles: (styles: Styles) => void;
+  /** The page decides where the object goes, so text cannot go around it. */
+  place: "" | "container" | "positioned";
   onPreset: (preset: string) => void;
   onNudge: (direction: string) => void;
   alignTo: AlignTo;
@@ -87,7 +97,7 @@ export default function DesignControls({ elements, pending, disabled, busy, tr, 
     value={read(name).value} placeholder={options.short && read(name).value === undefined ? "–" : empty(name)} disabled={off(name)} onCommit={onStyle} onInvalid={onInvalid} />;
   const color = (name: string, label: Key, fallback: string) => {
     const { value } = read(name);
-    return <ColorField label={tr(label)} value={value} fallback={fallback} disabled={off(name)} commitOnClose
+    return <ColorField label={tr(label)} value={value} fallback={fallback} disabled={off(name)} resolve={resolve}
       emptyText={typeof value === "string" ? value : tr("fromCss")} mixedText={tr("mixed")} onChange={next => onStyle(name, next)} />;
   };
   const choice = (name: string, label: Key, values: readonly string[], onChange = (value: string) => onStyle(name, value)) => {
@@ -109,6 +119,10 @@ export default function DesignControls({ elements, pending, disabled, busy, tr, 
     <button type="button" className="ui-icon-button" aria-label={tr(label)} title={note(name) ?? tr(label)} aria-pressed={active} disabled={off(name)} onClick={onClick}>
       <span style={style}>{text}</span>
     </button>;
+  const wrap = wrapChoice(name => read(name).value);
+  const src = elements.length === 1 && elements[0]!.tag === "img" ? elements[0]!.props.find(prop => prop.name === "src" && prop.kind === "string")?.value : undefined;
+  const outline = outlineUrl(src);
+  const placeReason = place ? tr(place === "positioned" ? "wrapPositioned" : "wrapFlexParent") : "";
   const display = String(read("display").value ?? "");
   const spaced = /flex|grid/.test(display) || read("gap").value !== undefined;
 
@@ -171,6 +185,21 @@ export default function DesignControls({ elements, pending, disabled, busy, tr, 
         {css("borderRadius", "borderRadius")}
         {css("opacity", "opacity", { unitless: true })}
       </div>
+    </Section>
+
+    <Section id="wrap" title={tr("wrapSection")}>
+      <WrapSelect word={tr} value={wrap} mixed={tr("mixed")} disabled={busy || disabled || WRAP_STYLES.some(name => read(name).locked)}
+        reasons={{ through: tr("wrapThroughReason"), ...(outline ? {} : { tight: tr("wrapTightReason") }), ...(place ? { square: placeReason, topBottom: placeReason, tight: placeReason, inline: placeReason } : {}) }}
+        onChange={next => onStyles(wrapStyles(next, name => read(name).value, outline, place === "positioned"))} />
+      {(wrap === "square" || wrap === "tight") && <>
+        <PropertyRow label={tr("wrapFloat")}>
+          <select value={String(read("float").value)} disabled={busy || off("float")} onChange={event => onStyle("float", event.target.value)}>
+            <option value="left">{tr("textLeft")}</option><option value="right">{tr("textRight")}</option>
+          </select>
+        </PropertyRow>
+        {wrap === "tight" && <div className="ui-fields">{css("shapeOutside", "wrapOutline", { unitless: true })}{css("shapeMargin", "wrapGap")}</div>}
+      </>}
+      {wrap === "behind" && <p className="ui-hint">{tr("wrapBehindHint")}</p>}
     </Section>
 
     <Section id="layout" title={tr("layoutSection")}>

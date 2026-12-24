@@ -1,21 +1,23 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import type { PageOrientation, PageSizeName, ReportBand, ReportDocumentV1, ReportElement } from "../../../../src/reports/core/types";
 import { ArrangeControls, type AlignTo, type ArrangeAction } from "../../ui/arrange";
+import { wrapObstacle } from "../../../../src/reports/core/text-wrap";
 import { imagePosition } from "../../../../src/reports/core/image-position";
 import type { ReportKey } from "./i18n";
 import { STYLE_NAMES } from "./style-presets";
+import { colorPatch, colorTargets, holdsText, shared } from "./saved-styles";
 import { elementCaption, elementIcon } from "./ReportLayers";
 import { StaticRows, TableColumns, tableColumns } from "./ReportTable";
 import TableStructureEditor from "./TableStructureEditor";
 import TableRulesEditor from "./TableRulesEditor";
 import { Icon } from "../../ui/icons";
-import { ColorField, NumberField } from "../../ui/fields";
+import type { ColorTarget } from "../../ui/colors";
+import { ColorField, NumberField, TextField } from "../../ui/fields";
 import { IconButton, IconCheck, PropertyRow, Section } from "../../ui/panel";
 
 type Row = Record<string, unknown>;
 type Tr = (key: ReportKey) => string;
 
-const TEXT_TYPES = new Set(["text", "field", "table", "crosstab", "pageNumber"]);
 const TOTAL_PATH = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
 const PAGE_SIZES: Record<string, [number, number]> = { A4: [210, 297], A5: [148, 210], Letter: [215.9, 279.4], Legal: [215.9, 355.6] };
 
@@ -45,12 +47,8 @@ export interface ReportPropertiesProps {
   onMoveToSection: (bandId: string) => void;
   onImage: (file: File | undefined) => void;
   onCrop: () => void;
-}
-
-/** The value every selected object shares, or `null` when they differ. */
-function shared<T>(elements: ReportElement[], pick: (element: ReportElement) => T): T | null {
-  const first = pick(elements[0]!);
-  return elements.every(element => pick(element) === first) ? first : null;
+  /** How text goes around the object. */
+  wrap: ReactNode;
 }
 
 export default function ReportProperties(props: ReportPropertiesProps) {
@@ -66,9 +64,14 @@ export default function ReportProperties(props: ReportPropertiesProps) {
   const on = (key: string) => all(item => item.props[key] === true);
   const flag = (key: string, icon: string, label: ReportKey) => <IconCheck icon={icon} label={tr(label)} checked={on(key)}
     onChange={checked => onProps({ [key]: checked })} />;
-  const isText = all(item => TEXT_TYPES.has(item.type));
+  const isText = all(holdsText);
   const isLine = all(item => item.type === "line");
   const isWords = all(item => item.type === "text" || item.type === "field");
+  const font = shared(elements, item => String(item.props.font ?? ""));
+  const color = (id: ColorTarget["id"], label: ReportKey, fallback: string) => {
+    const target = colorTargets(elements).find(item => item.id === id);
+    return target && <ColorField label={tr(label)} value={target.value} fallback={fallback} emptyText={tr("notSet")} mixedText={mixed} onChange={value => onProps(colorPatch(elements, id, value))} />;
+  };
   const bold = all(item => Number(item.props.fontWeight ?? 400) >= 600);
   const align = shared(elements, item => String(item.props.align ?? "left"));
   const list = shared(elements, item => item.props.list === "bullet" || item.props.list === "number" ? item.props.list : "");
@@ -172,8 +175,7 @@ export default function ReportProperties(props: ReportPropertiesProps) {
     {isText && <Section id="text" title={tr("textSection")}>
       {style}
       <PropertyRow label={tr("fontFamily")}>
-        <input value={shared(elements, item => String(item.props.font ?? "")) ?? ""} placeholder={shared(elements, item => String(item.props.font ?? "")) === null ? mixed : "Helvetica, Arial"}
-          onChange={event => onProps({ font: event.target.value || undefined })} />
+        <TextField value={font ?? ""} placeholder={font === null ? mixed : "Helvetica, Arial"} onCommit={value => onProps({ font: value.trim() || undefined })} />
       </PropertyRow>
       <div className="ui-fields">
         <NumberField label={tr("fontSize")} unit="pt" min={1} value={number("fontSize", 9)} placeholder={mixed} onCommit={fontSize => onProps({ fontSize })} />
@@ -184,7 +186,7 @@ export default function ReportProperties(props: ReportPropertiesProps) {
           {[300, 400, 600, 700].map(weight => <option key={weight} value={weight}>{weight}</option>)}
         </select>
       </PropertyRow>
-      <ColorField label={tr("color")} value={shared(elements, item => item.props.color)} fallback="#111827" emptyText={tr("notSet")} mixedText={mixed} onChange={color => onProps({ color })} />
+      {color("text", "color", "#111827")}
       <div className="ui-buttons" role="group" aria-label={tr("textSection")}>
         {toggle("bold", "bold", "B", bold, { fontWeight: bold ? 400 : 700 }, { fontWeight: 700 })}
         {toggle("italic", "italic", "I", on("italic"), { italic: !on("italic") }, { fontStyle: "italic" })}
@@ -209,11 +211,9 @@ export default function ReportProperties(props: ReportPropertiesProps) {
 
     <Section id="appearance" title={tr("appearance")}>
       {!isText && !isLine && style}
-      {isLine ? <ColorField label={tr("color")} value={shared(elements, item => item.props.borderColor ?? item.props.color)} fallback="#cbd5e1" emptyText={tr("notSet")} mixedText={mixed}
-        onChange={color => onProps(elements.some(item => item.props.borderColor !== undefined) ? { borderColor: color } : { color })} /> : <>
-        <ColorField label={tr("background")} value={shared(elements, item => item.props.background)} fallback="#ffffff" emptyText={tr("notSet")} mixedText={mixed} onChange={background => onProps({ background })} />
-        <ColorField label={tr("borderColor")} value={shared(elements, item => item.props.borderColor ?? (item.type === "rect" ? item.props.color : undefined))} fallback="#cbd5e1" emptyText={tr("notSet")} mixedText={mixed}
-          onChange={borderColor => onProps({ borderColor, borderWidth: Number(element.props.borderWidth ?? element.props.strokeWidth ?? 0) || 0.3 })} />
+      {isLine ? color("border", "color", "#cbd5e1") : <>
+        {color("fill", "background", "#ffffff")}
+        {color("border", "borderColor", "#cbd5e1")}
         <div className="ui-fields"><NumberField label={tr("borderWidth")} unit="mm" min={0} value={shared(elements, item => Number(item.props.borderWidth ?? (item.type === "rect" ? item.props.strokeWidth : 0) ?? 0))} placeholder={mixed} onCommit={borderWidth => onProps({ borderWidth })} /></div>
       </>}
       {table && <>
@@ -222,6 +222,8 @@ export default function ReportProperties(props: ReportPropertiesProps) {
         <div className="ui-fields"><NumberField label={tr("tableBorderWidth")} min={0} max={3} value={Number(element.props.tableBorderWidth ?? 0.2)} onCommit={tableBorderWidth => onProps({ tableBorderWidth })} /></div>
       </>}
     </Section>
+
+    {all(item => wrapObstacle(item) !== "type") && props.wrap}
 
     {(table || many || element.groupId || props.moveTargets.length > 0) && <Section id="layout" title={tr("layoutSection")}>
       {table && <>

@@ -843,3 +843,13 @@
 .rs-band[data-drop="true"] { background: color-mix(in srgb, var(--select) 8%, transparent); }
 .rs-band[data-drop="refused"] { outline: 1px dashed var(--error); background: color-mix(in srgb, var(--error) 8%, transparent); }
 .rs-locked-count { display: inline-flex; align-items: center; gap: 4px; }
+
+/* Text around objects. */
+.rs-line { position: absolute; white-space: pre; text-decoration: inherit; pointer-events: none; }
+.rs-outline { position: absolute; z-index: 7; pointer-events: none; }
+.rs-outline svg { position: absolute; inset: 0; overflow: visible; }
+.rs-outline polygon { fill: color-mix(in srgb, var(--select) 12%, transparent); stroke: var(--select); stroke-width: 1.5px; }
+.rs-outline button { position: absolute; padding: 0; transform: translate(-50%, -50%); pointer-events: auto; }
+.rs-outline-point { width: 12px; height: 12px; border: 2px solid #fff; border-radius: 50%; background: var(--select); box-shadow: 0 0 0 1px var(--select); cursor: move; touch-action: none; }
+.rs-outline-add { width: 14px; height: 14px; border: 1px solid var(--select); border-radius: 50%; background: #fff; color: var(--select); font-size: 11px; line-height: 11px; opacity: 0.6; cursor: copy; }
+.rs-outline-add:hover, .rs-outline-point:focus-visible + .rs-outline-add { opacity: 1; }

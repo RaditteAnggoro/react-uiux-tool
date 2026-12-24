@@ -1,8 +1,25 @@
-import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from "react";
 import { flushSync } from "react-dom";
+import { isHex, rememberColor } from "./colors";
 import "./ui.css";
 
 const text = (value: number | null) => value === null ? "" : String(Math.round(value * 1000) / 1000);
+
+/**
+ * The canvas reacts to the press itself, before a field would lose focus, so the value being typed is applied first.
+ */
+function useCommitOnPress(editing: boolean, input: RefObject<HTMLElement | null>, commit: () => void) {
+  const latest = useRef(commit);
+  latest.current = commit;
+  useEffect(() => {
+    if (!editing) return;
+    const press = (event: PointerEvent) => { if (event.target !== input.current) flushSync(() => latest.current()); };
+    window.addEventListener("pointerdown", press, true);
+    return () => window.removeEventListener("pointerdown", press, true);
+  }, [editing, input]);
+}
+/** Save must include the value that is still being typed. */
+const isSave = (event: KeyboardEvent) => (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s";
 
 /**
  * A number that is applied by Enter or by leaving the field, and restored by Escape.
@@ -22,16 +39,8 @@ export function NumberField({ label, value, onCommit, min, max, disabled, placeh
     const next = Math.max(min ?? -Infinity, Math.min(max ?? Infinity, number));
     if (next !== value) onCommit(next);
   };
-  const latest = useRef(() => {});
-  latest.current = () => apply(draft);
   const editing = draft !== null;
-  useEffect(() => {
-    if (!editing) return;
-    // The canvas reacts to the press itself, before this field would lose focus.
-    const press = (event: PointerEvent) => { if (event.target !== input.current) flushSync(() => latest.current()); };
-    window.addEventListener("pointerdown", press, true);
-    return () => window.removeEventListener("pointerdown", press, true);
-  }, [editing]);
+  useCommitOnPress(editing, input, () => apply(draft));
   return <label className="ui-number" title={title}>
     <span>{label}</span>
     <input ref={input} type="number" step="any" aria-label={accessibleName ?? label} min={min} max={max} disabled={disabled} placeholder={value === null ? placeholder : undefined}
@@ -47,14 +56,11 @@ export function NumberField({ label, value, onCommit, min, max, disabled, placeh
           const step = (event.key === "ArrowUp" ? 1 : -1) * (event.shiftKey ? 10 : 1);
           apply(text((Number.isFinite(current) ? current : 0) + step));
         }
-        // Save must include the number that is still being typed.
-        else if (editing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") flushSync(() => apply(draft));
+        else if (editing && isSave(event)) flushSync(() => apply(draft));
       }} />
     {unit && <small aria-hidden="true">{unit}</small>}
   </label>;
 }
-
-const HEX = /^#[0-9a-f]{6}$/i;
 
 /**
  * Text that is applied by Enter or by leaving the field, and restored by Escape.
@@ -64,48 +70,57 @@ export function TextField({ value, onCommit, multiline = false, disabled, placeh
   value: string; onCommit: (value: string) => void; multiline?: boolean; disabled?: boolean; placeholder?: string; accessibleName?: string;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const apply = () => {
     setDraft(null);
     if (draft !== null && draft !== value) onCommit(draft);
   };
+  useCommitOnPress(draft !== null, field, apply);
   const shared = {
-    "aria-label": accessibleName, disabled, placeholder, value: draft ?? value,
+    ref: field, "aria-label": accessibleName, disabled, placeholder, value: draft ?? value,
     onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(event.target.value),
     onBlur: apply,
     onKeyDown: (event: KeyboardEvent) => {
       if (event.key === "Enter" && !event.nativeEvent.isComposing && (!multiline || event.ctrlKey || event.metaKey)) { event.preventDefault(); apply(); }
       else if (event.key === "Escape" && draft !== null) { event.stopPropagation(); event.nativeEvent.stopImmediatePropagation(); setDraft(null); }
+      else if (draft !== null && isSave(event)) flushSync(apply);
     },
   };
   return multiline ? <textarea rows={3} {...shared} /> : <input {...shared} />;
 }
 
-/**
- * A colour swatch with its value; `null` means the selected objects differ. Without a value it says so instead of showing the fallback as if it were set.
- * `onChange` follows the picker; with `commitOnClose` it runs once, when the picker closes.
- */
-export function ColorField({ label, value, fallback, onChange, disabled, emptyText, mixedText, accessibleName, commitOnClose = false }: {
-  label: string; value: unknown; fallback: string; onChange: (value: string) => void;
-  disabled?: boolean; emptyText: string; mixedText?: string; accessibleName?: string; commitOnClose?: boolean;
+/** The browser's colour picker behind a swatch. */
+export function ColorWell({ label, value, fallback = "#ffffff", disabled, onCommit }: {
+  label: string; value: string | null; fallback?: string; disabled?: boolean; onCommit: (value: string) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const latest = useRef(onChange);
-  latest.current = onChange;
+  const latest = useRef(onCommit);
+  latest.current = onCommit;
   useEffect(() => {
     const swatch = input.current;
-    if (!commitOnClose || !swatch) return;
+    if (!swatch) return;
     // React reports every movement in the picker; the browser's own change event comes once.
-    const commit = () => { setDraft(null); latest.current(swatch.value); };
+    const commit = () => { setDraft(null); rememberColor(swatch.value); latest.current(swatch.value); };
     swatch.addEventListener("change", commit);
     return () => swatch.removeEventListener("change", commit);
-  }, [commitOnClose]);
-  const shown = draft ?? value;
-  const set = typeof shown === "string" && HEX.test(shown);
+  }, []);
+  return <input ref={input} type="color" aria-label={label} disabled={disabled} value={draft ?? value ?? fallback} data-empty={draft === null && !value || undefined}
+    onChange={event => setDraft(event.target.value)} />;
+}
+
+/**
+ * A colour swatch with its value; `null` means the selected objects differ. Without a value it says so instead of showing the fallback as if it were set.
+ * `onChange` runs once, when the picker closes, so a choice is one step to undo. `resolve` gives the colour behind a reference.
+ */
+export function ColorField({ label, value, fallback, onChange, disabled, emptyText, mixedText, accessibleName, resolve }: {
+  label: string; value: unknown; fallback: string; onChange: (value: string) => void;
+  disabled?: boolean; emptyText: string; mixedText?: string; accessibleName?: string; resolve?: (value: string) => string | null;
+}) {
+  const set = isHex(value), behind = !set && typeof value === "string" ? resolve?.(value) : null;
   return <label className="ui-color">
     <span>{label}</span>
-    <input ref={input} type="color" aria-label={accessibleName ?? label} disabled={disabled} value={set ? shown : fallback} data-empty={!set || undefined}
-      onChange={event => commitOnClose ? setDraft(event.target.value) : onChange(event.target.value)} />
-    <small aria-hidden="true">{set ? shown.toUpperCase() : shown === null ? mixedText ?? emptyText : emptyText}</small>
+    <ColorWell label={accessibleName ?? label} value={set ? value : behind ?? null} fallback={fallback} disabled={disabled} onCommit={onChange} />
+    <small aria-hidden="true">{set ? value.toUpperCase() : value === null ? mixedText ?? emptyText : emptyText}</small>
   </label>;
 }

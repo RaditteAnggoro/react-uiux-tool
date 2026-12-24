@@ -1,3 +1,4 @@
+import { WrapSelect } from "../../ui/wrap";
 import { useRef, type RefObject } from "react";
 import type { YrfObjectRef } from "../../../../src/reports/formats/yrf/inspect";
 import { hasYrfScriptField, isYrfLocalField } from "../../../../src/reports/formats/yrf/capabilities";
@@ -24,7 +25,7 @@ const STYLES = {
   danger: { color: "#b91c1c" },
 } as const;
 
-export default function YrfProperties({ tr, objects, primary, boxes, styles, caption, dataField, captionRef, scalars, busy, apart, alignTo, onAlignTo, onBox, onArrange, onCaption, onDataField, onFinish, onStyle, onScalar, onImage, onOpenLinked, onRemove }: {
+export default function YrfProperties({ tr, objects, primary, boxes, styles, caption, dataField, captionRef, scalars, busy, apart, alignTo, onAlignTo, onBox, onArrange, onCaption, onDataField, onFinish, onStyle, onScalar, onImage, onOpenLinked, onRemove, layer, onLayer }: {
   tr: YrfText;
   objects: YrfObjectRef[];
   primary: YrfObjectRef;
@@ -49,6 +50,9 @@ export default function YrfProperties({ tr, objects, primary, boxes, styles, cap
   onImage: (file: File | undefined) => void;
   onOpenLinked: () => void;
   onRemove: () => void;
+  /** Drawn after or before every object that it touches. */
+  layer: "front" | "behind" | null;
+  onLayer: (position: "front" | "back") => void;
 }) {
   const image = useRef<HTMLInputElement>(null);
   const many = objects.length > 1;
@@ -142,6 +146,11 @@ export default function YrfProperties({ tr, objects, primary, boxes, styles, cap
       {color(tr.fillColor, "background-color", "#ffffff")}
       {color(tr.borderColor, "border-color", "#cbd5e1")}
     </Section>
+
+    {!many && <Section id="wrap" title={tr.wrapSection}>
+      <WrapSelect word={key => tr[key]} value={layer ?? undefined} mixed={mixed} disabled={!removable || busy} onChange={next => onLayer(next === "behind" ? "back" : "front")}
+        reasons={Object.fromEntries((["square", "topBottom", "tight", "through", "inline"] as const).map(mode => [mode, tr.wrapYrf]))} />
+    </Section>}
 
     {!many && scalars.length > 0 && <Section id="advanced" title={tr.advanced} open={false}>
       <p className="ui-hint">{tr.objectPropertiesHint}</p>

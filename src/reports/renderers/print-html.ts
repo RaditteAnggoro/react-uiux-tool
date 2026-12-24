@@ -1,3 +1,4 @@
+import { drawOrder, wrappedText } from "../core/text-wrap.js";
 import { reportCondition } from "../core/conditions.js";
 import { withParameterDefaults } from "../core/parameters.js";
 import { imagePosition } from "../core/image-position.js";
@@ -142,9 +143,12 @@ function renderCrosstab(
   return `<div class="el el-crosstab" data-id="${escapeHtml(element.id)}" style="${boxStyle(element, style)}">${limit}<table><thead>${renderRow(matrix.header, true)}</thead><tbody>${matrix.rows.map(row => renderRow(row)).join("")}</tbody><tfoot>${renderRow(matrix.footer, true)}</tfoot></table></div>`;
 }
 
+const mm = (value: number) => `${Number(value.toFixed(3))}mm`;
+
 function renderElement(
   document: ReportDocumentV1,
   element: ReportElement,
+  section: readonly ReportElement[],
   options: RenderOptions,
   rowScope: Record<string, unknown> | undefined,
   page: number,
@@ -170,6 +174,14 @@ function renderElement(
             .map((line, index) => `${list === "bullet" ? "•" : `${index + 1}.`} ${line}`)
             .join("\n")
         : rawText;
+      const flow = wrappedText(element, section);
+      if (flow) {
+        const border = Math.max(0, Number(props.borderWidth ?? 0) || 0);
+        const align = props.align === "right" || props.align === "center" ? props.align : "left";
+        const font = style.includes("font-family:") ? "" : ";font-family:Helvetica,Arial,sans-serif";
+        const lines = flow.lines.map((line) => `<span class="el-line" style="left:${mm(line.left - border)};top:${mm(line.top - border)};width:${mm(line.width)};line-height:${mm(flow.lineHeight)};text-align:${align}">${escapeHtml(line.text)}</span>`).join("");
+        return `<div class="el el-text" data-id="${escapeHtml(element.id)}" style="${boxStyle(element, style)}${font};overflow:visible">${lines}</div>`;
+      }
       return `<div class="el el-text" data-id="${escapeHtml(element.id)}" style="${boxStyle(element, style)};white-space:${props.wrap === false ? "pre" : "pre-wrap"}">${escapeHtml(content)}</div>`;
     }
     case "field": {
@@ -335,7 +347,8 @@ function renderBand(
   const bandOptions: RenderOptions = placed.scopeRows
     ? { ...options, data: { ...(options.data ?? {}), group: placed.scopeRows } }
     : options;
-  const elements = band.elements
+  const section = band.elements.filter((element) => !reportCondition(element, bandOptions.data).hidden);
+  const elements = drawOrder(band.elements)
     .map((element) => {
       if (element.type === "table") {
         const condition = reportCondition(element, bandOptions.data);
@@ -348,7 +361,7 @@ function renderBand(
         return renderTable(document, table, columns, rows, styleFor(document, table.props), page, totalPages, placed.showTableHeader !== false, bandOptions.data, placed.rowOffset ?? 0);
       }
       const rendered = placed.textFragment !== undefined && element.type === "text" ? { ...element, props: { ...element.props, text: placed.textFragment, lineHeight: 1.2 }, box: { ...element.box, height: Math.max(0, placed.height - element.box.y) } } : element;
-      return renderElement(document, rendered, bandOptions, undefined, page, totalPages);
+      return renderElement(document, rendered, section, bandOptions, undefined, page, totalPages);
     })
     .join("");
   return `<section class="band band-${escapeHtml(band.kind)}" data-band="${escapeHtml(band.id)}" style="position:absolute;left:${document.page.margins.left}mm;right:${document.page.margins.right}mm;top:${document.page.margins.top + placed.y}mm;height:${placed.height}mm">${elements}</section>`;
@@ -389,6 +402,7 @@ html, body { margin: 0; padding: 0; background: #EDEFF2; }
 .report-page { display: block; position: relative; box-sizing: border-box; width: ${page.width}mm; min-height: ${page.height}mm; background: ${background}; padding: ${page.margins.top}mm ${page.margins.right}mm ${page.margins.bottom}mm ${page.margins.left}mm; margin: 0 auto; page-break-after: always; }
 .report-page:last-child { page-break-after: auto; }
 .band { box-sizing: border-box; }
+.el-line { position: absolute; white-space: pre; text-decoration: inherit; }
 .el-table table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 8pt; }
 .el-table th, .el-table td { padding: 1.2mm 1.5mm; border-bottom: 0.2mm solid #D6DCE5; }
 .el-table th { background: #F1F4F8; font-weight: 600; }

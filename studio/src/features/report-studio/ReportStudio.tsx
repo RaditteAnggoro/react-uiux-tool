@@ -23,7 +23,7 @@ import ReportLayers from "./ReportLayers";
 import ReportProperties, { PageProperties } from "./ReportProperties";
 import { LinkedReports, ReportParameters } from "./ReportData";
 import { STYLE_PRESETS } from "./style-presets";
-import { dragMarquee, rememberedZoom, rememberZoom, useCanvasTab, useCanvasView } from "../../ui/canvas";
+import { dragMarquee, rememberedZoom, rememberZoom, useCanvasTab, useCanvasView, useDrawing, type Drawn } from "../../ui/canvas";
 import { Icon } from "../../ui/icons";
 import { IconButton, PanelResizer, PanelTabs, Section, usePanels, usePanelWidth, useStoredChoice } from "../../ui/panel";
 import { tableHeaderGroups, tableHeaderMatrix, tableHeaderTextColor } from "../../../../src/reports/core/table";
@@ -32,7 +32,7 @@ import { asRecord, csvToRecords, parseCsv } from "../../../../src/reports/core/d
 import { imagePosition } from "../../../../src/reports/core/image-position";
 import { appendPdfPages, appendReportSections } from "./report-imports";
 import {
-  arrangeObjects, boxesFrom, canHold, contentWidth, copiedObjects, COPY_OFFSET_MM, copyObjects, dropObjects, movableIds, offsetObjects, orderObjects, pasteObjects,
+  arrangeObjects, boxesFrom, canHold, contentWidth, copiedObjects, COPY_OFFSET_MM, copyObjects, dropObjects, followTexts, movableIds, offsetObjects, orderObjects, pasteObjects,
   resizeObjects, snapTargets, type CopiedObject,
 } from "./move-objects";
 import {
@@ -40,8 +40,16 @@ import {
 } from "../../canvas/geometry";
 import { canvasAction, isTyping } from "../../ui/shortcuts";
 import { heldObjects, holdObjects } from "../../ui/clipboard";
+import { colorPalettes, PaletteDock, ToolStrip, useColorTarget, useToolEscape, type Tool } from "../../ui/palettes";
+import { SavedItems, StylePalette } from "./SavedItems";
+import { drawOrder, wrapMode, wrappedText } from "../../../../src/reports/core/text-wrap";
+import WrapControls, { defaultWrap } from "./WrapControls";
+import WrapPoints from "./WrapPoints";
+import type { Point } from "./wrap-outline";
+import { colorPatch, colorTargets, keepPieces, reportSwatches, savedPieces, savedStyles, styleOf, stylePatch, withStyles, withSwatch, type Piece } from "./saved-styles";
 import { ContextMenu, isSelectionClick, type MenuEntry } from "../../ui/context-menu";
 import { GuideLines, SelectionFrame } from "../../ui/canvas-overlay";
+import { rememberColor } from "../../ui/colors";
 import { ALIGN_TO, type AlignTo, type ArrangeAction } from "../../ui/arrange";
 
 const MM_TO_PX = 96 / 25.4;
@@ -172,6 +180,11 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   const [dropTarget, setDropTarget] = useState<{ bandId: string; refused: boolean; x: number; y: number } | null>(null);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number; ids: string[] } | null>(null);
   const pasted = useRef({ value: null as unknown, count: 0 });
+  const [tool, setTool] = useState<Tool>("select");
+  useToolEscape(tool, setTool);
+  /** The object whose outline for text is being edited. */
+  const [outlineId, setOutlineId] = useState<string | null>(null);
+  const [pieces, setPieces] = useState(savedPieces);
   const [scrollArea, setScrollArea] = useState<HTMLDivElement | null>(null);
   const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const [selectedBand, setSelectedBand] = useState<string | null>(null);
@@ -645,6 +658,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
 
   const commit = (next: ReportDocumentV1, fromCode = false) => {
     if (!document) return;
+    if (!fromCode) next = followTexts(document, next);
     if (!fromCode) {
       const locked = document.bands.flatMap(band => band.elements).filter(element => element.props.contentLocked === true);
       if (locked.length) {
@@ -680,6 +694,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
         : [],
     [document, selectedIds],
   );
+  const [colorTarget, setColorTarget] = useColorTarget(useMemo(() => colorTargets(selectedElements), [selectedElements]));
   const selectionSpansBands = !!document && document.bands.filter((band) =>
     band.elements.some((element) => selectedIds.includes(element.id)),
   ).length > 1;
@@ -860,7 +875,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
 
   const addElement = (
     type: PaletteType,
-    position?: { x: number; y: number; bandId: string },
+    position?: { x: number; y: number; bandId: string; size?: { width: number; height: number } | null },
   ) => {
     if (!document) return;
     const bandId = position?.bandId ?? selectedBand ?? document.bands[0]?.id;
@@ -938,6 +953,12 @@ export default function ReportStudio({ token, language, onExit, context = "home"
         }),
       ];
     }
+    if (type === "image" || type === "rect" || type === "barcode") created = created.map((element) => ({ ...element, props: { ...element.props, ...defaultWrap() } }));
+    if (position?.size && created.length === 1) {
+      const { width, height } = position.size;
+      const smallest = type === "line" ? 0.4 : MIN_ELEMENT_MM;
+      created = [{ ...created[0]!, box: { x, y, width: Math.max(MIN_ELEMENT_MM, Math.min(width, contentWidth(document))), height: type === "line" ? 0.4 : Math.max(smallest, Math.min(height, band.height)) } }];
+    }
     if (position) {
       const right = Math.max(...created.map(({ box }) => box.x + box.width)), bottom = Math.max(...created.map(({ box }) => box.y + box.height));
       const dx = Math.max(-x, Math.min(0, contentWidth(document) - right)), dy = Math.max(-y, Math.min(0, band.height - bottom));
@@ -951,6 +972,36 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     });
     selectIds([created[0]!.id]);
     setSelectedBand(band.id);
+    return created[0]!.id;
+  };
+
+  const drawObject = ({ band, x, y, size }: Drawn) => {
+    const type = tool === "select" || tool === "hand" ? null : tool;
+    setTool("select");
+    canvasRef.current?.focus({ preventScroll: true });
+    if (!type) return;
+    const grid = (value: number) => snapToGrid ? Math.round(value) : Math.round(value * 10) / 10;
+    const id = addElement(type, { x: grid(x), y: grid(y), bandId: band, size: size && { width: grid(size.width), height: grid(size.height) } });
+    if (type === "text" && id) setEditingId(id);
+  };
+  const applyColor = (color: string) => { if (colorTarget && !colorTarget.disabled) patchSelectionProps(colorPatch(selectedElements, colorTarget.id, color)); };
+  const applyPreset = (preset: string) => { if (STYLE_PRESETS[preset]) patchSelectionProps(STYLE_PRESETS[preset]); };
+  const saveStyle = (name: string) => {
+    if (!document || !selected) return;
+    patchDocument({ styleTokens: withStyles(document, [...savedStyles(document).filter((style) => style.name !== name), { name, props: styleOf(selected) }]) });
+  };
+  const changePieces = (next: Piece[]) => {
+    if (!keepPieces(next)) { setMessage(tr("piecesFull")); keepPieces(pieces); return; }
+    setPieces(next);
+  };
+  const insertPiece = ({ objects }: Piece) => {
+    if (!document) return;
+    const result = pasteObjects(document, objects, Date.now().toString(36), document.bands.find((band) => band.id === selectedBand)?.id, 0);
+    if (result.refused) { setMessage(tr("sectionTooSmall")); return; }
+    commit(result.document);
+    setOpenGroup(null);
+    selectIds(result.ids);
+    setMessage("");
   };
 
   const removeElement = () => {
@@ -1259,7 +1310,8 @@ export default function ReportStudio({ token, language, onExit, context = "home"
       let count = 0;
       node.querySelectorAll(".rs-el").forEach((element) => {
         const box = element as HTMLElement;
-        if (box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1) {
+        // Lines around an object never get wider than their room, so only their height counts.
+        if (box.scrollHeight > box.clientHeight + 1 || !box.querySelector(".rs-line") && box.scrollWidth > box.clientWidth + 1) {
           count += 1;
         }
       });
@@ -1294,7 +1346,10 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     const height = scrollArea.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
     changeZoom(Math.floor(Math.min(width / (document.page.width * MM_TO_PX), height / (document.page.height * MM_TO_PX)) * 10 + 1e-6) / 10);
   };
-  useCanvasView(scrollArea, ".rs-page", (direction) => changeZoom(zoom + direction / 10));
+  useCanvasView(scrollArea, ".rs-page", (direction) => changeZoom(zoom + direction / 10), tool === "hand");
+  useDrawing(scrollArea, tool !== "select" && tool !== "hand", {
+    page: () => canvasRef.current, bandSelector: ".rs-band", bandKey: "bandId", scale: MM_TO_PX * zoom, show: setMarquee, done: drawObject,
+  });
 
   useEffect(() => {
     const finishGesture = () => { setGuides(null); setDropTarget(null); };
@@ -1315,7 +1370,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
       drag.dx = line.snapped.includes("x") ? Math.round(line.dx * 1000) / 1000 : snap(dx);
       drag.dy = line.snapped.includes("y") ? Math.round(line.dy * 1000) / 1000 : snap(dy);
       // The objects may leave their section while dragging; the drop decides which one owns them.
-      drag.next = offsetObjects(drag.snapshot, drag.ids, drag.dx, drag.dy, true);
+      drag.next = followTexts(drag.snapshot, offsetObjects(drag.snapshot, drag.ids, drag.dx, drag.dy, true));
       setDocument(drag.next);
       setGuides({ bandId: drag.bandId, list: guidesFor(unionBox(boxesFrom(drag.next, drag.ids, drag.bandId)), drag.targets, line.snapped) });
       const { over } = sectionAt(event);
@@ -1354,6 +1409,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
           const from = sections.find(({ id }) => id === owner?.id);
           const dropped = dropObjects(drag.snapshot, drag.ids, drag.dx, drag.dy,
             over && from ? { bandId: over.id, offsetY: Math.round((from.rect.top - over.rect.top) / (MM_TO_PX * zoom) * 10) / 10 } : undefined);
+          dropped.document = followTexts(drag.snapshot, dropped.document);
           setDocument(dropped.document);
           setMessage(dropped.refused ? tr("sectionTooSmall") : "");
           if (dropped.bandId) {
@@ -1920,6 +1976,12 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                 </Section>
               ))}
               <p className="ui-hint rs-palette-note">{tr("paletteHint")}</p>
+            <Section id="add-pieces" title={tr("pieces")}>
+              <SavedItems tr={tr} label={tr("pieces")} empty={tr("piecesEmpty")} useLabel="pieceUse" names={pieces.map((piece) => piece.name)}
+                disabled={false} saveDisabled={!selectedIds.length} onUse={(index) => insertPiece(pieces[index]!)}
+                onSave={(name) => changePieces([...pieces.filter((piece) => piece.name !== name), { name, objects: copiedObjects(document, selectedIds) }])}
+                onRemove={(index) => changePieces(pieces.filter((_, at) => at !== index))} />
+            </Section>
             <Section id="add-sections" title={tr("insertSections")}>
               <button type="button" className="ui-button" title={tr("narrativeHint")} onClick={addNarrative}>{tr("addNarrative")}</button>
               <p className="rs-hint">{tr("insertSectionsHint")}</p>
@@ -1998,6 +2060,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
             </div>
           ) : (
             <>
+              <ToolStrip word={tr} tools={["select", "text", "rect", "line", "image", "hand"]} value={tool} onChange={setTool} onColor={(color) => { rememberColor(color); applyColor(color); }} />
               <div className="rs-toolbar">
                 <button
                   className={`rs-ghost ${snapToGrid ? "on" : ""}`}
@@ -2086,6 +2149,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                         selectedIds={selectedIds}
                         movable={movable}
                         frame={frame?.bandId === band.id ? frame.box : null}
+                        outline={outlineId && selectedIds.length === 1 && selectedIds[0] === outlineId ? { id: outlineId, tr, onChange: (wrapPoints) => patchSelectionProps({ wrapPoints }) } : null}
                         guides={guides?.bandId === band.id ? guides.list : []}
                         drop={dropTarget?.bandId === band.id ? dropTarget.refused ? "refused" : "true" : undefined}
                         unit={document.units}
@@ -2164,9 +2228,12 @@ export default function ReportStudio({ token, language, onExit, context = "home"
               ? <ReportProperties key={selectedIds.join("|")} tr={tr} language={language} elements={selectedElements} spansBands={selectionSpansBands}
                   layoutLocked={nothingMoves} deleteLocked={hasDeleteLock} isGroup={selectionIsGroup} moveTargets={moveTargets}
                   sampleFields={sampleFields} datasets={document.datasets.map((dataset) => dataset.id)}
+                  wrap={<WrapControls tr={tr} elements={selectedElements} onProps={patchSelectionProps} onMessage={setMessage}
+                    editing={outlineId === selectedId} onEditing={(on) => setOutlineId(on ? selectedId : null)}
+                    texts={selectionSpansBands ? [] : document.bands.find((band) => band.elements.includes(selectedElements[0]!))?.elements.filter((element) => element.type === "text") ?? []} />}
                   onProps={patchSelectionProps} onElement={(patch) => patchSelection(() => patch)}
                   onBox={(change) => { if (!nothingMoves) patchSelection((element) => movable.includes(element.id) ? { box: { ...element.box, ...change(element) } } : {}); }}
-                  onPreset={(preset) => { if (STYLE_PRESETS[preset]) patchSelectionProps(STYLE_PRESETS[preset]); }}
+                  onPreset={applyPreset}
                   onArrange={arrange} alignTo={alignTo} onAlignTo={setAlignTo} onGroup={groupSelection} onUngroup={ungroupSelection} onDuplicate={duplicateSelected}
                   onRemove={removeElement} onMoveToSection={moveToSection} onImage={importImage}
                   onCrop={() => { if (selected) setCropSource({ id: selected.id, src: String(selected.props.src), key: sampleKey }); }} />
@@ -2174,6 +2241,17 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                   onDocument={patchDocument} onBand={(patch) => { if (selectedBand) patchBand(selectedBand, patch); }} />)}
             {!document && <p className="ui-hint rs-panel-empty">{tr("emptyDoc")}</p>}
           </div>
+          {document && <PaletteDock word={tr} palettes={[
+            ...colorPalettes({
+              word: tr, targets: colorTargets(selectedElements), target: colorTarget, onTarget: setColorTarget, onColor: applyColor,
+              swatches: reportSwatches(document), swatchHint: tr("swatchCopied"),
+              onAddSwatch: (color) => patchDocument({ styleTokens: withSwatch(document, color) }),
+            }),
+            { id: "styles", label: tr("paletteStyles"), content: <StylePalette tr={tr} disabled={!selectedElements.length} names={savedStyles(document).map((style) => style.name)}
+              onPreset={applyPreset} onSave={saveStyle}
+              onUse={(index) => patchSelectionProps(stylePatch(savedStyles(document)[index]!.props))}
+              onRemove={(index) => patchDocument({ styleTokens: withStyles(document, savedStyles(document).filter((_, at) => at !== index)) })} /> },
+          ]} />}
         </aside>}
       </div>
 
@@ -2425,6 +2503,7 @@ function BandView({
   selectedIds,
   movable,
   frame,
+  outline,
   guides,
   drop,
   unit,
@@ -2445,6 +2524,7 @@ function BandView({
   selectedIds: string[];
   movable: string[];
   frame: Box | null;
+  outline: { id: string; tr: (key: ReportKey) => string; onChange: (points: Point[]) => void } | null;
   guides: Guide[];
   drop?: "true" | "refused";
   unit: string;
@@ -2487,7 +2567,7 @@ function BandView({
         );
       }}
     >
-      {band.elements.map((element) => (
+      {drawOrder(band.elements).map((element) => ({ element, lines: wrappedText(element, band.elements) })).map(({ element, lines }) => (
         <div
           key={element.id}
           data-id={element.id}
@@ -2502,7 +2582,7 @@ function BandView({
             background:
               typeof element.props.background === "string" ? element.props.background : undefined,
             fontSize: Number(element.props.fontSize ?? 9) * PT_TO_PX * (scale / MM_TO_PX),
-            fontFamily: typeof element.props.font === "string" ? element.props.font : undefined,
+            fontFamily: typeof element.props.font === "string" ? element.props.font : lines ? "Helvetica, Arial, sans-serif" : undefined,
             fontWeight: typeof element.props.fontWeight === "number" ? element.props.fontWeight : undefined,
             fontStyle: element.props.italic === true ? "italic" : undefined,
             lineHeight: typeof element.props.lineHeight === "number" ? element.props.lineHeight : undefined,
@@ -2568,7 +2648,13 @@ function BandView({
             />
           ) : (
             <>
-          {element.type === "text" &&
+          {lines?.lines.map((line, index) => {
+            // Lines are placed inside the border. Without one, the canvas keeps a transparent border of 1px.
+            const border = (Number(element.props.borderWidth) || 0) > 0 ? Number(element.props.borderWidth) * scale : 1, { align } = element.props;
+            return <span key={index} className="rs-line" style={{ left: line.left * scale - border, top: line.top * scale - border, width: line.width * scale,
+              lineHeight: `${lines.lineHeight * scale}px`, textAlign: align === "right" || align === "center" ? align : "left" }}>{line.text}</span>;
+          })}
+          {element.type === "text" && !lines &&
             (element.props.list === "bullet" || element.props.list === "number"
               ? String(element.props.text ?? "")
                   .split("\n")
@@ -2647,7 +2733,9 @@ function BandView({
       ))}
       {band.elements.filter((element) => element.props.layoutLocked === true && selectedIds.includes(element.id)).map((element) =>
         <span key={`lock-${element.id}`} className="ui-lock-mark" style={{ left: element.box.x * scale, top: element.box.y * scale }}><Icon name="lock" size={12} /></span>)}
-      {frame && <SelectionFrame box={frame} scale={scale} prefix="rs" dataName="data-handle" shared={movable.length > 1} onResize={onResizeStart} />}
+      {outline && band.elements.filter((element) => element.id === outline.id && ["tight", "through"].includes(wrapMode(element))).map((element) =>
+        <WrapPoints key={element.id} element={element} scale={scale} tr={outline.tr} onChange={outline.onChange} />)}
+      {frame && !outline && <SelectionFrame box={frame} scale={scale} prefix="rs" dataName="data-handle" shared={movable.length > 1} onResize={onResizeStart} />}
       <GuideLines guides={guides} scale={scale} unit={unit} />
     </div>
   );

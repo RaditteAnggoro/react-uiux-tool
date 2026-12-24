@@ -86,7 +86,25 @@ const STYLE_ENUMS: Record<string, string[]> = {
   textDecorationLine: ["none", "underline", "line-through", "underline line-through"],
   whiteSpace: ["normal", "nowrap", "pre", "pre-wrap", "pre-line"],
   overflow: ["visible", "hidden", "clip", "scroll", "auto"],
+  float: ["none", "left", "right"],
+  clear: ["none", "left", "right", "both"],
+  verticalAlign: ["baseline", "top", "middle", "bottom", "text-top", "text-bottom", "sub", "super"],
 };
+/** Text wrapping. An address may not close the `url()` or the string that holds it. */
+const STYLE_SHAPES: Record<string, { allowed: RegExp; hint: string }> = {
+  shapeOutside: {
+    allowed: /^(?:none|(?:margin|border|padding|content)-box|(?:circle|ellipse|inset|polygon)\([\w\s.,%+-]*\)|url\("[^\s"'()\\]+"\))$/,
+    hint: "none, margin-box, polygon(...), circle(...), ellipse(...), inset(...) or url(\"...\")",
+  },
+  shapeMargin: { allowed: /^\d*\.?\d+(?:px|em|rem|%|vw|vh|mm|cm|in|pt)?$/, hint: "a length from 0" },
+  zIndex: { allowed: /^(?:auto|-?\d{1,5})$/, hint: "auto or a whole number" },
+};
+function checkStyleValue(name: string, value: string | number): void {
+  if (STYLE_ENUMS[name] && !STYLE_ENUMS[name]!.includes(String(value)))
+    fail(`Allowed style values: ${STYLE_ENUMS[name]!.join(", ")}.`);
+  const shape = STYLE_SHAPES[name];
+  if (shape && (String(value).length > 4000 || !shape.allowed.test(String(value)))) fail(`Allowed style values: ${shape.hint}.`);
+}
 const BLOCK = new Set([
   "div",
   "section",
@@ -636,11 +654,7 @@ export async function createPatch(
       fail("Style value must be a string or number.");
     if (typeof request.value === "number" && !Number.isFinite(request.value))
       fail("Style number must be finite.");
-    if (
-      STYLE_ENUMS[name] &&
-      !STYLE_ENUMS[name]!.includes(String(request.value))
-    )
-      fail(`Allowed style values: ${STYLE_ENUMS[name]!.join(", ")}.`);
+    checkStyleValue(name, request.value);
     const attr = opening.attributes.properties.find(
       (a): a is ts.JsxAttribute =>
         ts.isJsxAttribute(a) && a.name.getText(sf) === "style",
@@ -1065,11 +1079,7 @@ export async function createMultiStylePatch(
       typeof request.value !== "number"
     )
       fail("Style value must be a string or number.");
-    if (
-      STYLE_ENUMS[request.name] &&
-      !STYLE_ENUMS[request.name]!.includes(String(request.value))
-    )
-      fail(`Allowed style values: ${STYLE_ENUMS[request.name]!.join(", ")}.`);
+    checkStyleValue(request.name, request.value);
   }
   const uniqueChanges = new Set(
     requests.map((request) => `${request.elementId}\0${request.name}`),

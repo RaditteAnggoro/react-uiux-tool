@@ -1,4 +1,5 @@
 import { createIdRemap, RenderedIds, sourceVersion } from "../studio/src/source-ids.js";
+import { outlineUrl, wrapChoice, wrapStyles, type StyleValue } from "../studio/src/features/react-studio/wrap-styles.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -1481,4 +1482,33 @@ test("a new style property is written like the ones around it", async () => {
     assert.match(await style("b"), /<b style=\{\{ width: "10px" \}\}>/);
     assert.match(await style("i"), /<i style=\{\{ color: "red", width: "10px", \}\}>/);
   } finally { await f.cleanup(); }
+});
+
+test("text wrapping styles are written only with safe values", async () => {
+  const f = await fixture('export default function App(){return <main><img src="/a.png" alt="A" /></main>}');
+  try {
+    const image = (await analyzeProject(f.root)).elements.find((element) => element.tag === "img")!;
+    const style = (name: string, value: string | number) => createPatch(f.root, req(image, "style", value, name));
+    for (const [name, value] of [["float", "left"], ["clear", "both"], ["shapeOutside", 'url("/a.png")'], ["shapeOutside", "polygon(0% 0%, 100% 0%, 50% 100%)"], ["shapeOutside", "margin-box"],
+      ["shapeMargin", 8], ["shapeMargin", "0.5rem"], ["zIndex", -1], ["zIndex", "auto"], ["verticalAlign", "middle"]] as const)
+      assert.match((await style(name, value)).after, new RegExp(`${name}: `), `${name} ${value}`);
+    for (const [name, value] of [["float", "center"], ["clear", "all"], ["shapeOutside", 'url("a.png"); color: red'], ["shapeOutside", "url(javascript:alert(1))"], ["shapeOutside", "paint(x)"],
+      ["shapeMargin", -2], ["shapeMargin", "calc(1px)"], ["zIndex", 1.5], ["zIndex", "9999999"], ["verticalAlign", "12px"]] as const)
+      await assert.rejects(() => style(name, value), /Allowed style values/, `${name} ${value}`);
+  } finally { await f.cleanup(); }
+});
+test("a wrap choice is recognised from the styles it wrote, and the next choice takes them back", () => {
+  const own: Record<string, StyleValue> = { color: "red", marginRight: 4 };
+  const read = (name: string) => own[name];
+  for (const choice of ["square", "tight", "topBottom", "inline", "behind", "front", "square", "front", "tight"] as const) {
+    for (const [name, value] of wrapStyles(choice, read, 'url("/a.png")')) own[name] = value;
+    assert.equal(wrapChoice(read), choice);
+    assert.equal(own.color, "red");
+    assert.equal(own.marginRight, 4);
+  }
+  assert.equal(wrapChoice(() => undefined), undefined);
+  assert.equal(wrapChoice((name) => name === "float" ? null : undefined), null);
+  assert.ok(!wrapStyles("front", () => undefined, null, true).some(([name]) => name === "position"));
+  assert.equal(outlineUrl("/a.png"), 'url("/a.png")');
+  for (const src of [undefined, 4, "data:image/png;base64,AA==", 'x") red', "a b.png", "javascript:alert(1)"]) assert.equal(outlineUrl(src), null, String(src));
 });

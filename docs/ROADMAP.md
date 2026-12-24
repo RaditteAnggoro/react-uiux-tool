@@ -80,8 +80,8 @@ masing-masing masih menghitung posisi isi sendiri. Canvas Desain tidak memakainy
    dengan posisi final dalam mm.
 3. **F2.2 Pindahkan PDF, lalu HTML, lalu canvas** ke hasil tersebut, satu per satu.
 4. **F2.3 Tinggi baris otomatis**, termasuk baris yang melewati batas halaman.
-   Termasuk membungkus paragraf: di PDF `preAnalysis` dan `approvalMemo`, teks panjang
-   pada section biasa masih melewati tepi halaman tanpa peringatan.
+   Paragraf pada section biasa sudah turun baris di PDF (24 Desember 2026), tetapi tinggi
+   kotaknya belum menyesuaikan.
 5. **F2.4 Font tertanam** di PDF.
 
 **Selesai jika** posisi elemen antar-renderer berselisih paling banyak 0,5 mm pada semua

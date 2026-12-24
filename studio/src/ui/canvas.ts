@@ -20,17 +20,17 @@ export function wheelZoom(step: (direction: 1 | -1) => void) {
 }
 
 /**
- * Holding Space pans the canvas; Ctrl+scroll or a pinch zooms around the pointer.
+ * Holding Space, or the hand tool, pans the canvas; Ctrl+scroll or a pinch zooms around the pointer.
  * `page` selects the drawn page inside the scroll area.
  */
-export function useCanvasView(area: HTMLElement | null, page: string, onZoom: (direction: 1 | -1) => void) {
+export function useCanvasView(area: HTMLElement | null, page: string, onZoom: (direction: 1 | -1) => void, hand = false) {
   const zoom = useRef(onZoom);
   zoom.current = onZoom;
   useEffect(() => {
     if (!area) return;
-    let held = false, panned = false, pan: { id: number; x: number; y: number; left: number; top: number } | null = null;
+    let held = hand, panned = false, pan: { id: number; x: number; y: number; left: number; top: number } | null = null;
     const show = () => { if (pan) area.dataset.pan = "active"; else if (held) area.dataset.pan = "ready"; else delete area.dataset.pan; };
-    const release = () => { held = false; pan = null; show(); };
+    const release = () => { held = hand; pan = null; show(); };
     const stop = (event: Event) => { event.preventDefault(); event.stopPropagation(); };
     const down = (event: globalThis.KeyboardEvent) => {
       if (event.key !== " " || event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target)) return;
@@ -72,6 +72,7 @@ export function useCanvasView(area: HTMLElement | null, page: string, onZoom: (d
       area.scrollLeft += after.left + (event.clientX - before.left) / before.width * after.width - event.clientX;
       area.scrollTop += after.top + (event.clientY - before.top) / before.height * after.height - event.clientY;
     };
+    show();
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     window.addEventListener("blur", release);
@@ -83,7 +84,7 @@ export function useCanvasView(area: HTMLElement | null, page: string, onZoom: (d
     area.addEventListener("click", swallow, true);
     area.addEventListener("wheel", wheel, { passive: false });
     return () => {
-      release();
+      delete area.dataset.pan;
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
       window.removeEventListener("blur", release);
@@ -95,14 +96,11 @@ export function useCanvasView(area: HTMLElement | null, page: string, onZoom: (d
       area.removeEventListener("click", swallow, true);
       area.removeEventListener("wheel", wheel);
     };
-  }, [area, page]);
+  }, [area, page, hand]);
 }
 
-/**
- * Draws a selection rectangle from a press on empty canvas. `show` gets it relative to `area`,
- * `done` the matching elements that it touches. Escape ends it without a selection.
- */
-export function dragMarquee(event: ReactMouseEvent, area: HTMLElement, selector: string, show: (box: Box | null) => void, done: (touched: HTMLElement[]) => void) {
+/** Follows a press until it is released. `show` gets the box relative to `area`, `done` gets it on the screen. Escape ends it without `done`. */
+function dragBox(event: Pick<MouseEvent, "clientX" | "clientY">, area: HTMLElement, show: (box: Box | null) => void, done: (box: Box) => void) {
   const { left, top } = area.getBoundingClientRect(), startX = event.clientX, startY = event.clientY;
   const boxTo = (to: { clientX: number; clientY: number }): Box => ({
     x: Math.min(startX, to.clientX), y: Math.min(startY, to.clientY), width: Math.abs(to.clientX - startX), height: Math.abs(to.clientY - startY),
@@ -119,19 +117,77 @@ export function dragMarquee(event: ReactMouseEvent, area: HTMLElement, selector:
     show(null);
   };
   const cancel = (keyEvent: globalThis.KeyboardEvent) => { if (keyEvent.key === "Escape") { keyEvent.stopPropagation(); stop(); } };
-  const up = (upEvent: MouseEvent) => {
-    stop();
-    const box = boxTo(upEvent);
+  const up = (upEvent: MouseEvent) => { stop(); done(boxTo(upEvent)); };
+  window.addEventListener("mousemove", move);
+  window.addEventListener("mouseup", up);
+  window.addEventListener("keydown", cancel, true);
+  window.addEventListener("blur", stop);
+}
+
+/**
+ * Draws a selection rectangle from a press on empty canvas. `show` gets it relative to `area`,
+ * `done` the matching elements that it touches. Escape ends it without a selection.
+ */
+export function dragMarquee(event: ReactMouseEvent, area: HTMLElement, selector: string, show: (box: Box | null) => void, done: (touched: HTMLElement[]) => void) {
+  dragBox(event, area, show, (box) => {
     if (box.width < DRAG_START_PX || box.height < DRAG_START_PX) return;
     done([...area.querySelectorAll<HTMLElement>(selector)].filter((element) => {
       const bounds = element.getBoundingClientRect();
       return bounds.left < box.x + box.width && bounds.right > box.x && bounds.top < box.y + box.height && bounds.bottom > box.y;
     }));
-  };
-  window.addEventListener("mousemove", move);
-  window.addEventListener("mouseup", up);
-  window.addEventListener("keydown", cancel, true);
-  window.addEventListener("blur", stop);
+  });
+}
+
+/** A box drawn with one of the tools, measured inside the section it starts in. A plain click has no `size`. */
+export interface Drawn { band: string; x: number; y: number; size: { width: number; height: number } | null }
+
+/**
+ * While `active`, a press in `area` draws a new object instead of touching the ones that are there.
+ * `page` holds the outline and `bandSelector` finds the sections, whose id is in `data-<bandKey>`.
+ */
+export function useDrawing(area: HTMLElement | null, active: boolean, options: {
+  page: () => HTMLElement | null; bandSelector: string; bandKey: string; scale: number;
+  show: (box: Box | null) => void; done: (drawn: Drawn) => void;
+}) {
+  const latest = useRef(options);
+  latest.current = options;
+  useEffect(() => {
+    if (!area || !active) return;
+    const stop = (event: Event) => { event.preventDefault(); event.stopPropagation(); };
+    const press = (event: MouseEvent) => {
+      const { page, bandSelector, bandKey, show } = latest.current, sheet = page();
+      if (event.button !== 0 || !sheet) return;
+      const bounds = area.getBoundingClientRect();
+      // A press on a scrollbar only scrolls.
+      if (event.clientX > bounds.left + area.clientWidth || event.clientY > bounds.top + area.clientHeight) return;
+      stop(event);
+      const band = [...sheet.querySelectorAll<HTMLElement>(bandSelector)].find((item) => {
+        const box = item.getBoundingClientRect();
+        return event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+      });
+      if (!band) return;
+      dragBox(event, sheet, show, (box) => {
+        const origin = band.getBoundingClientRect(), { scale, done } = latest.current;
+        const moved = box.width >= DRAG_START_PX || box.height >= DRAG_START_PX;
+        done({ band: band.dataset[bandKey]!, x: Math.max(0, (box.x - origin.left) / scale), y: Math.max(0, (box.y - origin.top) / scale),
+          size: moved ? { width: box.width / scale, height: box.height / scale } : null });
+      });
+    };
+    // Objects start their own drag from the pointer event, and select on the click that ends this press.
+    const quiet = (event: Event) => { if ((event as MouseEvent).button === 0) event.stopPropagation(); };
+    area.dataset.draw = "true";
+    area.addEventListener("pointerdown", quiet, true);
+    area.addEventListener("mousedown", press, true);
+    area.addEventListener("click", stop, true);
+    area.addEventListener("dblclick", stop, true);
+    return () => {
+      delete area.dataset.draw;
+      area.removeEventListener("pointerdown", quiet, true);
+      area.removeEventListener("mousedown", press, true);
+      area.removeEventListener("click", stop, true);
+      area.removeEventListener("dblclick", stop, true);
+    };
+  }, [area, active]);
 }
 
 /**

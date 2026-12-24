@@ -5,6 +5,24 @@ authoritative history; entries describe user-visible behavior.
 
 ## Unreleased
 
+- Let text go around images, boxes, charts and barcodes in native reports: square, top and bottom,
+  tight, through, in front or behind, with a side and distances. The outline has points to drag and
+  can follow the visible part of an image. Design, HTML and PDF use the same lines.
+- Tie an object to a text so that both move together, and use one wrapping for new objects.
+- Set text wrapping of React elements with one choice that writes the CSS as one change. `.yrf` objects
+  can go in front of or behind the others; the choices that do not apply give a reason.
+- Continue long text and field values on the next line in PDF. They used to run off the page. An
+  export says which text does not fit in its box.
+- Add tools beside the canvas in React, native reports and `.yrf`: select, text, move the canvas and
+  a color picker for the screen. Reports can also draw a box, line or image at the size you drag.
+- Add palettes under the right panel for color and swatches. A React swatch writes the CSS variable
+  itself, such as `var(--brand)`, so the object follows a later change of the variable.
+- Save the look of a report object as a named style in the report, and keep objects in the browser as
+  pieces for other reports.
+- Make one step to undo of a color choice and of a font name in native reports. Every movement in the
+  color picker and every letter used to be a step.
+- Save with Ctrl+S while the cursor is in a field of the React editor. The browser's own save dialog
+  opened instead.
 - Work on the canvas in the same way in React, native reports and `.yrf`. Resize one or several
   objects with one frame, draw a selection box, copy, paste and duplicate, select all, spread
   objects evenly, right-click for the actions that apply, and use one table of shortcuts.

@@ -34,8 +34,10 @@ import { en, id, evidenceText, type Key } from "./i18n";
 import { releaseHistory } from "./release-history";
 import { Icon } from "./ui/icons";
 import { TextField } from "./ui/fields";
+import { cssHex, rememberColor, resolveVariable, type ColorTarget, type Swatch } from "./ui/colors";
+import { colorPalettes, PaletteDock, ToolStrip, useColorTarget, useToolEscape, type Tool } from "./ui/palettes";
 import { IconButton, PanelResizer, PanelTabs, PropertyRow, Section, usePanels, usePanelWidth, useStoredChoice } from "./ui/panel";
-import DesignControls from "./features/react-studio/DesignControls";
+import DesignControls, { sharedStyle } from "./features/react-studio/DesignControls";
 import { ContextMenu, isSelectionClick, type MenuEntry } from "./ui/context-menu";
 import { canvasAction, isTyping, type CanvasAction } from "./ui/shortcuts";
 import { wheelZoom } from "./ui/canvas";
@@ -442,6 +444,10 @@ export default function App() {
   const editedText = useRef<string | null>(null);
   const [canvasMenu, setCanvasMenu] = useState<{ x: number; y: number } | null>(null);
   const [alignTo, setAlignTo] = useState<AlignTo>("selection");
+  /** Whether a flex, grid or absolute layout on the page places the selected objects. */
+  const [canvasPlace, setCanvasPlace] = useState<{ key: string; place: "" | "container" | "positioned" }>({ key: "", place: "" });
+  const [tool, setTool] = useState<Tool>("select");
+  useToolEscape(tool, setTool);
   const placementToken = useRef(0);
   const placementReply = useRef<{ token: number; resolve: (value: Placement | null) => void } | null>(null);
   const placementCheck = useRef<{ id: string; left: number; top: number; width?: number; height?: number }[] | null>(null);
@@ -584,6 +590,17 @@ export default function App() {
     for (let suffix = 2; used.has(next); suffix++) next = `${value}Copy${suffix}`;
     return next;
   };
+  /** Colour variables of the project. The value on `:root` counts; themes may override it. */
+  const variables = useMemo(() => {
+    const values = new Map<string, string>();
+    for (const token of report?.styleTokens ?? []) if (!values.has(token.name) || token.selector === ":root") values.set(token.name, token.value);
+    return values;
+  }, [report?.styleTokens]);
+  const resolveColor = (value: string) => resolveVariable(value, variables);
+  const swatches = useMemo<Swatch[]>(() => [...variables].flatMap(([name, value]) => {
+    const color = resolveVariable(value, variables);
+    return color && CSS.supports("color", color) ? [{ name, value: `var(${name})`, color }] : [];
+  }).slice(0, 80), [variables]);
   const duplicateCandidates = useMemo(() => selected ? identitiesOf(selected) : [], [selectedId, report?.analyzedAt]);
   const frameUrl = preview?.url ? new URL(route, preview.url) : null;
   if (frameUrl && previewRevision) frameUrl.searchParams.set("__view", String(previewRevision));
@@ -960,6 +977,15 @@ export default function App() {
         if ([deltaY, x, y].every(Number.isFinite)) canvasWheel.current.at = { x, y }, canvasWheel.current.turn({ deltaY });
         return;
       }
+      if (event.data?.type === "uiux:place-kind") {
+        const { key, place } = event.data;
+        if (typeof key === "string" && ["", "container", "positioned"].includes(place)) setCanvasPlace((current) => current.key === key && current.place === place ? current : { key, place });
+        return;
+      }
+      if (event.data?.type === "uiux:tool-select") {
+        setTool("select");
+        return;
+      }
       if (event.data?.type === "uiux:pan-by") {
         if (Number.isFinite(event.data.dx)) frame.current?.closest(".canvas-area")?.scrollBy({ left: -event.data.dx, behavior: "instant" });
         return;
@@ -1203,8 +1229,11 @@ export default function App() {
         if ((data?.type === "uiux:move" || data?.type === "uiux:resize") && !placing) cancelPlacement();
       }
     };
-    window.addEventListener("message", handler);
-    return () => window.removeEventListener("message", handler);
+    // A key pressed right after a click has to find the new selection, not the previous one.
+    const receive = (event: MessageEvent) => ["uiux:select", "uiux:marquee", "uiux:context"].includes(event.data?.type)
+      ? flushSync(() => handler(event)) : handler(event);
+    window.addEventListener("message", receive);
+    return () => window.removeEventListener("message", receive);
   }, [
     preview,
     report,
@@ -1222,7 +1251,7 @@ export default function App() {
   ]);
   useEffect(() => {
     sendMode();
-  }, [mode, preview, frameSrc, language, interacting]);
+  }, [mode, preview, frameSrc, language, interacting, tool]);
   // The whole-app preview can reach real services, so only a component opened in Design takes clicks.
   useEffect(() => setInteracting(false), [designTarget, activeTabId]);
   useEffect(() => {
@@ -1346,8 +1375,10 @@ export default function App() {
   useEffect(() => {
     if (screen !== "studio") return;
     const handler = (event: KeyboardEvent) => {
-      if (modal || isTyping(event.target)) return;
+      if (modal) return;
       const action = studioAction(event);
+      // A field applies what is being typed first, and then Save includes it.
+      if (isTyping(event.target) && action !== "save") return;
       if (!action || mode !== "design" && !["save", "undo", "redo"].includes(action)) return;
       // Text that someone selected on the page is copied by the browser.
       if (action === "copy" && !getSelection()?.isCollapsed) return;
@@ -1510,6 +1541,7 @@ export default function App() {
         {
           type: "uiux:mode",
           mode: interacting ? "interact" : "design",
+          tool,
         },
         new URL(preview.url).origin,
       );
@@ -1567,6 +1599,7 @@ export default function App() {
       scale: canvasScale,
       selections: items.map((item) => ({ ...canvasItem(item), name: item.tag, movable: isMovable(item) })),
       primary: primary ? canvasItem(primary) : null,
+      placeKey: selectedIds.join("|"),
       readyToken,
       scroll: readyToken === undefined ? undefined : [...(activeTabId && scrollPositions.current.get(activeTabId) || new Map<string, ScrollPosition>()).values()],
     });
@@ -3249,16 +3282,27 @@ export default function App() {
   const canStyle = canEdit && inspected.every((element) => element.operations.includes("style"));
   const canDelete = inspected.every((element) => element.operations.includes("remove"));
   const canText = canEdit && !!selected?.operations.includes("text");
+  const colorTargets: ColorTarget[] = inspected.length ? (["text", "fill", "border"] as const).map((id) => {
+    const { value, locked } = sharedStyle(inspected, pendingValues, COLOR_STYLES[id]);
+    return { id, value, disabled: !canStyle || locked };
+  }) : [];
+  const [colorTarget, setColorTarget] = useColorTarget(colorTargets);
+  const applyColor = (value: string) => { if (colorTarget && !colorTarget.disabled) commitEdit("style", { name: COLOR_STYLES[colorTarget.id], value }); };
+  const opacityStyle = inspected.length ? sharedStyle(inspected, pendingValues, "opacity") : { value: undefined, locked: true };
+  const opacity = opacityStyle.value === undefined || opacityStyle.value === null || Number.isFinite(Number(opacityStyle.value)) ? opacityStyle.value : null;
   function renderDesign(element: JsxElement) {
     return <>
       <DesignControls
         elements={inspected}
         pending={pendingValues}
+        resolve={(value) => cssHex(resolveColor(value))}
         disabled={!canStyle}
         busy={busy}
         tr={t}
         onStyle={(name, value) => commitEdit("style", { name, value })}
         onPreset={applyStylePreset}
+        place={canvasPlace.key === selectedIds.join("|") ? canvasPlace.place : ""}
+        onStyles={(styles) => { if (!busy && styles.length && inspected.length) styleObjects(inspected, styles); }}
         onNudge={(direction) => nudgeElement(element, direction, 1)}
         alignTo={alignTo}
         onAlignTo={setAlignTo}
@@ -3381,6 +3425,11 @@ export default function App() {
             </div>
             {inspectorTab === "design" ? renderDesign(selected) : inspectorTab === "props" ? renderProps(selected) : renderInfo(selected)}
           </div>}
+        {inspectorTab === "design" && <PaletteDock word={t} palettes={colorPalettes({
+          word: t, targets: colorTargets, target: colorTarget, onTarget: setColorTarget, onColor: applyColor,
+          swatches, swatchHint: t("swatchToken"), resolve: resolveColor,
+          opacity: { value: opacity === null ? null : Number(opacity ?? 1), disabled: !canStyle || opacityStyle.locked, onChange: (value) => commitEdit("style", { name: "opacity", value }) },
+        })} />}
       </aside>
     );
   }
@@ -4064,6 +4113,8 @@ export default function App() {
                   </div>
                 ))}
               </div>
+              {mode === "design" && preview && !interacting && <ToolStrip word={t} tools={["select", "text", "hand"]} value={tool} onChange={setTool}
+                onColor={(color) => { rememberColor(color); applyColor(color); }} />}
               <div className="canvas-toolbar">
                 <div className="route-control">
                   <select
@@ -4915,3 +4966,5 @@ export default function App() {
     </div>
   );
 }
+
+const COLOR_STYLES = { text: "color", fill: "backgroundColor", border: "borderColor" } as const;

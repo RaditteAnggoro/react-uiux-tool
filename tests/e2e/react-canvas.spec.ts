@@ -259,8 +259,10 @@ test("right click selects and offers the same actions as the keyboard", async ({
 
   // The menu closes on a press in the canvas and on Escape.
   await frame.locator(".second").click({ button: "right" });
+  await expect(menu).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
+  await expect(page.locator(".ui-object-name")).toHaveText("p");
   await openTab(page, "left", "Layers");
   await page.getByRole("treeitem", { selected: true }).click({ button: "right" });
   await expect(menu).toBeVisible();

@@ -2,8 +2,8 @@ import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Icon } from "./icons";
 import "./ui.css";
 
-const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
-const write = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* Preferences are best-effort. */ } };
+export const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
+export const write = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* Preferences are best-effort. */ } };
 
 /** A choice that survives a reload, limited to the values that still exist. */
 export function useStoredChoice<T extends string>(key: string, values: readonly T[], initial: T) {

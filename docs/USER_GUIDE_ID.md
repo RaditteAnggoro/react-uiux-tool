@@ -412,10 +412,66 @@ Studio Laporan.
 | Pas halaman, 100% | Shift+1, Shift+0 | Shift+1, Shift+0 | Shift+1, Shift+0 |
 | Menu objek | Klik kanan | Klik kanan | Klik kanan |
 | Sembunyikan atau tampilkan panel samping | Tab, setelah klik di canvas | Tab, setelah klik di canvas | Tab, setelah klik di canvas |
+| Kembali ke alat Pilih | Esc | Esc | Esc |
+| Pindahkan tab palette | Alt+Kiri/Kanan | Alt+Kiri/Kanan | Alt+Kiri/Kanan |
 | Ubah kolom angka | Panah atas/bawah: 1; dengan Shift: 10 | Panah atas/bawah: 1; dengan Shift: 10 | Panah atas/bawah: 1; dengan Shift: 10 |
 | Terapkan atau kembalikan isian | Enter atau pindah dari kolom; Esc mengembalikan | Enter atau pindah dari kolom; Esc mengembalikan | Enter atau pindah dari kolom; Esc mengembalikan |
 | Cari di Kode | Ctrl+F; Enter dan Shift+Enter berpindah hasil | – | – |
 | Batalkan geseran | Esc | Esc | Esc |
+
+### Alat dan palette
+
+**Alat** ada di sebelah kiri canvas. Alat gambar dipakai sekali, lalu kembali ke **Pilih**.
+
+| Alat | Editor React | Report native | Report `.yrf` |
+| --- | --- | --- | --- |
+| Pilih | Ya | Ya | Ya |
+| Teks | Klik teks biasa untuk mengeditnya | Klik atau tarik untuk menambah teks | Klik atau tarik untuk menambah label |
+| Kotak, garis, gambar | – | Tarik untuk menentukan ukuran, atau klik untuk ukuran biasa | Tarik untuk menentukan ukuran, atau klik untuk ukuran biasa |
+| Geser canvas | Tarik | Tarik | Tarik |
+| Ambil warna dari layar | Jika browser mendukung | Jika browser mendukung | Jika browser mendukung |
+
+**Palette** ada di bagian bawah panel kanan. Klik tab untuk membuka atau melipatnya, dan tarik tab
+untuk mengubah urutannya. Browser mengingat keduanya.
+
+- **Warna** mengubah teks, isi, atau garis semua objek terpilih, lewat pemilih warna, HEX, RGB, atau
+  warna terakhir. Objek React juga punya **Opasitas**. Satu pilihan adalah satu langkah Undo.
+- **Swatch** menampilkan warna yang sudah dipakai. Di React isinya variabel CSS milik project, dan
+  objek menyimpan rujukannya, misalnya `var(--brand)`. Di report native isinya warna report dan warna
+  yang kamu simpan dengan **Simpan warna ini**; di file `.yrf`, warna yang dipakai di file itu. Objek
+  report mendapat salinan warnanya.
+- **Gaya** (report native) menyimpan tampilan sebuah objek dengan nama, lalu menerapkannya ke objek
+  lain. Gaya disimpan di dalam file report.
+
+Di report native, **Tambah → Potongan pakai ulang** menyimpan objek terpilih untuk dipakai di report mana
+pun. Isinya hanya ada di browser ini.
+
+### Teks di sekitar objek
+
+Pilih gambar, kotak, chart, atau barcode, lalu buka **Teks di sekitar objek** di panel kanan.
+
+| Posisi teks | Report native | Editor React | Report `.yrf` |
+| --- | --- | --- | --- |
+| Di depan / di belakang teks | Ya | Ya | Ya, lewat urutan gambar |
+| Kotak, Atas dan bawah | Ya | Ya, kecuali di layout flex, grid, atau absolute | – |
+| Rapat | Ya | Untuk gambar | – |
+| Tembus | Ya | – | – |
+| Sebaris dengan teks | – | Ya | – |
+
+Di report native kamu juga bisa memilih:
+
+- **Teks di**: kedua sisi, satu sisi, atau sisi yang lebih luas.
+- **Jarak ke teks**, dalam milimeter.
+- **Edit kontur** (Rapat dan Tembus): tarik titiknya atau tekan **+** untuk menambah. Dengan keyboard, panah
+  menggeser titik, dengan Shift langkahnya lebih besar, dan Delete menghapusnya. **Ikuti gambar** membuat kontur
+  dari bagian gambar transparan yang terlihat.
+- **Bergerak bersama**: objek mengikuti teks di bagian yang sama saat teks itu dipindah.
+- **Pakai untuk objek baru**: gambar, kotak, dan barcode baru memakai posisi teks ini di browser ini.
+
+Teks di Desain, pratinjau, HTML, dan PDF turun baris di kata yang sama. Jika teks tidak lagi muat di kotaknya,
+Desain menandainya dan ekspor memberi peringatan; tinggikan kotaknya atau kecilkan objeknya.
+
+Di React, satu pilihan menulis beberapa properti CSS dan menjadi satu langkah undo.
 
 Tombol ini berlaku di seluruh aplikasi:
 
@@ -424,7 +480,7 @@ Tombol ini berlaku di seluruh aplikasi:
 - **Tombol panah** mengubah lebar panel saat pemisahnya terfokus dan menelusuri tree source.
 
 Saat kamu mengetik di kolom teks, tombol ini berlaku untuk kolom itu dan tidak mengubah canvas.
-Ctrl+S tetap menyimpan report. Tombol pindah dan tambah tersedia sebagai alternatif drag-and-drop.
+Ctrl+S tetap menyimpan, termasuk nilai yang sedang diketik. Tombol pindah dan tambah tersedia sebagai alternatif drag-and-drop.
 Di Mac, Safari dan Chrome juga memakai Command+[ dan Command+] untuk riwayat halaman. Studio
 mengambil alih keduanya saat canvas aktif, tetapi ini belum diperiksa di Safari.
 

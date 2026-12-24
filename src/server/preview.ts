@@ -609,12 +609,12 @@ export function bridgeSource(parentOrigin: string): string {
       show(selected);showMany();
     };
     // Holding Space moves the page under the pointer.
-    let panHeld=false,pan=null;
+    let panHeld=false,pan=null,tool='select';
     const panStyle=document.createElement('style');
     const holdPan = held => {
-      panHeld=held;if(!held&&pan)pan=null;
-      panStyle.textContent='*{cursor:'+(pan?'grabbing':'grab')+'!important}';
-      if(panHeld)document.head.append(panStyle);else panStyle.remove();
+      panHeld=held||tool==='hand';if(!held&&pan)pan=null;
+      panStyle.textContent='*{cursor:'+(pan?'grabbing':panHeld?'grab':'text')+'!important}';
+      if(panHeld||tool==='text')document.head.append(panStyle);else panStyle.remove();
     };
     const isMac=/Mac|iPhone|iPad/.test(navigator.platform);
     const openMenu = (x,y) => {
@@ -654,16 +654,22 @@ export function bridgeSource(parentOrigin: string): string {
         }
         const target=event.target.closest?.('[data-uiux-id]');
         if(!target&&event.pointerType==='touch')return;
+        if(tool==='text'){if(target)choose(target);return;}
         try {event.target.setPointerCapture?.(event.pointerId);} catch {}
         if(target&&!isBackground(target,event)) beginDrag(event,target); else startMarquee(event,target);
       }
-      if(event.type==='dblclick'){
+      if(event.type==='click'&&tool==='text'){
+        const target=elementAt(event.clientX,event.clientY)?.closest('[data-uiux-id]');
+        if(target)parent.postMessage({type:'uiux:edit-text',...sourcePosition(target)},parentOrigin);
+      }
+      if(event.type==='dblclick'&&tool!=='text'){
         const target=elementAt(event.clientX,event.clientY)?.closest('[data-uiux-id]');
         if(target&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey)parent.postMessage({type:'uiux:edit-text',...sourcePosition(target)},parentOrigin);
       }
       if(event.type==='keydown'&&event.key===' '&&!event.repeat)holdPan(true);
       if(event.type==='keydown'&&event.key==='Escape'){
         if(dragState||marquee)cancelGesture();
+        else if(tool!=='select')parent.postMessage({type:'uiux:tool-select'},parentOrigin);
         else choose(selected?.parentElement?.closest('[data-uiux-id]'));
       }
     };
@@ -803,7 +809,7 @@ export function bridgeSource(parentOrigin: string): string {
     },true);
     window.addEventListener('message',event=>{
       if(event.origin!==parentOrigin||event.source!==parent)return;
-      if(event.data?.type==='uiux:mode'){const next=event.data.mode==='interact'?'interact':'design';if(next!==mode){cancelGesture();closeText(true);holdPan(false);}mode=next;show(selected);showMany();showHover(null);updateCursors();}
+      if(event.data?.type==='uiux:mode'){const next=event.data.mode==='interact'?'interact':'design',nextTool=next==='design'&&['text','hand'].includes(event.data.tool)?event.data.tool:'select';if(next!==mode||nextTool!==tool){cancelGesture();closeText(true);tool=nextTool;holdPan(false);}mode=next;show(selected);showMany();showHover(null);updateCursors();}
       // Browsers keep a drag out of an isolated frame, so Studio reports where the pointer is.
       if(mode==='design'&&event.data?.type==='uiux:pick-at'){
         const x=Number(event.data.x),y=Number(event.data.y),el=elementAt(x,y)?.closest('[data-uiux-id]');
@@ -843,6 +849,10 @@ export function bridgeSource(parentOrigin: string): string {
         const scale=Number(event.data.scale);canvasScale=scale>0?scale:1;
         show(selected);showMany();
         movablePositions=(Array.isArray(event.data.selections)?event.data.selections:[]).filter(Boolean);updateCursors();
+        if(typeof event.data.placeKey==='string'){
+          const places=selectedMany.map(el=>{const host=hostOf(el);return host.parentElement&&/flex|grid/.test(getComputedStyle(host.parentElement).display)?'container':/absolute|fixed/.test(getComputedStyle(host).position)?'positioned':'';});
+          parent.postMessage({type:'uiux:place-kind',key:event.data.placeKey,place:places.find(Boolean)||''},parentOrigin);
+        }
         if(Array.isArray(event.data.scroll))restoreScroll(event.data.scroll);
         if(Number.isSafeInteger(event.data.readyToken))parent.postMessage({type:'uiux:selection-applied',token:event.data.readyToken},parentOrigin);
       }
