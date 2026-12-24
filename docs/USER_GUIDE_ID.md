@@ -443,6 +443,8 @@ untuk mengubah urutannya. Browser mengingat keduanya.
 - **Gaya** (report native) menyimpan tampilan sebuah objek dengan nama, lalu menerapkannya ke objek
   lain. Gaya disimpan di dalam file report.
 
+![Palette Swatch dengan variabel warna sebuah project React](screenshots/color-swatches.png)
+
 Di report native, **Tambah → Potongan pakai ulang** menyimpan objek terpilih untuk dipakai di report mana
 pun. Isinya hanya ada di browser ini.
 
@@ -457,6 +459,8 @@ Pilih gambar, kotak, chart, atau barcode, lalu buka **Teks di sekitar objek** di
 | Rapat | Ya | Untuk gambar | – |
 | Tembus | Ya | – | – |
 | Sebaris dengan teks | – | Ya | – |
+
+![Teks artikel yang mengikuti garis luar gambar balon](screenshots/report-text-wrap.png)
 
 Di report native kamu juga bisa memilih:
 

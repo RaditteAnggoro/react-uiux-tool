@@ -435,6 +435,8 @@ tab to change the order. The browser remembers both.
 - **Styles** (native reports) saves the look of an object under a name and applies it to others.
   The style is stored in the report file.
 
+![Swatches palette with the color variables of a React project](screenshots/color-swatches.png)
+
 In a native report, **Add → Reusable pieces** keeps selected objects for use in any report. They are
 stored in this browser only.
 
@@ -449,6 +451,8 @@ Select an image, box, chart or barcode and open **Text around object** in the ri
 | Tight | Yes | For an image | – |
 | Through | Yes | – | – |
 | In line with text | – | Yes | – |
+
+![Article text that follows the outline of a balloon](screenshots/report-text-wrap.png)
 
 In a native report you can also choose:
 

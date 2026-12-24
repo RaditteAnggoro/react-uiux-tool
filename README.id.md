@@ -1,294 +1,245 @@
 # React UI/UX Tool
 
-Visual studio React yang berjalan lokal: analisis JSX/TSX asli, preview aplikasi yang
-didukung, dan edit visual tervalidasi yang disimpan ke source untuk direview melalui Git.
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](package.json)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.12-339933?logo=node.js&logoColor=white)](package.json)
+[![Lisensi: MIT](https://img.shields.io/badge/Lisensi-MIT-blue.svg)](LICENSE)
+[![Local first](https://img.shields.io/badge/local--first-tanpa%20akun%20cloud-6C5CE7)](#keamanan-dan-privasi)
 
-[English](README.md) · [Panduan Bahasa Indonesia](docs/USER_GUIDE_ID.md) ·
-[English user guide](docs/USER_GUIDE_EN.md) · [Compatibility](COMPATIBILITY_MATRIX.md) ·
-[Batasan](KNOWN_LIMITATIONS.md) · [Benchmark](BENCHMARKS.md) ·
-[Lisensi](LICENSE) · [Lisensi pihak ketiga](THIRD_PARTY_NOTICES.md) ·
-[Changelog](CHANGELOG.md) · [Inspirasi & kredit](INSPIRATION.md) ·
-[GitHub](https://github.com/RaditteAnggoro/react-uiux-tool)
+Editor visual untuk tampilan React dan laporan siap cetak yang berjalan di komputermu sendiri. Klik,
+geser, dan ketik langsung di halaman; hasilnya disimpan ke JSX/TSX atau file laporan biasa, siap
+direview lewat Git.
 
-Versi **0.1.0**, disiapkan untuk pengujian lokal. Paket belum dipublikasikan ke npm.
-Source project tetap berupa React
-biasa dan dapat diedit lewat VS Code.
+[English](README.md) · [Panduan pengguna](docs/USER_GUIDE_ID.md) ·
+[Kompatibilitas](COMPATIBILITY_MATRIX.md) · [Batasan](KNOWN_LIMITATIONS.md) ·
+[Changelog](CHANGELOG.md)
 
-![Studio lokal dengan Canvas demo dan Inspector](docs/screenshots/canvas-inspector.png)
+![Editor React dengan project demo, tombol terpilih, dan propertinya](docs/screenshots/canvas-inspector.png)
 
-## Report Studio: membuat dan mengubah laporan
-
-**Report Studio adalah workspace tersendiri di Home** untuk membuat laporan atau
-membuka folder laporan yang sudah ada. Semua pekerjaan berlangsung lokal pada file yang
-kamu pilih. Dalam bahasa Indonesia, namanya di aplikasi adalah **Studio Laporan**. Nama
-tombol di bawah mengikuti mode Indonesia, sedangkan gambarnya memakai mode Inggris.
-
-![Launcher Report Studio: buka laporan yang ada atau buat baru](docs/screenshots/report-start.png)
-
-![Kanvas desain dan properti Report Studio](docs/screenshots/report-studio.png)
-
-```mermaid
-flowchart LR
-  Home[Home: Studio Laporan] --> Start[Buka laporan yang ada atau Buat laporan baru]
-  Start --> Folder[Pilih folder laporan]
-  Folder --> Open[Pilih laporan dari daftar]
-  Folder --> New[Buat dari template]
-  Open --> Design[Desain: pilih, drag dan resize]
-  New --> Design
-  Design --> Palette[Tambah objek, lalu ubah di panel kanan]
-  Palette --> Save[Simpan ke file asli]
-  Save --> Check[Pratinjau dan periksa hasil]
-```
-
-**Peta workspace** (ilustrasi):
-
-```text
-┌─────────────────┬──────────────────────────┬────────────────────┐
-│ Layer · Tambah  │ Desain · Kode · Pratinjau│ Objek terpilih     │
-│ File · Data     │                          │ Transform, isi     │
-│ Text / Field    │     Halaman laporan      │ Teks, tampilan     │
-│ Box / Line      │     pilih dan drag       │ Tata letak         │
-└─────────────────┴──────────────────────────┴────────────────────┘
-```
-
-**Coba dalam enam langkah:**
-
-1. Pilih **Studio Laporan** di Home, lalu **Buka laporan yang ada** atau **Buat laporan baru**.
-2. **Buka laporan yang ada** membuka dialog folder. Setelah memilih folder, buka
-   laporan dari daftar. Pada **Buat laporan baru**, gunakan **Pilih folder laporan**
-   di sidebar untuk mengubah folder tujuan, lalu pilih template. Lokasi awalnya
-   adalah folder terakhir atau `Documents/React UIUX Reports`.
-3. Di **Desain**, pilih objek. Gunakan **Tambah** di kiri untuk menambah objek lewat klik
-   atau drag-and-drop, dan panel kanan untuk mengubah nilai dan ukuran yang didukung.
-4. Gunakan **Kode** untuk melihat atau mengedit source yang didukung, dan **Pratinjau**
-   untuk memeriksa hasil native dengan data contoh. Simpan sebelum keluar.
-5. Untuk laporan native, pilih **Simpan** dan bila perlu ekspor PDF, HTML, CSV, XLSX,
-   atau DOCX. Untuk `.yrf`, **Simpan** memperbarui file asli yang dibuka setelah cek
-   konflik hash dan **tanpa backup**. **Simpan salinan** di Kode menulis file `.edited`
-   yang terpisah.
-6. Gunakan perataan di kanan dan tab **Layer** di kiri. Objek dikelompokkan per band dengan
-   objek teratas di urutan pertama, jadi objek yang tertutup di canvas tetap bisa dipilih.
-
-| Format | Yang bisa dilakukan | Yang perlu diperiksa |
+| Editor | Yang dibuka | Disimpan ke |
 | --- | --- | --- |
-| Native `.report.json` | Mulai dari 15 template atau desain tersimpan. Edit teks, field, tabel, chart, gambar, Code 128 dan QR, kelompokkan dan kunci objek, tautkan laporan lain, lalu preview dan ekspor. | Setiap format ekspor memiliki batas berbeda; periksa warning, baris, dan total. |
-| WaiReport `.yrf` (eksperimental) | Buka file existing dengan seluruh halaman terlihat. Geser, ratakan, dan edit banyak objek yang didukung, dengan Undo/Redo, lalu simpan ke file asli atau sebagai salinan. | Simpan ke file asli tidak membuat backup; objek scripted/unsupported dilindungi. Desain bersifat perkiraan dan belum dibandingkan dengan hasil WaiReport. Periksa di sana sebelum dipakai untuk bisnis. |
-| CSV, TSV, XLSX, PDF sebagai input | Petakan kolom menjadi data contoh. Sisipkan halaman PDF sebagai gambar, atau ambil teks sederhana sebagai objek yang bisa diedit (eksperimental). | Data contoh tersimpan di tab browser. Ekstraksi teks tidak memakai OCR. |
-| PDF, HTML, CSV, XLSX, DOCX sebagai output | Ekspor laporan native ke format ini. | Ini file output, bukan format desain yang otomatis dapat diedit kembali; hasil tiap format berbeda. |
+| [Editor React](#editor-react) | Project React yang sudah ada, atau project baru dari template | JSX/TSX milik project |
+| [Studio Laporan](#studio-laporan) | `.report.json`, atau salah satu dari 15 template | `.report.json`, dengan ekspor ke PDF, HTML, CSV, XLSX, dan DOCX |
+| [Editor `.yrf`](#file-yrf-waireport-eksperimental) (eksperimental) | File `.yrf` WaiReport yang sudah ada | File `.yrf` yang sama, atau salinannya |
 
-Baca [panduan Report Studio langkah demi langkah](docs/USER_GUIDE_ID.md#14-report-studio-membuat-dan-mengubah-laporan),
-[kemampuan format](docs/REPORT_STUDIO_FILE_FORMATS.md), [batasan yang diketahui](KNOWN_LIMITATIONS.md),
-serta [checklist rilis dan pemulihan](docs/REPORT_STUDIO_RELEASE_CHECKLIST.md).
+Versi **0.1.0**, untuk pengujian lokal. Paketnya belum ada di npm.
 
-## Yang dapat dilakukan
+Nama tombol di halaman ini mengikuti mode Bahasa Indonesia, sedangkan gambarnya memakai mode Inggris.
 
-Saat ini ada dua workspace: editor project React yang dijelaskan di sini dan
-[Report Studio](#report-studio-membuat-dan-mengubah-laporan).
+## Mulai cepat
 
-**Yang terlihat di canvas sama dengan yang disimpan.** Menggeser, memindahkan dengan
-panah, atau meratakan objek menerapkan margin asli pada halaman yang terbuka, mengukur
-hasilnya, lalu menyimpan nilai itu. Component yang mengabaikan posisinya kembali ke
-tempat semula disertai peringatan.
-
-- Membuka project React tanpa menjalankannya, lalu menjelaskan hasil pemeriksaan.
-- Menampilkan screen nyata dan component reusable setelah satu klik **Mulai preview lokal**.
-- Merender Desktop pada lebar 1280 px lalu menskalakannya agar pas. Lebar tablet, mobile,
-  dan panel tersedia, dan zoom tidak mengubah layout.
-- Membuka hingga tiga tab halaman/component. Pindah tab mempertahankan draft, pilihan,
-  inspector, zoom, dan posisi scroll.
-- Memilih kontrol gabungan sebagai satu objek (`Form.Field`, date/range). Cmd/Ctrl+klik,
-  Shift+klik, atau kotak seleksi memilih beberapa objek, dan hingga 100 objek pindah dalam
-  satu langkah.
-- Menambah, menyalin, memindahkan, meratakan, mengubah, dan menghapus objek yang didukung.
-- Menerapkan gaya siap pakai (Judul, Teks isi, Redup, Aksen, Kartu, Bahaya) dari
-  pilihan **Preset** di panel kanan ke objek terpilih. Gaya masuk ke draft seperti edit lain.
-- Mengumpulkan perubahan dalam draft dengan Undo/Redo dan pemulihan, lalu menyimpannya ke
-  JSX/TSX biasa. Edit dari luar pada baris terpisah dipertahankan; yang bertumpuk
-  ditampilkan sebagai konflik.
-- Mencoba keadaan component lewat Board: props literal, args Storybook, dan provider lokal.
-- Menaruh menu bisnis di **File** dan hanya menawarkan component visual reusable di
-  **Tambah**.
-- Berjalan lokal tanpa login cloud atau push Git otomatis.
-
-```mermaid
-flowchart LR
-  A[Buka project] --> B[Baca hasil pemeriksaan]
-  B --> C[Mulai preview lokal]
-  C --> D[Pilih atau tambah objek]
-  D --> E[Ubah, pindah, ratakan, atau hapus]
-  E --> F[Source diperiksa dan disimpan]
-  F --> G[Review dan test dengan Git]
-```
-
-## Menjalankan di lokal
-
-Disarankan Node.js 24; minimum package `>=22.12.0`. Siapkan terminal dan browser desktop
-terbaru. Tidak perlu Docker, Electron, database, akun cloud, atau API berbayar.
-
-CI berjalan di Linux, Windows, dan macOS: tes unit dan build pada Node 22 dan 24, serta
-alur browser Chromium pada Node 24. Pemakaian manual tercatat di macOS dan Windows.
-Browser lain dan ChromeOS belum tercakup.
+Kamu butuh Node.js `>=22.12.0` (disarankan 24) dan browser desktop terbaru. Tidak perlu Docker,
+database, akun cloud, atau API berbayar.
 
 ```bash
-cd /path/ke/react-uiux-tool
+git clone https://github.com/RaditteAnggoro/react-uiux-tool.git
+cd react-uiux-tool
 npm install
 npm run build
 npm start
 ```
 
-Buka alamat `http://127.0.0.1:<port>` yang muncul di terminal. Hentikan dengan
-**Ctrl+C**; menutup tab browser tidak menghentikan service Node. Untuk development,
-gunakan `npm run dev`.
+Buka alamat `http://127.0.0.1:<port>` yang muncul di terminal. Hentikan dengan **Ctrl+C**; menutup
+tab browser tidak menghentikannya.
 
-Simpan folder ini di luar lokasi yang disinkronkan ke cloud seperti iCloud Drive. Di macOS,
-iCloud bisa memindahkan file `node_modules` dan `.git` dari disk, sehingga build dan perintah
-Git gagal.
+Simpan folder ini di luar lokasi yang disinkronkan ke cloud seperti iCloud Drive. Di macOS, iCloud
+bisa memindahkan file `node_modules` dan `.git` dari disk, sehingga build dan perintah Git gagal.
+
+![Home dengan pilihan project baru, buka project, dan Studio Laporan](docs/screenshots/home.png)
+
+Untuk mencoba tanpa project sendiri, pilih **Buka Project yang Sudah Ada** lalu buka `fixtures/demo`.
+
+<details>
+<summary>Pilihan command line</summary>
 
 ```bash
-# Analisis read-only, tidak menjalankan aplikasi target
+# Pemeriksaan project yang hanya membaca; aplikasinya tidak dijalankan
 node dist/cli.js analyze ./fixtures/demo --json
-# Buka project tertentu
+# Buka project
 node dist/cli.js open /absolute/path/ke/project-react
 # Buka wizard pembuatan project
 node dist/cli.js new
-# Pilih port dan tampilkan URL tanpa membuka browser
+# Pilih port dan tampilkan alamat tanpa membuka browser
 node dist/cli.js --port 4173 --no-open
 node dist/cli.js --help
 ```
 
-## Uji alur edit pertama
+</details>
 
-1. Pilih Bahasa Indonesia atau English, lalu buka project React existing tepercaya.
-2. Periksa hasil pemeriksaan project dan mulai preview lokal secara eksplisit.
-3. Pilih elemen tetap di Design. Ubah teks, ukuran, atau warnanya di kanan lalu tekan
-   Enter. Perubahan masuk ke draft; file source belum berubah sampai kamu memilih **Simpan**.
-4. Pilih container di canvas atau **Layer**, lalu tambahkan component reusable atau elemen
-   visual dasar dari **Tambah**. Kamu juga dapat menariknya langsung ke gambar.
-5. Drag objek terpilih, gunakan ikon perataan, atau tekan panah untuk 1 px
-   (Command/Ctrl+panah untuk 8 px). Delete/Backspace menghapus objek. Command/Ctrl+Z
-   membatalkan perubahan draft; tambahkan Shift, atau tekan Command/Ctrl+Y, untuk mengulangi.
-6. Canvas mengikuti draft. Pilih **Simpan** untuk menulis source, atau
-   **⋯ → Buang draft** untuk membatalkan. Pada project nyata, review hasil file
-   melalui Git sebelum push.
+## Cara kerja yang sama di semua editor
 
-## Membuat dan membuka project
+Susunan ketiga editor sama: **Layer**, **Tambah**, dan **File** di kiri, alat di samping canvas,
+properti dan palette di kanan.
 
-**Buat Project Baru** membuat aplikasi TypeScript Vite React atau Next.js App Router di
-folder kosong yang dipilih. Template: Blank, Business Dashboard, Data Entry/Form, dan
-Operations Console. Styling: plain CSS, CSS Modules, atau Tailwind v4. Review daftar
-file/dependency terlebih dahulu. Pembuatan hanya menulis file; jalankan `npm install`
-dan `npm run dev` sendiri ketika siap.
+| Aksi | Caranya |
+| --- | --- |
+| Pilih beberapa objek | Shift+klik, Ctrl/Command+klik, atau tarik kotak seleksi |
+| Geser dan ubah ukuran | Drag; garis bantu muncul di dekat objek lain. Tahan Alt untuk drag tanpa menempel |
+| Edit teks di halaman | Klik dua kali |
+| Salin, tempel, duplikat, hapus, ubah urutan | Menu klik kanan atau shortcut yang umum |
+| Batalkan dan simpan | Ctrl/Command+Z dan Ctrl/Command+S |
+| Geser canvas dan zoom | Tahan Spasi lalu drag; Ctrl/Command+scroll |
+| Ubah warna | Palette **Warna** dan **Swatch**, atau pipet warna jika browser mendukung |
 
-**Buka Project yang Sudah Ada**: gunakan folder picker jika tersedia atau masukkan
-absolute path. Analisis awal bersifat read-only dan menunjukkan framework/route,
-component, source element, props, behavior, styling, editability, Git state, cakupan
-scan, dan warning. Analisis tidak mengeksekusi kode aplikasi.
+[Daftar shortcut lengkap](docs/USER_GUIDE_ID.md#11-shortcut-dan-aksesibilitas) dan
+[perbedaan tiap editor](docs/USER_GUIDE_ID.md#alat-dan-palette) ada di panduan.
 
-Klik **Mulai preview lokal** adalah satu-satunya persetujuan; tidak ada modal kedua.
+![Dua kartu terpilih dengan menu klik kanan terbuka](docs/screenshots/canvas-actions.png)
 
-Preview yang disetujui memakai mesin Vite internal untuk project React dengan
-`index.html`. Penanda source hanya di memori, tidak mengubah file project. Script dan
-dynamic config Vite/PostCSS project tidak dijalankan, sehingga **style Tailwind dan
-PostCSS tidak tampil di canvas**; ada pemberitahuan untuk itu. Periksa style tersebut
-lewat dev server project sendiri. Alias umum dari
-tsconfig/jsconfig dan alias literal Vite/Webpack dibaca secara statis. Saat component
-hasil pemeriksaan dipilih, tampilan Design terpisah dibuka dan provider
-context lokal yang dipakai langsung melalui hook dicari otomatis. Alias dinamis,
-plugin, setup runtime bertingkat, asset, atau environment khusus tetap mungkin
-memerlukan setup manual.
-Next.js App/Pages dapat dianalisis statis. **Mulai runtime Next.js** menjalankan
-server dev lokal setelah dependensi tersedia. Runtime memuat source tersimpan, jadi draft
-tampil di sana setelah Simpan. Gunakan path konkret untuk rute dinamis; source rute bisa
-ditampilkan di samping halaman.
-Baca [matrix](COMPATIBILITY_MATRIX.md).
+## Editor React
 
-## Batasan edit
+```mermaid
+flowchart LR
+  A[Buka project] --> B[Baca hasil pemeriksaan]
+  B --> C[Mulai preview lokal]
+  C --> D[Edit di canvas]
+  D --> E[Simpan ke JSX/TSX]
+  E --> F[Review lewat Git]
+```
 
-- Edit text/props/class/inline style tetap menghasilkan perubahan source kecil.
-  Penambahan elemen dasar dapat mengisi nilai yang diperiksa dan mereferensikan
-  function event yang sudah ada dalam scope; tool tidak membuat business logic baru.
-  Hook dan logic lain tetap dimiliki source code.
-- Tambah/pindah/ratakan/hapus hanya untuk struktur tetap yang lolos pemeriksaan.
-  Ada alternatif tombol untuk keyboard. JSX berulang atau tidak jelas
-  dikunci dengan alasan yang jelas. JSX bersyarat menerima perubahan teks dan properti sederhana.
-- **Tambah** hanya menampilkan component visual reusable; business view, page,
-  screen, dan route tetap berada di **File**. Drag ke container yang valid menambahkan
-  JSX dan import otomatis. Bagian JSX terpilih dapat disalin sambil
-  mengganti nilai literal `id`, `name`, `fromName`, `toName`, atau `*Id`.
-- Panel kanan membaca kontrak aman dari TypeScript props dan default destructuring
-  JavaScript. Literal string/number/boolean dapat ditambah, nilai union menjadi
-  pilihan, dan callback event dapat dihubungkan ke function yang sudah ada dalam
-  scope. Method React dan logic handler baru tetap dikelola source.
-- Edit visual yang didukung masuk ke draft; **Perubahan** menampilkan objek yang berubah
-  dan mengikuti Undo/Redo. **Simpan** menulis draft setelah memeriksa hash dan path;
-  **Save & Build** juga menjalankan build project. Review hasilnya melalui Git sebelum
-  push; tool tidak melakukan commit atau push otomatis.
-- Custom property CSS yang dideklarasikan satu kali di `:root` teratas dapat diubah lewat
-  **Info → Design token global**. Ini pengecualian dari draft: nilainya ditulis saat kamu
+- **Diperiksa dulu.** Membuka project hanya membaca isinya.
+  [Hasil pemeriksaan](docs/screenshots/analysis.png) menampilkan framework, route, component, dan apa
+  yang bisa diedit. Aplikasinya baru berjalan setelah kamu klik **Mulai preview lokal**.
+- **Bekerja di draft.** Perubahan tetap di draft, dengan Undo/Redo dan pemulihan, sampai kamu pilih
+  **Simpan**. Edit dari luar di baris terpisah dipertahankan; yang bertumpuk ditampilkan sebagai
+  konflik.
+- **Yang terlihat itu yang disimpan.** Menggeser atau meratakan objek menerapkan margin asli di
+  halaman yang terbuka. Component yang mengabaikan posisinya kembali ke tempat semula disertai
+  peringatan.
+- **Tambah objek.** **Tambah** berisi elemen dasar dan component reusable dari project-mu.
+- **Pakai warna project.** **Swatch** menampilkan variabel CSS project, dan objek menyimpan
+  referensinya, misalnya `var(--brand)`.
+- **Buka beberapa tampilan.** Hingga tiga halaman atau component terbuka di tab, dengan lebar
+  desktop, tablet, atau mobile. Board menampilkan component dalam beberapa keadaan.
+- **Mulai project baru.** **Buat Project Baru** menulis aplikasi TypeScript Vite React atau Next.js
+  App Router: Blank, Business Dashboard, Data Entry/Form, atau Operations Console, dengan plain CSS,
+  CSS Modules, atau Tailwind v4. `npm install` kamu jalankan sendiri.
+
+| Tambah component | Pakai warna project |
+| --- | --- |
+| ![Panel Tambah dengan elemen dasar dan component project](docs/screenshots/component-palette.png) | ![Palette Swatch dengan variabel warna project](docs/screenshots/color-swatches.png) |
+
+**Perlu diketahui**
+
+- Style Tailwind dan PostCSS tidak tampil di canvas, karena preview tidak menjalankan konfigurasi
+  Vite dan PostCSS milik project. Ada pemberitahuan untuk itu.
+- Canvas visual bekerja untuk project Vite dan React sejenis yang punya `index.html`. Project Next.js
+  bisa diperiksa, dan **Mulai runtime Next.js** menampilkan source yang sudah disimpan.
+- JSX yang berulang atau dibuat oleh kode dikunci, disertai alasannya. Hook dan logic event tetap di
+  kode.
+- Untuk membuka menu atau pindah tab di dalam sebuah layar, buka layarnya dari **File** lalu aktifkan
+  **Interaksi** di atas canvas.
+- **Info → Design token global** adalah satu-satunya edit di luar draft: nilainya ditulis saat kamu
   menerapkan diff yang sudah direview.
-- Aktifkan **Interaksi** di atas canvas untuk membuka menu atau pindah tab di aplikasimu,
-  lalu edit yang tampil. Screen juga bisa dibuka dari **File**.
 
-![Component project reusable dan elemen visual yang mudah dikenali](docs/screenshots/component-palette.png)
+## Studio Laporan
 
-## Tur aplikasi
+Studio Laporan (Report Studio) dipakai untuk mendesain invoice, statement, surat, dan halaman cetak
+lain. Pilihannya terpisah di Home dan bekerja di folder yang kamu pilih.
 
-| Mulai dan pelajari | Periksa sebelum menjalankan |
-| --- | --- |
-| ![Home dan Panduan Pengguna](docs/screenshots/home.png) | ![Pemeriksaan project](docs/screenshots/analysis.png) |
-| **Panduan interaktif** | **Edit tampilan** |
-| ![Panduan interaktif](docs/screenshots/user-guide.png) | ![Canvas dan Inspector](docs/screenshots/canvas-inspector.png) |
+![Studio Laporan dengan template invoice dan judul terpilih](docs/screenshots/report-studio.png)
 
-| Launcher laporan | Edit laporan |
-| --- | --- |
-| ![Launcher Report Studio](docs/screenshots/report-start.png) | ![Canvas Report Studio](docs/screenshots/report-studio.png) |
+- Letakkan teks, field, tabel, chart, gambar, barcode Code 128, dan QR code dengan ukuran milimeter.
+- Muat CSV, TSV, atau XLSX sebagai data contoh, lalu periksa hasilnya di **Pratinjau**. Data contoh
+  tetap di tab browser.
+- Sisipkan halaman PDF sebagai gambar, atau ambil teks sederhana dari PDF sebagai objek yang bisa
+  diedit (eksperimental, tanpa OCR).
+- Kelompokkan dan kunci objek, tautkan laporan lain, simpan **Gaya** bernama, dan simpan **Potongan
+  pakai ulang** untuk laporan berikutnya.
+- Ekspor ke PDF, HTML, CSV, XLSX, dan DOCX. Batas tiap format berbeda, jadi periksa peringatan, baris,
+  dan totalnya.
+
+### Teks di sekitar objek
+
+Teks bisa mengalir di sekitar gambar, kotak, chart, atau barcode dengan pilihan **Kotak**, **Atas dan
+bawah**, **Rapat**, atau **Tembus**. Objek juga bisa di depan atau di belakang teks. **Ikuti gambar** membuat kontur dari gambar
+transparan, dan titiknya bisa kamu geser. Desain, pratinjau, HTML, dan PDF memotong baris di kata yang
+sama.
+
+![Teks artikel yang mengikuti garis luar gambar balon](docs/screenshots/report-text-wrap.png)
+
+Editor React juga punya sebagian besar pilihan ini dan menulisnya sebagai CSS. Lihat
+[pilihan mana yang tersedia di tiap editor](docs/USER_GUIDE_ID.md#teks-di-sekitar-objek).
+
+### File `.yrf` WaiReport (eksperimental)
+
+Buka file `.yrf` yang sudah ada, lihat seluruh halamannya, lalu geser, ratakan, atau edit objek yang
+didukung. Objek dengan script dan objek yang belum didukung dilindungi.
+
+![Contoh surat jalan di editor .yrf](docs/screenshots/report-yrf.png)
+
+**Simpan** mengubah file yang dibuka setelah pemeriksaan konflik dan **tidak membuat backup**.
+**Simpan salinan** di Kode menulis file `.edited` terpisah. Tampilan desainnya perkiraan dan belum
+dibandingkan dengan hasil WaiReport, jadi periksa di sana sebelum dipakai untuk bisnis.
+
+Selengkapnya: [Studio Laporan langkah demi langkah](docs/USER_GUIDE_ID.md#14-report-studio-membuat-dan-mengubah-laporan) ·
+[kemampuan format](docs/REPORT_STUDIO_FILE_FORMATS.md) ·
+[checklist rilis dan pemulihan](docs/REPORT_STUDIO_RELEASE_CHECKLIST.md)
 
 ## Keamanan dan privasi
 
-- Controller hanya di `127.0.0.1`, memakai session authorization serta pemeriksaan
-  Host/Origin. Tidak ada telemetry, auto-commit, push GitHub, atau deploy.
-- Preview menjalankan kode aplikasi setelah satu klik **Mulai preview lokal**. Isolated
-  Design mengarahkan request service fetch/XHR ke mock lokal kosong; efek mount dan
-  panggilan jaringan lain tidak di-sandbox.
+- Server lokal hanya menerima koneksi di `127.0.0.1` dan memeriksa session, Host, dan Origin.
+- Tidak ada telemetry, commit, push, atau deploy otomatis. File tetap di komputermu.
+- Sebelum menyimpan, tool memeriksa bahwa file belum berubah sejak dibaca.
+- Preview menjalankan kode aplikasimu setelah kamu klik. Panggilan jaringan dan efek lain dari kode itu
+  tidak di-sandbox, jadi buka hanya project yang kamu percaya.
 
-Bahasa EN/ID dan theme light/dark/system ada di header. Theme Studio tidak menulis
-ulang CSS target. Bantuan membuka panduan lokal. Baca [SECURITY.md](SECURITY.md).
+Baca [SECURITY.md](SECURITY.md) sebelum mengubah cara kerjanya.
 
-## Pemeriksaan development
+## Sudah diuji di
+
+CI menjalankan tes unit dan build di Linux, Windows, dan macOS dengan Node 22 dan 24, serta tes browser
+Chromium dengan Node 24. Pemakaian manual tercatat di macOS dan Windows. Browser lain dan ChromeOS belum
+tercakup. [Matriks kompatibilitas](COMPATIBILITY_MATRIX.md) menunjukkan apa yang sudah diperiksa untuk
+tiap framework dan library.
+
+## Dokumentasi
+
+| Topik | Baca |
+| --- | --- |
+| Memakai aplikasi | [Panduan pengguna](docs/USER_GUIDE_ID.md) · [English user guide](docs/USER_GUIDE_EN.md) |
+| Yang didukung dan yang belum | [Kompatibilitas](COMPATIBILITY_MATRIX.md) · [Batasan](KNOWN_LIMITATIONS.md) · [Benchmark](BENCHMARKS.md) |
+| Development | [Panduan pengujian](docs/TESTING.md) · [Status implementasi](IMPLEMENTATION_STATUS.md) · [Keamanan](SECURITY.md) |
+| Lisensi | [Lisensi MIT](LICENSE) · [Lisensi pihak ketiga](THIRD_PARTY_NOTICES.md) · [Notice](NOTICE.md) |
+
+Aplikasinya tersedia dalam Bahasa Indonesia dan Inggris, dengan tema terang dan gelap. Di Home ada
+[panduan interaktif](docs/screenshots/user-guide.png).
+
+## Development
 
 ```bash
+npm run dev               # Jalankan dari source
 npm run typecheck
 npm test
 npm run build
-npx playwright install chromium
+npx playwright install chromium   # Hanya pertama kali
 npm run test:e2e
 npm run benchmark
-# Tautan dokumentasi, lisensi pihak ketiga, dan pembuatan ulang gambar
-npm run docs:check
-npm run notices:check
-npm run docs:screenshots
+npm run docs:check        # Tautan dokumentasi
+npm run notices:check     # Lisensi pihak ketiga
+npm run docs:screenshots  # Ambil ulang gambar di README ini
 ```
 
-Engine ada di `src/engine`, controller dan preview di `src/server`, generator di
-`src/templates`, UI di `studio/src`, dan contoh lokal di `fixtures/demo`. Baca
-[panduan pengujian](docs/TESTING.md), [matriks kompatibilitas](COMPATIBILITY_MATRIX.md)
-untuk bukti terkini, dan [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) untuk
-tahap sebelumnya.
+| Folder | Isi |
+| --- | --- |
+| `src/engine` | Analisis project dan edit source |
+| `src/reports` | Layout, template, dan ekspor laporan |
+| `src/server` | Server lokal dan preview |
+| `src/templates` | Template project baru |
+| `studio/src` | Tampilan aplikasi dan teksnya |
+| `fixtures/demo` | Project demo yang ada di gambar |
 
 ## Rencana berikutnya
 
 Ini rencana, belum tersedia:
 
-- Satu mesin layout untuk Desain, HTML, dan PDF laporan, dengan baris yang mengikuti isi
-  dan font tertanam.
-- Edit teks di canvas dan Command/Ctrl+S di editor React.
+- Baris tabel laporan yang mengikuti isinya, dan font tertanam.
 - Preview lewat dev server project, termasuk Tailwind, dengan persetujuan terpisah.
-- Edit class Tailwind, skema component library yang lebih luas, dan visual regression.
+- Edit class Tailwind dan dukungan untuk lebih banyak component library.
 - Membuat laporan dari command line.
 
 Fase dan syarat selesainya ada di [roadmap](docs/ROADMAP.md).
 
-## Inspirasi & kredit
+## Inspirasi dan kredit
 
 Project independen yang terinspirasi oleh [Y[wai] / waiVSCode](https://marketplace.visualstudio.com/items?itemName=corernd.wai-vscode),
 [Codux](https://www.codux.com/), [Onlook](https://github.com/onlook-dev/onlook),
@@ -302,7 +253,3 @@ Project tersebut bukan sponsor atau afiliasi. Halaman
 yang tidak digunakan. Lihat [NOTICE.md](NOTICE.md) untuk asal-usul project dan
 [daftar lisensi pihak ketiga](THIRD_PARTY_NOTICES.md) untuk seluruh versi package
 yang dikunci. Implementasi asli berlisensi **MIT © 2026 RA**.
-
-### Panduan workspace
-
-Baca [panduan Indonesia](docs/USER_GUIDE_ID.md) atau [English guide](docs/USER_GUIDE_EN.md) untuk alur bergambar edit React, desain laporan, palette, data, penyimpanan, dan troubleshooting. Report Studio mendukung laporan native serta edit `.yrf` eksperimental secara in-place; baca [batasan format](KNOWN_LIMITATIONS.md) sebelum menggunakan hasil vendor.
