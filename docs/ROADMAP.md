@@ -2,7 +2,8 @@
 
 Disusun 20 Desember 2026 dari audit commit `73debd8` dan perbandingan 35 repo GitHub.
 Status: **F0 dan F1 sudah dikerjakan** pada 20 Desember 2026 dan lolos CI di Linux, Windows, dan macOS.
-F2–F7 masih usulan. Nomor versi adalah target, bukan janji rilis.
+Sebagian besar F4 sudah dikerjakan pada 24 Desember 2026; command palette belum ada.
+F2, F3, dan F5–F7 masih usulan. Nomor versi adalah target, bukan janji rilis.
 
 ## Arah
 
@@ -80,8 +81,8 @@ masing-masing masih menghitung posisi isi sendiri. Canvas Desain tidak memakainy
    dengan posisi final dalam mm.
 3. **F2.2 Pindahkan PDF, lalu HTML, lalu canvas** ke hasil tersebut, satu per satu.
 4. **F2.3 Tinggi baris otomatis**, termasuk baris yang melewati batas halaman.
-   Termasuk membungkus paragraf: di PDF `preAnalysis` dan `approvalMemo`, teks panjang
-   pada section biasa masih melewati tepi halaman tanpa peringatan.
+   Paragraf pada section biasa sudah turun baris di PDF (24 Desember 2026), tetapi tinggi
+   kotaknya belum menyesuaikan.
 5. **F2.4 Font tertanam** di PDF.
 
 **Selesai jika** posisi elemen antar-renderer berselisih paling banyak 0,5 mm pada semua

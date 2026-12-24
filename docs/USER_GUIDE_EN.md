@@ -19,6 +19,7 @@ for the same workflow as an interactive tour.
 - [Select and edit visually](#6-select-elements-use-modes-and-open-source)
 - [Add, copy, move, align, and delete](#9-fixed-structure-and-keyboard-alternatives)
 - [Undo and review with Git](#10-save-git-review-and-undo)
+- [Keyboard shortcuts for React, reports and `.yrf`](#11-shortcuts-and-accessibility)
 - [Troubleshoot safely](#12-troubleshooting-and-privacy)
 - [Create and edit reports](#14-report-studio-create-and-edit-reports)
 - [Practice report drag and drop](#add-move-and-resize-objects)
@@ -65,13 +66,14 @@ dark, or system theme; this affects only Studio.
 | --- | --- |
 | Home | Front User Guide, New Project, Open Existing Project, recent projects |
 | Project Check | What was found, scan coverage, readiness, editing status, warnings |
-| Left rail/panel | Pages, Components, Tree, Files |
+| Left panel | Tabs **Layers**, **Add** and **Files** |
 | Canvas | Approved real preview, Design/Code, viewport width, zoom |
-| Inspector | Props, Style, Layout, Events, Data, A11y |
+| Right panel | Tabs **Style**, **Props & events** and **Info** |
 | Bottom panel | Analysis, Problems, Changes, Console |
 | Source workflow | Draft-first: edits stay in memory; **Save** writes conflict-checked source; **Save & Build** runs the project build; **Changes** lists changed objects; Git review before push |
 
-Panel separators support dragging and keyboard arrows. Inspection remains useful
+Press **Tab** after a click on the canvas to hide or show both side panels. The header buttons
+fold one side. Panel separators support dragging and keyboard arrows. Inspection remains useful
 at smaller widths, but this is a desktop editor, not a full mobile design app.
 Use the **?** control for local guides and About/version information.
 The User Guide card appears before all project actions so scope, direct-write behavior,
@@ -83,8 +85,8 @@ preview risk, drag/drop, properties, events, and limitations can be read first.
 
 Choose **Open Existing Project** and select a trusted React project. Read the project
 report before starting its local preview; this first check does not execute project
-scripts. In Studio, select a fixed JSX object in Pages, inspect it in Design, and use
-the supported Props/Events/Layout controls. Changes collect in a draft and
+scripts. In Studio, open a component in **Files**, select a fixed JSX object on the canvas or in **Layers**, and use
+the supported controls in the right panel. Changes collect in a draft and
 reach that project when you choose **Save**, so use a disposable branch or fixture when learning and review with Git before push.
 
 ```mermaid
@@ -162,9 +164,16 @@ Choose **Inspect Only** to continue without execution, or approve **Start Previe
 Vite/React with conventional `index.html` is supported by the Design preview.
 The preview uses Vite in memory and does not run target scripts/configuration. It may
 not reproduce custom plugins, SSR, environment injection, or dynamic aliases.
-Selecting a discovered component opens it in a separate Design view; direct
-local context providers used by imported hooks are found when the relationship is
-clear. Nested, dynamic, router, and authentication providers have limited coverage.
+Selecting a discovered component opens it in a separate Design view. Local context
+providers used by the component, its hooks and the components it imports are mounted in
+the order they need. Dynamic, router, and package-owned providers have limited coverage.
+A popup that opens through a property such as `open` or `isOpen` is shown open. If a component
+shows nothing with its current props, set them in **Component boards** above the canvas.
+To reach another tab, a menu, or a popup, choose **Interact** above the canvas and click the screen
+as its user would. Choose **Interact** again to select and edit what is now shown. It is available for
+a component opened in Design, where service calls get an empty answer, and not for the whole-app preview.
+In content that appears only under a condition in code (`open && …`), text and simple literal properties
+can be edited. The condition, position, style, events, and structure stay in code.
 For Next App/Pages, choose **Start Next.js runtime** after installing the project's
 dependencies. The loopback runtime reads saved source. Open a dynamic route by
 entering a concrete path such as `/products/DEMO-01`. **Show route source** reads
@@ -175,11 +184,13 @@ overlays are available in the Vite editor. See [compatibility](../COMPATIBILITY_
 
 ## 6. Select elements, use modes, and open source
 
-In **Design**, hover shows a dotted outline. Click selection is intentionally stronger:
-a solid purple 3 px outline, translucent fill, shadow, and **SELECTED** label identify
-the active object. Additional Ctrl/Command-click selections use dashed outlines.
-The inspector and source tree identify its file/line. You can also select directly
-from the left tree. Selecting a component row switches the canvas from the app entry
+In **Design**, hover shows a thin outline. A click selects: a blue outline and a label with the
+object's name mark it, and the object's own colours stay visible. Every other selected object
+has a blue outline too. The right panel shows the object's name, file and line; the code button
+next to it opens that line in **Code**.
+
+You can also select in **Layers**. The arrow in front of a row opens or closes it, and the name
+selects the object. Selecting a component in **Files** opens it in Layers and switches the canvas from the app entry
 to that component's isolated design, which lets menu-driven screens be inspected
 without logging in. Use **App preview** to return to the normal entry. Elements with
 unavailable mapping remain uneditable.
@@ -191,7 +202,7 @@ for reuse in the same browser tab, or transfer presets with **Import boards** an
 **Use default** removes that value from the preset. Use **Preview provider** to choose up to four local exported providers
 with no required props besides children. Add them in order from outermost to innermost.
 To edit a global CSS custom property,
-open **Style → Global design token**, choose a unique top-level `:root` declaration,
+open **Info → Global design token**, choose a unique top-level `:root` declaration,
 and review the diff before applying. **Open saved source in VS Code** in Code mode
 opens the underlying file at the shown line.
 
@@ -201,8 +212,8 @@ empty local response so a menu screen can open without its backend. WebSocket/Ev
 and other actions that run when a page opens can still affect real systems. Use a trusted
 development environment for your own applications.
 
-**Code** displays source without editing it. In Props, click the source location
-to open that file in Code; ordinary manual editing in VS Code is
+**Code** displays source without editing it. Choose **View source** next to the file name in
+the right panel to open that line in Code; ordinary manual editing in VS Code is
 always possible. After an external edit, re-analyze. A stale patch cannot be applied.
 
 ![Canvas selection and source-aware inspector](screenshots/canvas-inspector.png)
@@ -219,10 +230,25 @@ always possible. After an external edit, re-analyze. A stale patch cannot be app
   tab; a fourth route evicts a clean tab or asks you to close a dirty one. A dot marks
   unsaved draft changes. Closing a dirty tab offers **Save & close / Discard & close / Stay**.
 - Clicking a label, input or icon inside a compound control such as `Form.Field` selects
-  the logical owner, not just the inner input. The inspector shows its source path.
+  the logical owner, not just the inner input. The right panel shows its source path.
 - **⌘+click** on macOS or **Ctrl+click** on Windows/Linux adds or removes a logical object
   from the selection. One drag or keyboard nudge of a multi-selection is recorded as a
-  single draft step. Align is disabled when the selected geometry cannot be measured.
+  single draft step. Align reports an error when the selected geometry cannot be measured.
+- Pull one of the eight handles to resize. Several selected objects share one frame and each
+  keeps its part of it. The page layout can hold an object at its size; it then returns to it.
+- While you drag, pink lines show which edge or centre lines up with a neighbour or with the
+  container, and the number is the distance to it. Hold **Alt** to switch that off and **Shift**
+  to stay on one axis. A neighbour that the drag itself pushes away is not used as a line.
+- Right-click an object, on the canvas or in **Layers**, for the actions that apply to it.
+  **Copy** and **Paste** work within one component of one file. A copy is added in the selected
+  container and is selected afterwards. An object with one `id` or `name` gets a new value for
+  it; several objects with ids have to be duplicated one by one.
+- Double-click plain text to edit it on the page. Text that code produces stays in code.
+- Drag from an empty part of the page to draw a selection box. It selects the objects it
+  fully encloses; an enclosed card counts as one object. A plain click still selects the
+  container under the pointer, and dragging a selected container moves it.
+- An object controlled by code does not move. Studio says so as soon as you drag it. In a
+  mixed selection the other objects move and the controlled one stays.
 - A date/range component is one logical unit: clicking its input, text or calendar trigger
   selects the owner rather than a detached inner control.
 - **Desktop** renders at 1280 px and is scaled to fit; click the zoom percentage to fit again.
@@ -240,7 +266,7 @@ always possible. After an external edit, re-analyze. A stale patch cannot be app
 ## 8. Props, styles, events, data, and change range
 
 **Props:** supported literal strings/numbers/booleans and literal child text can be
-written directly. For a resolved project component, the inspector reads TypeScript
+written directly. For a resolved project component, **Props & events** reads TypeScript
 prop declarations and JavaScript destructuring defaults. Literal-union options become
 a select control, and a missing optional literal prop can be added to the JSX usage.
 Values such as `{customer.name}`, spreads, and controlled bindings stay source-owned.
@@ -248,17 +274,24 @@ A control being visible does not bypass engine validation.
 Empty supported HTML text elements such as paragraphs can receive their first text
 through **Text content**; expressions and other containers still require source review.
 
-**Style/Layout:** inspect source evidence for inline declarations, classes, CSS
-variables, or stylesheet references. Only grounded source is editable. Class
-declarations and computed browser cascade are not interchangeable; full computed
-cascade resolution is unavailable. A unique top-level `:root` token can be changed under
-**Global design token** after you review its diff. A supported inline
-style change is explicitly an inline change, not a claim to edit a global rule.
-Under **Style origin**, choose **Edit this inline style** to load an editable inline
-property and its current value into the editor. Change the value and save it; class
-and stylesheet origins must be edited in their source files.
+**Style:** the tab always has the same order: **Transform** (position, size, move, align),
+**Text content**, **Text** (preset, font, size, colour, alignment), **Appearance** (fill,
+border, corners), **Layout** and **Structure**. Fields show the values the source sets
+directly; **From CSS** means the value comes from a class or stylesheet. A change goes to the
+draft when you press Enter or leave the field, and Esc restores the previous value. A colour is
+applied once, when the picker closes.
 
-**Events/Data/A11y:** a declared callback prop (or supported native React event) can
+With several objects selected, a field changes all of them, and **Mixed** means their values
+differ. **Props & events → Advanced** lists the other CSS properties that can be written.
+
+**Info** shows where a style comes from: inline declarations, classes, CSS variables, or
+stylesheet references. Only grounded source is editable. Class declarations and the computed
+browser cascade are not interchangeable; full computed cascade resolution is unavailable. A
+unique top-level `:root` token can be changed under **Global design token** after you review its
+diff. A supported inline style change is explicitly an inline change, not a claim to edit a
+global rule; class and stylesheet origins must be edited in their source files.
+
+**Events:** a declared callback prop (or supported native React event) can
 be added or replaced with an existing function discovered in the owning component.
 The function must already be callable in that source scope. Backend actions, new
 handler logic, imperative component methods, hook logic, runtime data, and permission
@@ -281,42 +314,48 @@ never silently turn an instance request into a token edit.
 
 ## 9. Fixed structure and keyboard alternatives
 
-The left rail has two deliberately separate workspaces:
+The left panel has three tabs:
 
-- **Pages** contains the lazy source Tree and Files list. Expand a directory/file/
-  React component, then select the fixed JSX container where the new item should go.
-- **Components** contains reusable visual project components, friendly visual
-  basic visual elements, and a **Selected insertion target** card. Business menus under
-  `views`, `pages`, `screens`, and `routes` remain in Pages. Providers, contexts,
-  hooks, services, stores, and utilities are excluded from the insertion palette.
-  Reusable locations such as `components`, `ui`, `shared`, `common`, `controls`,
-  `widgets`, and design-system folders are preferred. It does not repeat the source tree.
+- **Files** has the project's folders, source files and React components, with a search field.
+  Click a component to open it on the canvas; its objects then appear in Layers.
+- **Layers** has the JSX objects of the open component. Select the fixed container where a new
+  item should go.
+- **Add** has the basic elements first and the reusable visual components of the project below
+  them. Business menus under `views`, `pages`, `screens`, and `routes` stay in Files. Providers,
+  contexts, hooks, services, stores, and utilities are not offered. Reusable locations such as
+  `components`, `ui`, `shared`, `common`, `controls`, `widgets`, and design-system folders are
+  preferred.
 
-Select a container in Pages, open Components, then drag a palette item onto the target
-card. A project component adds its JSX and relative import directly. Wrapped
+Open **Add**, then drag an item onto the page. The container under the pointer is
+outlined, and a blue line shows whether the item will come before or after the object under the
+pointer. If that container is controlled by code, the nearest editable one around it is used, or
+the pointer says that nothing can be added there. **Place** under **Element with settings** offers
+the same choice without dragging. You can also select a container and drag the item onto the
+target card. A project component adds its JSX and relative import directly. Wrapped
 `memo(forwardRef(...))` default exports are recognized. The inserted project component
 is selected so its props and callback events can be configured immediately. Clicking
-a palette item is the keyboard alternative to dragging.
+an item is the keyboard alternative to dragging.
 
 Basic element cards use recognizable icons and names such as **Container**, **Button**,
 **Paragraph**, **Heading**, **Section**, and **Text input**; users do not need to
 remember HTML tags. Project component icons distinguish common dates, combos, forms,
 tables, inputs, files, alerts, and layout components.
 
-Select an existing JSX subtree and use **Duplicate selected component** to choose a
+Select an existing JSX subtree and open **Structure** in the **Style** tab to choose a
 literal `id`, `name`, `fromName`, `toName`, or `*Id` inside it, then supply the new
-value. The subtree is copied beside the original with that identity changed.
+value and choose **Duplicate**. The subtree is copied beside the original with that identity changed.
 
-Basic element insertion may also include checked fixed values and a safe event that
-references an existing in-scope function. Supported actions go to the draft.
+**Element with settings** in the Add tab adds an element together with checked fixed values and
+a safe event that references an existing in-scope function. Supported actions go to the draft.
 Drag a selected object directly to reposition it. Arrow keys move 1 px and
 Ctrl/Command+Arrow moves 8 px. Ctrl/Command-click selects multiple objects; dragging
-one selected object moves the group. Layout provides visual Align left/right/top/
-bottom controls. Use **Delete selected object**, Delete, or Backspace to remove an
-eligible fixed object. Command/Ctrl+Z restores the latest edit. **Move Up**
+one selected object moves the group. **Transform** aligns them with
+each other, their container or the page, and spreads three or more at equal distances. For one
+object these buttons are under **Layout**. Use **Delete selected object**, Delete, or Backspace to remove one or
+several eligible fixed objects from the same screen in one step. Command/Ctrl+Z restores the latest edit. **Move Up**
 and **Move Down** change source order. The tool never invents handler logic.
 
-Repeated/conditional objects, unclear placement, unsupported nesting, and dynamic
+Repeated objects, the structure of conditional objects, unclear placement, unsupported nesting, and dynamic
 containers are blocked. Private/unresolved components and required prop values are
 not guessed. Read the reason and use source editing when an operation is unsupported.
 
@@ -336,18 +375,113 @@ with the project's normal Git workflow and run its own checks before pushing.
 
 ## 11. Shortcuts and accessibility
 
-- **Esc:** clear selection or close the active dialog.
-- **Command/Ctrl+Z:** undo. **Command/Ctrl+Shift+Z** or **Command/Ctrl+Y:** redo.
-- **Delete/Backspace:** remove the selected eligible static object; Undo restores it.
-- **Arrow:** move the selected object(s) 1 px.
-- **Command/Ctrl+Arrow:** move the selected object(s) 8 px.
-- **Command/Ctrl+Click** or **Shift+Click:** add or remove an object from multi-selection.
-- **Tab/Shift+Tab:** navigate controls and dialogs.
-- Focus a panel separator and use arrow keys to resize it.
-- Use visible Move/Insert buttons as alternatives to drag-and-drop.
+Click the canvas or an object first so the canvas receives the keys. On a Mac, use
+**Command** for **Ctrl** and **Option** for **Alt**. The same list is in the application:
+**?** → **Keyboard shortcuts** in the React editor, and **Report guide** →
+**Keyboard shortcuts** in Report Studio.
 
-Cmd/Ctrl+S, automatic save, and a command palette are not shipped in the React editor.
-Browser-native text-input undo remains available while typing in a field.
+| Action | React editor | Native report | `.yrf` report |
+| --- | --- | --- | --- |
+| Add or remove an object from the selection | Shift+Click or Ctrl+Click | Shift+Click or Ctrl+Click | Shift+Click or Ctrl+Click |
+| Draw a selection box from an empty area | Selects what it encloses | Selects what it touches | Selects what it touches |
+| Select all | Ctrl+A: next to the selection, then one level up | Ctrl+A: the section, then the page | Ctrl+A: the section, then the page |
+| Move the selection | Arrow: 1 px | Arrow: 1 mm | Arrow: about 1 mm |
+| Move the selection further | Ctrl+Arrow: 8 px | Shift+Arrow: 5 mm | Shift+Arrow: about 5 mm |
+| Resize with keys | – | Alt+Arrow: 1 mm; Alt+Shift+Arrow: 5 mm | – |
+| Drag without snapping | Alt while dragging | Alt while dragging | Alt while dragging |
+| Drag along one axis | Shift while dragging | Shift while dragging | Shift while dragging |
+| Edit text on the page | Double-click or Ctrl+E | Double-click or Ctrl+E | Double-click or Ctrl+E |
+| Copy, paste, duplicate | Ctrl+C, Ctrl+V, Ctrl+D | Ctrl+C, Ctrl+V, Ctrl+D | Ctrl+C, Ctrl+V, Ctrl+D |
+| Group, ungroup | – | Ctrl+G, Ctrl+Shift+G | – |
+| Bring to front, send to back | Ctrl+], Ctrl+[: one place later or earlier in source | Ctrl+], Ctrl+[ | Ctrl+], Ctrl+[ |
+| Delete | Delete or Backspace | Delete or Backspace | Delete or Backspace |
+| Undo | Ctrl+Z | Ctrl+Z | Ctrl+Z |
+| Redo | Ctrl+Shift+Z or Ctrl+Y | Ctrl+Shift+Z or Ctrl+Y | Ctrl+Shift+Z or Ctrl+Y |
+| Save | Ctrl+S | Ctrl+S | Ctrl+S |
+| Move the canvas | Hold Space and drag | Hold Space and drag | Hold Space and drag |
+| Zoom | Ctrl+scroll or pinch | Ctrl+scroll or pinch | Ctrl+scroll or pinch |
+| Fit the page, 100% | Shift+1, Shift+0 | Shift+1, Shift+0 | Shift+1, Shift+0 |
+| Object menu | Right-click | Right-click | Right-click |
+| Hide or show the side panels | Tab, after a click on the canvas | Tab, after a click on the canvas | Tab, after a click on the canvas |
+| Back to the Select tool | Esc | Esc | Esc |
+| Move a palette tab | Alt+Left/Right | Alt+Left/Right | Alt+Left/Right |
+| Change a number field | Arrow Up/Down: 1; with Shift: 10 | Arrow Up/Down: 1; with Shift: 10 | Arrow Up/Down: 1; with Shift: 10 |
+| Apply or restore a field | Enter or leaving the field; Esc restores | Enter or leaving the field; Esc restores | Enter or leaving the field; Esc restores |
+| Find in Code | Ctrl+F; Enter and Shift+Enter move between matches | – | – |
+| Cancel a drag | Esc | Esc | Esc |
+
+### Tools and palettes
+
+The **tools** are at the left of the canvas. A drawing tool is used once and then returns to
+**Select**.
+
+| Tool | React editor | Native report | `.yrf` report |
+| --- | --- | --- | --- |
+| Select | Yes | Yes | Yes |
+| Text | Click plain text to edit it | Click or drag to add text | Click or drag to add a label |
+| Box, line, image | – | Drag to give the size, or click for the usual size | Drag to give the size, or click for the usual size |
+| Move the canvas | Drag | Drag | Drag |
+| Pick a color from the screen | Where the browser supports it | Where the browser supports it | Where the browser supports it |
+
+The **palettes** are at the bottom of the right panel. Click a tab to open or fold it, and drag a
+tab to change the order. The browser remembers both.
+
+- **Color** changes the text, fill or border of every selected object, by picker, HEX, RGB or a
+  recent color. React objects also have **Opacity**. One choice is one step to undo.
+- **Swatches** shows colors that are already in use. In React these are the CSS variables of the
+  project, and the object keeps the reference, for example `var(--brand)`. In a native report they
+  are the colors of the report and the ones you keep with **Keep this color**; in a `.yrf` file,
+  the colors used in the file. Report objects get a copy of the color.
+- **Styles** (native reports) saves the look of an object under a name and applies it to others.
+  The style is stored in the report file.
+
+![Swatches palette with the color variables of a React project](screenshots/color-swatches.png)
+
+In a native report, **Add → Reusable pieces** keeps selected objects for use in any report. They are
+stored in this browser only.
+
+### Text around an object
+
+Select an image, box, chart or barcode and open **Text around object** in the right panel.
+
+| Text wrapping | Native report | React editor | `.yrf` report |
+| --- | --- | --- | --- |
+| In front of / Behind text | Yes | Yes | Yes, through the drawing order |
+| Square, Top and bottom | Yes | Yes, except in flex, grid or absolute layouts | – |
+| Tight | Yes | For an image | – |
+| Through | Yes | – | – |
+| In line with text | – | Yes | – |
+
+![Article text that follows the outline of a balloon](screenshots/report-text-wrap.png)
+
+In a native report you can also choose:
+
+- **Text on**: both sides, one side, or the side with more room.
+- **Distance to text**, in millimetres.
+- **Edit outline** (Tight and Through): drag a point or press **+** to add one. With the keyboard,
+  arrows move a point, with Shift in larger steps, and Delete removes it. **Follow the image** makes
+  the outline from the visible part of a transparent image.
+- **Move with**: the object follows a text in the same section when you move that text.
+- **Use for new objects**: new images, boxes and barcodes start with this wrapping in this browser.
+
+Text in Design, preview, HTML and PDF breaks at the same words. When a text no longer fits in its box,
+Design marks it and the export gives a warning; make the box higher or the object smaller.
+
+In React, one choice writes several CSS properties and is one step to undo.
+
+These keys work across the application:
+
+- **Esc** closes the active dialog. In the React editor it also clears the selection.
+- **Tab/Shift+Tab** moves between controls and inside dialogs. Right after a click on the canvas,
+  Tab hides or shows the side panels instead.
+- **Arrow keys** resize a focused panel separator and move through the source tree.
+
+While you type in a text field, these keys belong to that field and leave the canvas alone.
+Ctrl+S still saves, together with the value you are typing. Use the visible Move/Insert buttons as alternatives to
+drag-and-drop. On a Mac, Safari and Chrome also use Command+[ and Command+] for the page
+history; Studio takes them over while the canvas has focus, but this was not checked in Safari.
+
+Automatic save and a command palette are not shipped in the React editor.
 
 ![Studio dark theme](screenshots/dark.png)
 
@@ -360,10 +494,10 @@ Browser-native text-input undo remains available while typing in a field.
 | Non-UTF-8 source warning | The named file is skipped safely; convert it explicitly in an encoding-aware editor if it must be inspected or edited |
 | Preview fails or is blank | Check entry path/dependencies, Problems/Console, provider and adapter limits |
 | Locked element | Read its source/editability reason; use Code or VS Code |
-| Click appears to select nothing | Stay in Design mode and look for the solid purple SELECTED outline; hover alone is dotted |
-| Added object should be removed | Select it, open Layout, then use Delete selected object or Delete/Backspace |
+| Click appears to select nothing | Stay in Design mode and look for the blue outline with the object's name; hover alone has no name |
+| Added object should be removed | Select it, then use the bin next to its name in the right panel or Delete/Backspace |
 | Command/Ctrl+Z does nothing | Finish the active text field first; after Save, only a single-file save can be undone and external file changes block it |
-| A business screen appears in Components | Re-analyze after updating; views/pages/screens/routes belong in Pages, while only reusable visual components belong in Components |
+| A business screen appears in Add | Re-analyze after updating; views/pages/screens/routes belong in Files, while only reusable visual components belong in Add |
 | Direct edit rejected | Re-analyze; verify scope, supported type, hash, export, and nesting |
 | Application calls backend | Stop preview; use trusted fixtures/test configuration |
 | Board requires provider | Choose a compatible local provider under **Preview provider** |
@@ -392,7 +526,8 @@ sponsorship, affiliation, endorsement, or copied source.
 
 - **Board:** isolated local component scenario.
 - **Canvas:** running preview surface.
-- **Inspector:** selected-source controls and evidence.
+- **Layers:** the JSX objects of the open component, or the sections and objects of a report.
+- **Right panel (inspector):** settings and evidence of the selected object.
 - **Props:** component inputs.
 - **Source mapping:** linking rendered elements to JSX file/span.
 - **Style provenance:** evidence for the source of a style declaration.
@@ -422,12 +557,12 @@ Opening a project does not make every report format editable. `.report.json` is 
 
 | Area | What it does |
 | --- | --- |
-| Left: templates, files, structure, sample data | Choose reports, bands, objects, and sample data. |
+| Left: **Layers**, **Add**, **Files**, **Data** | Choose sections and objects, add objects, open reports, and enter sample data and parameters. |
 | Center: canvas | Select an object; drag it to move, or drag an edge/corner handle to resize. |
-| Right: properties | Change content, position, size, colors, font, and other supported properties. |
+| Right: settings of the selected object | Change content, position, size, colors, font, and other supported properties. |
 | Top: Design, Code, Preview | Arrange the design, view/edit native JSON, or view output with sample data. |
 
-To add a native object, click its palette button or drag it onto an eligible band. Click an object to select it. Drag its edge or corner handles to resize, or enter precise dimensions in the inspector. Use Undo after a mistake. Snap helps alignment and can be turned off. Not every object or format supports every operation.
+To add a native object, open **Add** on the left, then click an item or drag it onto an eligible band. Click an object to select it. Drag its edge or corner handles to resize, or enter precise dimensions on the right. Use Undo after a mistake. Snap helps alignment and can be turned off. Not every object or format supports every operation.
 
 ### Sample data and repeating rows
 
@@ -466,7 +601,7 @@ Use fictional data while learning. Button names follow the selected application 
 2. Choose the **Invoice / factur** template, a **Style family** such as Corporate
    Navy, and a **File name**, then press **Create report**. The native source is a
    `.report.json` file in the report folder.
-3. In **Structure**, a *band* is a section of the page, such as a header, detail,
+3. In **Layers**, a *band* is a section of the page, such as a header, detail,
    or footer; its object names appear underneath. Click a name to select it on the
    canvas. Click an empty part of the paper to show page settings on the right.
 4. Change the report title in the top bar. Notice **Unsaved changes** and press
@@ -491,13 +626,15 @@ overflow warnings. Click empty paper to return to page settings.
 
 ### Add, move, and resize objects
 
-1. Find **Structure** on the left and select the destination band.
+1. Open **Layers** on the left and select the destination band, then open **Add**.
 2. For drag and drop, press and hold **Add text**, drag it onto that band on the
    paper, and release. The new object is selected. Alternatively click the button
    to add it to the selected band.
-3. Select an object on the canvas or in Structure. Drag its center to move it, or
+3. Select an object on the canvas or in Layers. Drag its center to move it, or
    drag a small edge/corner handle to resize it. Check X/Y/W/H on the right for
-   precise values.
+   precise values. Drag it onto another section to move it there; an object that does
+   not fit returns to its place with a message. Several selected objects keep their
+   spacing and stop at the printable width.
 4. Try **Add box**, **Add line**, and **Add image** too. Duplicate a selected object
    with the duplicate control if available or `Cmd+D` on Mac / `Ctrl+D` on Windows.
    Use **Remove element** to delete it and Undo to recover a mistake.
@@ -507,15 +644,18 @@ overflow warnings. Click empty paper to return to page settings.
 For example, drag **Add text** onto the header, enter `PRACTICE INVOICE`, set W to
 `80`, H to `10`, font size to `16`, and choose blue. Save and use Preview to check
 that the text is legible and positioned correctly. Native canvas interactions do
-not imply that the `.yrf` inspector supports the same operations.
+not imply that the `.yrf` editor supports the same operations.
 
 | Shortcut while the canvas has focus | Action |
 | --- | --- |
-| Arrow keys | Move the selected object 1 mm; add Shift for 5 mm. |
+| Arrow keys | Move the selected objects 1 mm; add Shift for 5 mm. |
 | Alt + arrow | Change width/height; add Shift for 5 mm steps. |
-| Delete / Backspace | Remove the selected object. |
+| Delete / Backspace | Remove the selected objects. |
 | Cmd/Ctrl + Z; Cmd/Ctrl + Shift + Z or Y | Undo; Redo. |
 | Cmd/Ctrl + D; Cmd/Ctrl + S | Duplicate; save. |
+| Cmd/Ctrl + C, V, A | Copy, paste, select all. |
+| Cmd/Ctrl + G; Cmd/Ctrl + Shift + G | Group; ungroup. |
+| Cmd/Ctrl + ]; Cmd/Ctrl + [ | Bring to front; send to back. |
 | Cmd/Ctrl + E | Start editing an object that supports text editing. |
 
 ### Set object values and appearance
@@ -556,7 +696,7 @@ the left-hand **Sample data** with:
 }
 ```
 
-1. In the invoice template select the customer field in Structure/canvas and check
+1. In the invoice template select the customer field in Layers or on the canvas and check
    its **Binding path** is `invoice.customerName`. Preview should read `Example Store`.
 2. Select the table and ensure **Dataset** is `lines`. Open **Preview** and check
    that both Book and Pencil rows appear under the matching columns. If they do
@@ -598,13 +738,13 @@ or query builder in this screen. Page size, orientation, and margins are in Page
 ### Practice opening and changing a `.yrf`
 
 The first editable text object is selected when a file opens. Click another object on
-the page or in Structure, change **Caption** on the right, then choose **Save**.
+the page or in Layers, change **Caption** on the right, then choose **Save**.
 Double-clicking an editable text object focuses that field. For a textbox with an
 existing `dataField` property, **Data field** changes that existing binding name.
 Lines stored as endpoints can be selected and moved. Textbox and binding edits are
 experimental and must be checked in the vendor runtime.
 
-In the left **Palette**, click **Text**, **Field**, **Box**, or **Line** to add to
+In the left **Add** tab, click **Text**, **Field**, **Box**, or **Line** to add to
 the selected object's band, or drag a button onto a band on the page. Select an
 object to edit its text, position, size, binding, and existing string/number/boolean properties
 on the right. Use **Code** for structured values. Select **Save** when finished;
@@ -615,11 +755,11 @@ when you save the report.
 1. Click **YRF (.yrf)**, choose a folder, and select a file from the list; or enter
    its path and click **Open .yrf**. **Design (approximate)** shows estimated
    proportions, not a proven vendor print rendering.
-2. Select an object in Structure or on the canvas. Supported objects can be dragged
+2. Select an object in Layers or on the canvas. Supported objects can be dragged
    and resized with eight handles; **Caption** and `left`, `top`, `width`, `height`
    remain available for exact values. Geometry uses unverified raw vendor units, not
    mm. Use **Design page** when the file contains more than one explicit page.
-   Known format-specific objects expose their supported fields in Properties. Explicit Code 128
+   Known format-specific objects expose their supported fields on the right. Explicit Code 128
    and QR values update their symbols. A subreport pointing to a sibling `.yrf` has an
    **Open linked YRF** button.
 3. Click **Save** to write the opened original after a hash check. In **Code**,
@@ -646,7 +786,7 @@ when you save the report.
 
 ## Report Studio
 
-Open **Report Studio** from Home. Use **Report guide** in either the native or YRF workspace for a short walkthrough. Expand or collapse Structure bands with their arrows; selecting an object opens its band.
+Open **Report Studio** from Home. Use **Report guide** in either the native or YRF workspace for a short walkthrough. Open or close the bands in **Layers** with their arrows; selecting an object opens its band.
 
 1. Choose **Open existing report** to pick a report folder and scan it locally.
    With **Create new report**, use **Choose report folder** to change the destination
@@ -654,32 +794,28 @@ Open **Report Studio** from Home. Use **Report guide** in either the native or Y
 2. The sidebar lists native `.report.json` and `.yrf` files with a small type badge and
    relative path. Search and Refresh are local; scanning never writes files.
 3. The workspace has **Design**, **Code** and **Preview**. Design supports move, eight
-   resize handles, 1 mm snapping (toggle or hold Alt), palette drag/click for text, field,
+   resize handles, 1 mm snapping (toggle or hold Alt), drag/click from **Add** for text, field,
    table, form, image, box and line, plus properties, parameters and repeat bands.
 4. Open **Code** with an object selected to jump to its JSON entry. The native
    editor preserves the last valid draft when JSON fails validation.
    Save is explicit and refuses while a Code draft is not applied.
-5. The inspector starts with a formatting bar: style presets (Body/Heading/List/Caption),
-   bold, italic, underline, strikethrough, bullets/numbers, justify, line height, letter
-   spacing, border width/colour, wrap text and rotation. Select several objects with
-   Shift/Cmd-click to align them, group them, move them together, or delete them.
-   The palette is grouped (Text & data, Layout, Tables) with icons and collapsible
-   sections; Structure collapses each band so long reports stay readable. A **Styles**
-   row applies presets (Heading, Body, Muted, Accent, Card, Danger, and report-only
-   List/Caption/Highlight/Table header). The React workspace Components palette has the
-   same Styles row, and applying one adds the style to the draft. Existing
-   `.yrf` files also expose a Styles palette and style controls (bold/italic/underline,
-   size, colour, alignment) that edit the vendor `style` string and update the approximate
-   canvas; select several objects with Shift/Cmd-click to align them, then **Save**.
+5. The panel on the right always has the same order: **Transform**, **Content and data**,
+   **Text**, **Appearance**, **Layout** and **Advanced**. **Text** has the style presets, font,
+   size, bold/italic/underline/strikethrough, lists, alignment, line height, letter spacing and
+   wrap text. Select several objects with Shift/Ctrl/Cmd-click to align, group, move or delete
+   them; a field then changes all of them, and **Mixed** means their values differ. With nothing
+   selected, the panel shows the page and the chosen section.
+   The left panel has **Layers**, **Add**, **Files** and **Data**. `.yrf` files use the same
+   layout without the Data tab. Their style controls edit the vendor `style` string and update
+   the approximate canvas; choose **Save** when finished.
    Edits no longer ask for confirmation one by one: change anything, then **Save** to
    finalize (or **Save & Build** to also run the project's `npm run build`). Undo/Redo are
    icon buttons (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z); Preview draft and Discard live under **⋯**.
    Leaving the workspace with a draft opens Save & leave / Discard & leave / Stay.
-   Report panels can be resized and toggled; `.yrf` objects expose Layers (Front/Back/Up/
-   Down) and labelled Text/Fill/Border colours. New templates **Credit pre-analysis** and **Approval memo** add summary pages,
-   two-level table headers, highlighted rows, narrative and signature areas. In Structure
+   Side panels can be resized and folded. New templates **Credit pre-analysis** and **Approval memo** add summary pages,
+   two-level table headers, highlighted rows, narrative and signature areas. In Layers
    use ↑/↓ to reorder sections and **Page break before** to start a new page. The report
-   header has an explicit **Exit** button. Remove/Delete actions are filled red.
+   header has one **Back to home** button.
 6. `.yrf` opens in the same studio. Design is explicitly approximate, Code is editable and
    validated. **Save** replaces the opened file for supported caption, data-field and
    geometry, structural and Code changes with no backup; unsupported vendor edits are refused.
@@ -687,12 +823,7 @@ Open **Report Studio** from Home. Use **Report guide** in either the native or Y
 7. Review any export warning before confirming a download. The
    [compatibility matrix](../COMPATIBILITY_MATRIX.md) lists supported actions by format.
 
-In the React editor, the **Style** tab offers a **Formatting palette** for a style
-property such as font, color, border, underline, wrapping or rotation. Enter a CSS
-value and choose **Apply to draft**. For example, select `Underline / strikethrough`,
-enter `underline`, and apply it. Choose **Preview draft** to update the canvas and
-**Save** to write the source. This works on elements with a supported style operation;
-it does not yet provide report presets or automatic list creation. In Report Studio,
+In Report Studio,
 Align and Group apply to a selection within one band so objects in different page
 sections are not aligned using incompatible coordinates.
 
@@ -704,22 +835,21 @@ flowchart LR
   H --> S[Report Studio]
   R --> P[Choose and analyze project]
   P --> C[Select a component]
-  C --> I[Edit properties or events]
+  C --> I[Edit style, props or events]
   I --> V[Review and test]
   S --> F[Choose report folder]
   F --> L[Choose a report]
   L --> D[Design: select, drag, resize]
-  D --> A[Palette: add objects]
-  A --> O[Properties: change values]
+  D --> A[Add tab: add objects]
+  A --> O[Right panel: change values]
   O --> W[Save in place]
   W --> T[Check output and data]
 ```
 
-In React, **Components** contains components and elements that can be added to a
-supported container. In Report Studio, palette and object lists are grouped; expand
-or collapse them to reduce scrolling. Select an object on the page or in the left
-structure to view its properties. **Remove object** removes it from the draft;
-**Exit** prompts when changes are unsaved. For `.yrf`, use **Undo** or **Redo** in
+Both workspaces use the same side panels. **Add** on the left has the objects you can place,
+and **Layers** has the objects already there. Their groups fold, and the application remembers
+which ones you folded. Select an object on the page or in Layers to change it on the right.
+**Back to home** asks what to do when changes are unsaved. For `.yrf`, use **Undo** or **Redo** in
 Design to reverse draft actions such as a property edit or a drag. **Save** writes
 the opened original after a hash check. Verify the output in WaiReport before
 business use.
@@ -730,8 +860,11 @@ A YRF report opens with the whole page in view. Use **Fit page**, **Fit width** 
 zoom buttons. An orange dashed line marks the end of the paper. **Show hidden** displays
 objects and sections that WaiReport does not print; they appear faded.
 
-Shift-click objects to select several, then drag one of them to move the group or use the
-align buttons. Choose **Save** to write the changes.
+Shift-click objects or draw a box around them to select several, then drag one of them to move
+the group, pull a handle to resize them together, or use the align buttons. Protected objects
+stay in place and the status bar counts them. Copy, paste, duplicate and delete work on objects
+whose layout is known. Arrow keys move the selection about 1 mm, or 5 mm with Shift. Choose **Save**
+to write the changes.
 
 ### YRF: image and static layouts
 
@@ -767,7 +900,7 @@ contents and style in Design or hide it from Preview and export.
 
 ### Native table columns and rows
 
-Select a native table to edit its columns in Properties: set field key, heading, relative width, alignment and numeric format. Add or remove static rows when the binding path is empty, or enter a dataset path to use sample data. Change header and border colors, border width and row height. Save, reopen and check Preview and PDF warnings for clipped values. Percent values are entered in percentage points (13.5 displays as 13.50%).
+Select a native table to edit its columns on the right: set field key, heading, relative width, alignment and numeric format. Add or remove static rows when the binding path is empty, or enter a dataset path to use sample data. Change header and border colors, border width and row height. Save, reopen and check Preview and PDF warnings for clipped values. Percent values are entered in percentage points (13.5 displays as 13.50%).
 
 
 To create a total, select a native Field and enter a dataset and field such as `lines.amount` in **Create a total**. Choose **Use total formula**, then Preview with sample data. For a group footer, `group.amount` uses the current group. Verify the output and rounding against independently calculated values.
@@ -788,7 +921,7 @@ To highlight table rows, select a table and set **Conditional table rows**, for 
 3. Under **Merged body cells**, choose **Add merge**. Set the starting row and column (both start at 1) and the number of rows and columns to join. The first cell supplies the displayed value; avoid overlapping ranges.
 4. Enter representative **Sample data**, select **Preview**, and check every page before saving or exporting. HTML keeps a multi-row merge together when it fits on a page. If it cannot fit, cells remain separate. PDF and other exports can simplify these features and show a warning.
 
-In **Structure**, expand a section to rename it and use its layer controls to change the order of elements within that section. Select a data field to choose a field from the available sample data, or enter its binding path manually.
+In **Layers**, expand a section to rename it and use its layer controls to change the order of elements within that section. Select a data field to choose a field from the available sample data, or enter its binding path manually.
 
 The native **Layers** list shows the selected section with frontmost objects first.
 Select a row to select the object, search by type or ID, or use the arrows to move it

@@ -13,6 +13,7 @@ import { decodePdfImage, type PdfImageData } from "./pdf-image.js";
 import { CHART_PALETTE, reportChartOptions } from "../renderers/chart.js";
 import { summarizeCrosstab } from "../core/crosstab.js";
 import { reportBarcode } from "../core/barcode.js";
+import { brokenText, drawOrder, wrappedText } from "../core/text-wrap.js";
 
 const MM = 72 / 25.4;
 type PdfContent = string[] & { unsupportedCharacters: number; clippedCells: number; limitedGraphics: number };
@@ -196,9 +197,11 @@ function drawBand(
   images: Map<string, { name: string; data: PdfImageData }>,
 ): void {
   const bandY = bodyTop - placed.y;
-  for (const source of placed.band.elements) {
+  const scoped = placed.scopeRows ? { ...data, group: placed.scopeRows } : data;
+  const section = placed.band.elements.filter(element => !reportCondition(element, scoped).hidden);
+  for (const source of drawOrder(placed.band.elements)) {
     const original = placed.textFragment !== undefined && source.type === "text" ? { ...source, props: { ...source.props, text: placed.textFragment }, box: { ...source.box, height: Math.max(0, placed.height - source.box.y) } } : source;
-    const condition = reportCondition(original, placed.scopeRows ? { ...data, group: placed.scopeRows } : data);
+    const condition = reportCondition(original, scoped);
     if (condition.hidden) continue;
     const element = condition.color || condition.background ? { ...original, props: { ...original.props, ...(condition.color ? { color: condition.color } : {}), ...(condition.background ? { background: condition.background } : {}) } } : original;
     const x = document.page.margins.left + element.box.x;
@@ -266,9 +269,17 @@ function drawBand(
     } else if (element.type === "text") {
       const textColor = typeof element.props.color === "string" && /^#[0-9a-f]{6}$/i.test(element.props.color) ? [1, 3, 5].map((i) => (parseInt(String(element.props.color).slice(i, i + 2), 16) / 255).toFixed(3)).join(" ") : "0 0 0";
       content.push(`q ${textColor} rg`);
-      String(element.props.text ?? "")
-        .split("\n")
-        .forEach((line, index) => boxLine(content, element, x, y - index * (size / MM) * LINE_HEIGHT, line, size, bold));
+      const text = String(element.props.text ?? "");
+      const flow = original === source && wrappedText(source, section);
+      if (flow) {
+        // The place of the baseline in a line of this height, as browsers set Helvetica and Arial.
+        const baseline = (flow.lineHeight * MM / size - 1.117) / 2 + 0.905;
+        // The lines were measured with this spacing. The next Q ends it.
+        if (typeof element.props.letterSpacing === "number" && element.props.letterSpacing) content.push(`${element.props.letterSpacing.toFixed(2)} Tc`);
+        for (const line of flow.lines) textLine(content, x + line.x, y - line.top - baseline * size / MM, line.text, size, bold);
+      } else if (placed.textFragment !== undefined || element.props.wrap === false) {
+        text.split("\n").forEach((line, index) => boxLine(content, element, x, y - index * (size / MM) * LINE_HEIGHT, line, size, bold));
+      } else for (const line of brokenText(element, text).lines) boxLine(content, element, x, y - line.top, line.text, size, bold);
       content.push("Q");
     } else if (element.type === "field") {
       const textColor = typeof element.props.color === "string" && /^#[0-9a-f]{6}$/i.test(element.props.color) ? [1, 3, 5].map((i) => (parseInt(String(element.props.color).slice(i, i + 2), 16) / 255).toFixed(3)).join(" ") : "0 0 0";
@@ -280,7 +291,9 @@ function drawBand(
       }
       const valueTop = label ? y - LABEL_SIZE / MM * LINE_HEIGHT : y;
       content.push(`q ${textColor} rg`);
-      boxLine(content, element, x, valueTop, fieldText(document, element, data, placed.scopeRows, pageNumber, totalPages), size, bold);
+      const value = fieldText(document, element, data, placed.scopeRows, pageNumber, totalPages);
+      if (element.props.wrap === false) boxLine(content, element, x, valueTop, value, size, bold);
+      else for (const line of brokenText(element, value).lines) boxLine(content, element, x, valueTop - line.top, line.text, size, bold);
       content.push("Q");
     } else if (element.type === "line") {
       content.push(

@@ -617,7 +617,11 @@ export async function startStudio(options: StudioOptions = {}) {
             const next = draft ?? new SourceDraft(current().projectRoot);
             const result = url.pathname === "/api/draft/edit"
               ? await next.edit(data as any)
-              : await next.editGroup(Array.isArray(data.items) ? data.items as any : []);
+              : data.operation === "remove"
+                ? await next.removeGroup(Array.isArray(data.items) ? data.items as any : [])
+              : data.operation === "duplicate"
+                ? await next.duplicateGroup(Array.isArray(data.items) ? data.items as any : [], data.targetId === undefined ? undefined : string(data.targetId, "target"))
+                : await next.editGroup(Array.isArray(data.items) ? data.items as any : []);
             draft = next;
             preview.syncDraft(next.sources);
             await persistDraft();

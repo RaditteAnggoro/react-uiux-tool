@@ -222,7 +222,14 @@ export function collectStringSpans(text: string): StringSpan[] {
 
 /** Append to one existing band without rewriting the remainder of the source. */
 export function appendYrfObject(text: string, bandPath: string, object: Record<string, unknown>): { text: string; objectPath: string } {
+  const result = appendYrfObjects(text, bandPath, [object]);
+  return { text: result.text, objectPath: result.objectPaths[0]! };
+}
+
+/** Add objects at the end of one band, in one change. */
+export function appendYrfObjects(text: string, bandPath: string, added: Array<Record<string, unknown>>): { text: string; objectPaths: string[] } {
   if (!/^layout\.(?:(?:pages\[\d+\]\.bands\[\d+\])|reportHeader|reportFooter)$/.test(bandPath)) throw new Error("Invalid report band");
+  if (!added.length) return { text, objectPaths: [] };
   const document = JSON.parse(text.replace(/^\uFEFF/, ""));
   const band = valueAtPath(document, parseYrfPath(bandPath));
   if (!band || typeof band !== "object" || !Array.isArray((band as Record<string, unknown>).objects)) throw new Error("The band does not contain an objects array");
@@ -232,32 +239,118 @@ export function appendYrfObject(text: string, bandPath: string, object: Record<s
   const matches = spans.filter((span) => span.path === `${bandPath}.objects` && span.kind === "array");
   if (matches.length !== 1) throw new Error("The band has ambiguous object arrays");
   const end = matches[0]!.end - 1;
-  const next = text.slice(0, end) + (objects.length ? "," : "") + JSON.stringify(object) + text.slice(end);
+  const next = text.slice(0, end) + (objects.length ? "," : "") + added.map((object) => JSON.stringify(object)).join(",") + text.slice(end);
   JSON.parse(next.replace(/^\uFEFF/, ""));
-  return { text: next, objectPath: `${bandPath}.objects[${objects.length}]` };
+  return { text: next, objectPaths: added.map((_, index) => `${bandPath}.objects[${objects.length + index}]`) };
+}
+
+const editableObject = (object: unknown) => !!object && typeof object === "object" && !Array.isArray(object) &&
+  yrfObjectCapability(String((object as Record<string, unknown>).type)) === "visual" && !Object.keys(object).some(hasYrfScriptField);
+
+/** Selected objects per band, with the source span of every object in that band. */
+function chosenObjects(text: string, objectPaths: string[]) {
+  const document = JSON.parse(text.replace(/^\uFEFF/, ""));
+  const byBand = new Map<string, Set<number>>();
+  for (const objectPath of objectPaths) {
+    const match = /^(layout\.(?:(?:pages\[\d+\]\.bands\[\d+\])|reportHeader|reportFooter)\.objects)\[(\d+)\]$/.exec(objectPath);
+    if (!match) throw new Error("Invalid report object path");
+    byBand.set(match[1]!, (byBand.get(match[1]!) ?? new Set()).add(Number(match[2])));
+  }
+  const spans: ContainerSpan[] = [];
+  collectScalarSpans(text, spans);
+  return [...byBand].map(([path, chosen]) => {
+    const objects = valueAtPath(document, parseYrfPath(path));
+    if (!Array.isArray(objects) || [...chosen].some((index) => index >= objects.length)) throw new Error("Object not found");
+    const found = objects.map((_, index) => spans.filter((span) => span.path === `${path}[${index}]` && span.kind === "object"));
+    if (spans.filter((span) => span.path === path && span.kind === "array").length !== 1 || found.some((entry) => entry.length !== 1))
+      throw new Error("Object array is ambiguous or contains unsupported values");
+    return { path, objects: objects as unknown[], chosen, entries: found.map((entry) => entry[0]!) };
+  });
 }
 
 /** Remove one object while retaining the surrounding source and every other object. */
 export function removeYrfObject(text: string, objectPath: string): string {
-  const match = /^(layout\.(?:(?:pages\[\d+\]\.bands\[\d+\])|reportHeader|reportFooter)\.objects)\[(\d+)\]$/.exec(objectPath);
-  if (!match) throw new Error("Invalid report object path");
-  const document = JSON.parse(text.replace(/^\uFEFF/, ""));
-  const objects = valueAtPath(document, parseYrfPath(match[1]!));
-  if (!Array.isArray(objects) || Number(match[2]) >= objects.length) throw new Error("Object not found");
-  const object = objects[Number(match[2])];
-  if (!object || typeof object !== "object" || Array.isArray(object) || yrfObjectCapability(String((object as Record<string, unknown>).type)) !== "visual" || Object.keys(object).some(hasYrfScriptField)) throw new Error("Unsupported or scripted objects cannot be removed visually");
-  const spans: ContainerSpan[] = [];
-  collectScalarSpans(text, spans);
-  const arraySpans = spans.filter((span) => span.path === match[1] && span.kind === "array");
-  const entries = objects.map((_, index) => spans.filter((span) => span.path === `${match[1]}[${index}]` && span.kind === "object"));
-  if (arraySpans.length !== 1 || entries.some((entry) => entry.length !== 1)) throw new Error("Object array is ambiguous or contains unsupported values");
-  const index = Number(match[2]);
-  const target = entries[index]![0]!;
-  const start = index > 0 ? entries[index - 1]![0]!.end : target.start;
-  const end = index === 0 && entries.length > 1 ? entries[1]![0]!.start : target.end;
-  const next = text.slice(0, start) + text.slice(end);
+  return removeYrfObjects(text, [objectPath]);
+}
+
+export function removeYrfObjects(text: string, objectPaths: string[]): string {
+  const cuts: Array<{ start: number; end: number }> = [];
+  for (const { objects, chosen, entries } of chosenObjects(text, objectPaths)) {
+    if ([...chosen].some((index) => !editableObject(objects[index]))) throw new Error("Unsupported or scripted objects cannot be removed visually");
+    const firstKept = entries.findIndex((_, index) => !chosen.has(index));
+    if (firstKept === -1) { cuts.push({ start: entries[0]!.start, end: entries.at(-1)!.end }); continue; }
+    // Each removed object takes the separator on the side of the objects that stay.
+    if (firstKept > 0) cuts.push({ start: entries[0]!.start, end: entries[firstKept]!.start });
+    for (const index of chosen) if (index > firstKept) cuts.push({ start: entries[index - 1]!.end, end: entries[index]!.end });
+  }
+  const next = cuts.sort((a, b) => b.start - a.start).reduce((result, cut) => result.slice(0, cut.start) + result.slice(cut.end), text);
   JSON.parse(next.replace(/^\uFEFF/, ""));
   return next;
+}
+
+/** Put a selection in front of or behind the rest of its band, in its present order. */
+export function orderYrfObjects(text: string, objectPaths: string[], position: "front" | "back"): { text: string; objectPaths: string[] } {
+  const paths: string[] = [], changes: Array<{ start: number; end: number; body: string }> = [];
+  for (const { path, objects, chosen, entries } of chosenObjects(text, objectPaths)) {
+    if (!objects.every(editableObject)) throw new Error("Unsupported or scripted objects cannot be reordered visually");
+    const all = objects.map((_, index) => index), picked = all.filter((index) => chosen.has(index)), rest = all.filter((index) => !chosen.has(index));
+    const order = position === "front" ? [...rest, ...picked] : [...picked, ...rest];
+    paths.push(...picked.map((index) => `${path}[${order.indexOf(index)}]`));
+    // The separators keep their places, so only the object bodies trade positions.
+    if (order.some((index, at) => index !== at)) changes.push({ start: entries[0]!.start, end: entries.at(-1)!.end, body: order.map((index, at) =>
+      (at ? text.slice(entries[at - 1]!.end, entries[at]!.start) : "") + text.slice(entries[index]!.start, entries[index]!.end)).join("") });
+  }
+  const next = changes.sort((a, b) => b.start - a.start).reduce((result, change) => result.slice(0, change.start) + change.body + result.slice(change.end), text);
+  JSON.parse(next.replace(/^\uFEFF/, ""));
+  return { text: next, objectPaths: paths };
+}
+
+export interface CopiedYrfObject { bandPath: string; object: Record<string, unknown> }
+
+/** The selected objects as plain values. Unsupported and scripted objects are left out. */
+export function copyYrfObjects(text: string, objectPaths: string[]): CopiedYrfObject[] {
+  const document = JSON.parse(text.replace(/^\uFEFF/, ""));
+  return objectPaths.flatMap((objectPath) => {
+    const object = valueAtPath(document, parseYrfPath(objectPath));
+    return editableObject(object) ? [{ bandPath: objectPath.replace(/\.objects\[\d+\]$/, ""), object: object as Record<string, unknown> }] : [];
+  });
+}
+
+/** Paste copies next to their originals, with new names. `bandPath` puts them all in one band. */
+export function pasteYrfObjects(text: string, copies: CopiedYrfObject[], offset: number, bandPath?: string): { text: string; objectPaths: string[] } {
+  const names = new Set<string>();
+  const collect = (value: unknown): void => {
+    if (!value || typeof value !== "object") return;
+    if (!Array.isArray(value) && typeof (value as { name?: unknown }).name === "string") names.add((value as { name: string }).name);
+    for (const child of Object.values(value)) collect(child);
+  };
+  collect(JSON.parse(text.replace(/^\uFEFF/, "")));
+  const byBand = new Map<string, Array<Record<string, unknown>>>();
+  for (const copy of copies) {
+    const object = structuredClone(copy.object);
+    for (const field of ["left", "top", "x1", "x2", "y1", "y2"]) {
+      const value = object[field];
+      if (typeof value === "number") object[field] = value + offset;
+      else if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) object[field] = String(Number(value) + offset);
+    }
+    if (typeof object.name === "string") {
+      const base = object.name.replace(/\d+$/, "") || "object";
+      let index = 1;
+      while (names.has(`${base}${index}`)) index += 1;
+      object.name = `${base}${index}`;
+      names.add(object.name as string);
+    }
+    const target = bandPath ?? copy.bandPath;
+    byBand.set(target, [...byBand.get(target) ?? [], object]);
+  }
+  const objectPaths: string[] = [];
+  let next = text;
+  for (const [target, objects] of byBand) {
+    const result = appendYrfObjects(next, target, objects);
+    next = result.text;
+    objectPaths.push(...result.objectPaths);
+  }
+  return { text: next, objectPaths };
 }
 
 /** Reorder supported objects in their band (paint order), preserving object contents. */

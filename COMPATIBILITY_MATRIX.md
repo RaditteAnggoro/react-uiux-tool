@@ -22,14 +22,15 @@ the November 26 follow-up. CI covers Linux, Windows and macOS. Tool versions: Re
 | Wrapped component contracts                        | Tested subset              | Static `memo`/`forwardRef` chains expose destructured public prop names, including renamed callbacks; arbitrary HOCs remain unverified |
 | Project palette insertion and styles                | Tested subset              | Component CSS modules retained in browser fixture; known missing required TypeScript props rejected; JavaScript/complex contracts and arbitrary styling remain incomplete |
 | Named event bindings                                | Tested subset              | Fixture coverage adds, changes, removes, and undoes named bindings; inline expressions remain source-owned and business behavior is not inferred          |
-| `.map()`, conditional JSX, spread/dynamic ownership | Inspect/read-only          | Demo and engine fixtures expose reasons; no single-row rewrite promise                                                                                  |
+| Conditional JSX (`&&`, `? :`)                       | Tested subset              | Literal text and simple literal props are editable; condition, position, style, events and structure stay in code; engine and browser tests passed     |
+| `.map()`, callbacks, spread/dynamic ownership       | Inspect/read-only          | Demo and engine fixtures expose reasons; no single-row rewrite promise                                                                                  |
 | Reusable local project components                   | Tested subset              | Components filters out business views/pages/screens/routes and nonvisual modules; drag stages JSX and relative imports; default/named and memo/forwardRef-wrapped exports supported |
-| Selection, move, align, delete, and Undo             | Tested subset              | Static elements with event bindings can be deleted and undone; ambiguous repeated component instances require exact source-tree selection; runtime identity and all project layouts remain unverified |
+| Selection, move, align, delete, and Undo             | Tested subset              | Static elements with event bindings can be deleted and undone, several from one source file in one step; palette drops use the editable container under the pointer; ambiguous repeated component instances require exact source-tree selection; runtime identity and all project layouts remain unverified |
 | Canvas position equals saved position | Tested subset | Browser fixture moves, nudges and aligns objects whose margins come from CSS, `rem`, `auto` and flex, then compares the page before and after Save within 1 px. Up to 100 objects per step. Measured at the chosen canvas width; components that ignore `style` return with a warning. |
 | Canvas widths | Tested subset | Desktop 1280, tablet 768 and mobile 390 px render at their real width and scale to fit; device APIs are not emulated. |
 | Page tabs | Tested subset | Up to three tabs keep draft, selection and scroll position in a synthetic multi-screen project. A fourth screen replaces a clean tab and says which. |
 | Existing JSX subtree duplication                    | Tested subset              | Copies without identities or spreads into an eligible container in the same file and scope; one literal identity may be changed for a sibling; multiple identities and ID references are rejected |
-| Direct local context-provider inference             | Tested subset              | Provider-backed menu fixture and a large private application check passed; nested/dynamic/router/auth setup is not promised                               |
+| Local context-provider inference                    | Tested subset              | Providers needed by a component, its hooks and local imports are mounted in dependency order; browser fixture and a large private application check passed; dynamic, router and package providers are not promised |
 | Isolated Design fetch/XHR service guard             | Tested subset              | Cross-origin, non-GET/HEAD, and `.SVC` requests receive a generic local empty envelope; App preview remains unchanged                            |
 | TypeScript/JavaScript config aliases                | Tested subset              | `tsconfig.json`, `jsconfig.json`, local `extends`/project references, `baseUrl`, multiple path targets, exact and terminal `/*` aliases                 |
 | Lazy-loaded screen references                       | Tested subset              | Literal `React.lazy(() => import("..."))` and imported `lazy` default-export usages are linked in static fixtures; computed imports and arbitrary factories remain unresolved |
@@ -107,6 +108,13 @@ Group movement: a Playwright fixture with two plain `<button>` objects verifies 
 applies `marginLeft` to both selected objects in a single draft operation, not only
 compound/date/combo controls.
 
+Shared side panels (23 December 2026): React, native reports and `.yrf` use the same panel
+frame. The left panel has Layers, Add and Files, plus Data for native reports; the React panel
+on the right has Style, Props & events and Info. These replace the Pages/Components views and
+the Props, Style, Layout, Events, Data and A11y tabs named in the older entries below. Fields
+apply to the whole selection and mark differing values as Mixed. Coverage: Chromium tests at
+1024 to 1920 px wide. Supported file formats and source operations are unchanged.
+
 Seamless UX Phase B (13 November 2026): analyzer discovers compound member
 components assigned as `Form.Field = ...` (props from destructuring) and resolves usages
 to that contract; clicking an inner input/select maps through its component usage to the
@@ -119,6 +127,27 @@ draft edit-group path. Playwright covers logical owner selection, outline presen
 two-group modifier selection. Boundaries: the outline wrapper is a DOM heuristic, not a
 source-declared group; compound contract resolution covers statically assigned members,
 not arbitrary HOC/dynamic definitions; per-tab drafts and no-reload editing remain open.
+
+Shared canvas interaction (24 December 2026): React, native reports and `.yrf` use one set of
+rules for snapping, guides, resize frames, alignment and distribution (`src/canvas/geometry.ts`).
+Playwright with real pointer input in Chrome covers Shift+click at every edge followed by a drag at
+50%, 100% and 160%, one-frame resize of several objects, Alt and Shift while dragging, selection
+boxes, clipboard and duplicate with one undo step, the object menu, in-place text and the drop
+place in React. Boundaries: the React canvas was exercised with Vite projects on macOS Chrome;
+Safari and Firefox were not checked, and a real trackpad pinch was only simulated as Ctrl+wheel.
+
+Text around objects (24 December 2026): on one fixture with 65 lines around a box, a diamond outline
+and a full-width object, every line starts within 0.5 mm in Design, HTML and PDF (Playwright in
+Chrome on macOS). Unit tests cover all modes, sides, distances, two objects, text that does not fit
+and the checks of the file format. The PDF text of 13 of the 15 templates did not change; in
+`preAnalysis` and `approvalMemo` only the paragraphs that ran off the page did. React wrapping was
+exercised in one Vite project with a floated element, an SVG outline and a flex child.
+
+Tools and palettes (24 December 2026): Playwright in Chrome covers font, color and alignment of ten
+native report objects as one undo step each, a CSS variable written as `var(--name)` to ten React
+objects in one step, colors from the file in `.yrf`, drawn boxes and lines, saved styles and pieces,
+and the remembered palette order. The screen color picker was tested with a stand-in for the
+browser's `EyeDropper`, and is hidden where a browser has none.
 
 Seamless UX Phase A (13 November 2026): React Studio now keeps only Pages/Components
 navigation and Design/Code modes, starts the controlled Vite preview with one explicit

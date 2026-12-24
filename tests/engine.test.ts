@@ -1,4 +1,5 @@
-import { createIdRemap, RenderedIds } from "../studio/src/source-ids.js";
+import { createIdRemap, RenderedIds, sourceVersion } from "../studio/src/source-ids.js";
+import { outlineUrl, wrapChoice, wrapStyles, type StyleValue } from "../studio/src/features/react-studio/wrap-styles.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -16,6 +17,7 @@ import os from "node:os";
 import {
   analyzeProject,
   createPatch,
+  createMultiDuplicatePatch,
   createMultiStylePatch,
   applyPatch,
   undoPatch,
@@ -458,7 +460,7 @@ test("blocks map/conditional/spread, expression and event editing", async () => 
   );
   try {
     const r = await analyzeProject(f.root);
-    for (const el of r.elements.filter((e) => e.dynamic))
+    for (const el of r.elements.filter((e) => e.dynamic && !e.conditional))
       await assert.rejects(
         createPatch(f.root, req(el, "prop", "bad", "title")),
         /expression|Repeated|Conditional|Spread/i,
@@ -481,6 +483,42 @@ test("blocks map/conditional/spread, expression and event editing", async () => 
       }),
       /Unknown/,
     );
+  } finally {
+    await f.cleanup();
+  }
+});
+test("conditional JSX: literal text and props are editable, everything else stays in code", async () => {
+  const source = `const Tag=({label,tone}:{label:string;tone?:"a"|"b"})=><b className={tone}>{label}</b>;
+export default function App(){const node = busy ? <i title="wait">Wait</i> : null;return <main>
+{open && <p title="t1" className={cls} style={{color:"red"}}>Open</p>}
+{tab === 1 ? <h2>One</h2> : (<><h3>Two</h3><Tag label="Three" tone="a" /></>)}
+{open && <p>Total {count}</p>}
+{open && <input value="x" {...rest} />}
+{open && rows.map(row => <em title="row">Row</em>)}
+{rows.map(row => row.on && <u title="on">On</u>)}
+{open && render(() => <s title="cb">Callback</s>)}
+{open && [<q title="list">List</q>]}
+<Card icon={open && <small title="slot">Slot</small>} /></main>}`;
+  const f = await fixture(source);
+  try {
+    const r = await analyzeProject(f.root);
+    const at = (tag: string, text?: string) => r.elements.find((e) => e.tag === tag && (text === undefined || e.text === text))!;
+    for (const [el, from, to] of [[at("p", "Open"), ">Open<", ">New<"], [at("h2"), ">One<", ">New<"], [at("h3"), ">Two<", ">New<"], [at("i"), ">Wait<", ">New<"]] as const) {
+      assert.equal(el.editability, "EDITABLE", el.tag);
+      assert.equal((await createPatch(f.root, req(el, "text", "New"))).after, source.replace(from, to));
+    }
+    assert.equal((await createPatch(f.root, req(at("p", "Open"), "prop", "t2", "title"))).after, source.replace('"t1"', '"t2"'));
+    const usage = r.elements.find((e) => e.tag === "Tag")!;
+    assert.equal((await createPatch(f.root, req(usage, "prop", "b", "tone"))).after, source.replace('tone="a"', 'tone="b"'));
+    await assert.rejects(createPatch(f.root, req(at("p", "Open"), "prop", "x", "className")), /Expression/);
+    for (const operation of ["remove", "duplicate", "move", "insert", "style", "event"] as const)
+      await assert.rejects(createPatch(f.root, { ...req(at("p", "Open"), operation, "blue", "color"), direction: "up" }), /condition in code|structurally/, operation);
+    // Text next to an expression, spreads, rows, callbacks, lists and slots stay read-only.
+    for (const el of [r.elements.find((e) => e.tag === "p" && e.text === null)!, at("input"), at("em"), at("u"), at("s"), at("q"), at("small")]) {
+      assert.equal(el.editability, "READ_ONLY", el.tag);
+      await assert.rejects(createPatch(f.root, req(el, "prop", "x", "title")), el.tag);
+      await assert.rejects(createPatch(f.root, req(el, "text", "x")), el.tag);
+    }
   } finally {
     await f.cleanup();
   }
@@ -1033,21 +1071,37 @@ test("grouped edits keep every object identifiable and accept one hundred object
     const text = (id: string | null) => after.find((element) => element.id === id)?.text;
     for (const index of [0, 1, 50, 99, 100]) assert.equal(text(remap(rows[index]!.id)), `Row ${index}`);
 
-    // The open page still carries the ids from before the edit.
+    // The open page shows the source from before or after the edit, depending on the hot update.
     const rendered = new RenderedIds();
-    rendered.apply(patch.file, before, remap);
-    assert.equal(text(rendered.toCurrent(rows[50]!.id)), "Row 50");
-    assert.equal(rendered.toRendered(remap(rows[50]!.id)!), rows[50]!.id);
+    const old = sourceVersion(patch.beforeHash), current = sourceVersion(patch.afterHash), moved = remap(rows[50]!.id)!;
+    rendered.apply(patch, before, remap);
+    assert.equal(text(rendered.toCurrent(rows[50]!.id, old)), "Row 50");
+    assert.equal(rendered.toCurrent(moved, current), moved);
+    assert.deepEqual(rendered.toRendered(moved), { [old]: rows[50]!.id });
     const removal = createIdRemap(after, after.filter((element) => element.text !== "Row 50"), {
       file: patch.file, operation: "remove", before: patch.after, after: patch.after.replace(/<p[^>]*>Row 50<\/p>/, ""),
     });
-    rendered.apply(patch.file, after, removal);
-    assert.equal(rendered.toCurrent(rows[50]!.id), null);
-    rendered.reset();
-    assert.equal(rendered.toCurrent(rows[50]!.id), rows[50]!.id);
+    rendered.apply({ file: patch.file, beforeHash: patch.afterHash, afterHash: "removed-row" }, after, removal);
+    assert.equal(rendered.toCurrent(rows[50]!.id, old), null);
+    assert.equal(rendered.toCurrent(moved, current), null);
+    // Undo returns to the version the page still shows.
+    rendered.apply({ file: patch.file, beforeHash: "removed-row", afterHash: patch.afterHash }, after.filter((element) => element.text !== "Row 50"), (id) => id);
+    assert.equal(rendered.toCurrent(moved, current), moved);
   } finally {
     await f.cleanup();
   }
+});
+test("ids of the version that the page still shows survive any number of edits", () => {
+  const element = (start: number) => ({ id: `App.tsx:${start}`, source: { file: "App.tsx", start } }) as Parameters<RenderedIds["apply"]>[1][number];
+  const run = (shown: string[]) => {
+    const rendered = new RenderedIds();
+    rendered.shown = new Set(shown);
+    for (let step = 0; step < 30; step++)
+      rendered.apply({ file: "App.tsx", beforeHash: `v${step}`, afterHash: `v${step + 1}` }, [element(step)], () => `App.tsx:${step + 1}`);
+    return rendered;
+  };
+  assert.equal(run(["v0"]).toCurrent("App.tsx:0", "v0"), "App.tsx:30");
+  assert.equal(Object.keys(run(["v0"]).toRendered("App.tsx:30")).length, 13, "other old versions are still dropped");
 });
 test("direct canvas movement updates both axes of one element atomically", async () => {
   const source =
@@ -1344,4 +1398,129 @@ test("compound member assignments resolve Form.Field as a component contract", a
   } finally {
     await f.cleanup();
   }
+});
+test("several objects are removed in one draft step and one undo restores them", async () => {
+  const source = 'export default function App(){return <main><p>One</p><section><p>Inner</p></section><p>Two</p><p>{Date.now()}</p></main>}';
+  const f = await fixture(source);
+  try {
+    const report = await analyzeProject(f.root);
+    const item = (element: (typeof report.elements)[number]) => ({
+      file: element.source.file, elementId: element.id, expectedHash: element.hash, scope: "instance" as const,
+    });
+    const one = report.elements.find((element) => element.text === "One")!;
+    const inner = report.elements.find((element) => element.text === "Inner")!;
+    const section = report.elements.find((element) => element.tag === "section")!;
+    const draft = new SourceDraft(f.root);
+    // The nested paragraph goes with its section instead of being removed twice.
+    const result = await draft.removeGroup([item(one), item(section), item(inner)]);
+    assert.equal(result.patch.after, source.replace("<p>One</p>", "").replace("<section><p>Inner</p></section>", ""));
+    assert.equal(draft.count, 1);
+    await draft.undo();
+    assert.equal(draft.sources.size, 0);
+    await assert.rejects(draft.removeGroup([{ ...item(one), expectedHash: "stale" }, item(section)]), /changed externally/);
+    const root = report.elements.find((element) => element.tag === "main")!;
+    await assert.rejects(draft.removeGroup([item(one), item(root)]), /cannot be removed/);
+    assert.equal(draft.count, 0);
+  } finally { await f.cleanup(); }
+});
+
+test("a selection is copied in one step, next to itself or into a container, and every object stays identifiable", async () => {
+  const source = `export default function App(){
+  return <main>
+    <section><b>One</b><i>Two</i></section>
+    <p>Three</p>
+    <p>Four</p>
+    <aside id="only">Five</aside>
+    <ul></ul>
+  </main>
+}`;
+  const f = await fixture(source);
+  try {
+    const before = (await analyzeProject(f.root)).elements;
+    const find = (tag: string, text?: string) => before.find((element) => element.tag === tag && (text === undefined || element.text === text))!;
+    const item = (element: (typeof before)[number]) => ({ file: element.source.file, elementId: element.id, expectedHash: element.hash, scope: "instance" as const });
+    const section = find("section"), one = find("b"), three = find("p", "Three"), four = find("p", "Four");
+
+    // The object inside the selected section goes along with it.
+    const patch = await createMultiDuplicatePatch(f.root, [item(four), item(one), item(section)]);
+    assert.match(patch.after, /<section><b>One<\/b><i>Two<\/i><\/section>\n {4}<section><b>One<\/b><i>Two<\/i><\/section>\n {4}<p>Three<\/p>\n {4}<p>Four<\/p>\n {4}<p>Four<\/p>\n/);
+    assert.deepEqual(patch.created!.map(([start, end]) => patch.after.slice(start, end)), ["<section><b>One</b><i>Two</i></section>", "<p>Four</p>"]);
+    await applyPatch(f.root, patch, true);
+    const after = (await analyzeProject(f.root)).elements;
+    const remap = createIdRemap(before, after, patch);
+    for (const element of before) {
+      const next = after.find((candidate) => candidate.id === remap(element.id));
+      assert.deepEqual([next?.tag, next?.text], [element.tag, element.text]);
+    }
+    for (const [start] of patch.created!) assert.ok(after.some((element) => element.id === `${patch.file}:${start}`));
+    // Undo takes the copies away and gives the originals their old ids back.
+    const undo = createIdRemap(after, before, { file: patch.file, before: patch.after, after: patch.before, operation: "duplicate", removed: patch.created });
+    for (const element of before) assert.equal(undo(remap(element.id)), element.id);
+    assert.equal(undo(`${patch.file}:${patch.created![0]![0]}`), null);
+    await writeFile(path.join(f.root, "src/App.tsx"), source);
+
+    const pasted = await createMultiDuplicatePatch(f.root, [item(four), item(three)], section.id);
+    assert.match(pasted.after, /<i>Two<\/i><p>Three<\/p>\n<p>Four<\/p><\/section>/);
+    await assert.rejects(createMultiDuplicatePatch(f.root, [item(three), item(four)], find("ul").id), /li children only/);
+    await assert.rejects(createMultiDuplicatePatch(f.root, [item(three), item(section)], section.id), /outside the copied component/);
+    await assert.rejects(createMultiDuplicatePatch(f.root, [item(three), item(find("aside"))]), /has an id, name, or key/);
+    await assert.rejects(createMultiDuplicatePatch(f.root, [item(three)]), /between 2 and 100/);
+  } finally { await f.cleanup(); }
+});
+test("an element goes right before or after a written one, also beside a list that code draws", async () => {
+  const f = await fixture(`export default function App(){
+  return <main>
+    {[1, 2].map((n) => <b key={n}>{n}</b>)}
+    <p>Text</p>
+  </main>
+}`);
+  try {
+    const { elements } = await analyzeProject(f.root);
+    const p = elements.find((element) => element.tag === "p")!;
+    const place = (element: (typeof elements)[number], position: "before" | "after") =>
+      createPatch(f.root, { ...req(element, "insert"), name: "h2", value: "New", position });
+    assert.match((await place(p, "before")).after, /\)\}\n {4}<h2>New<\/h2>\n {4}<p>Text<\/p>\n {2}<\/main>/);
+    assert.match((await place(p, "after")).after, /<p>Text<\/p>\n {4}<h2>New<\/h2>\n {2}<\/main>/);
+    await assert.rejects(place(elements.find((element) => element.tag === "b")!, "after"), /Dynamic or repeated/);
+    await assert.rejects(place(elements.find((element) => element.tag === "main")!, "after"), /JSX container/);
+  } finally { await f.cleanup(); }
+});
+test("a new style property is written like the ones around it", async () => {
+  const f = await fixture(`export default function App(){return <main><p style={{ color: "red" }}>A</p><b style={{}}>B</b><i style={{ color: "red", }}>C</i></main>}`);
+  try {
+    const { elements } = await analyzeProject(f.root);
+    const style = async (tag: string) => (await createPatch(f.root, { ...req(elements.find((element) => element.tag === tag)!, "style"), name: "width", value: "10px" })).after;
+    assert.match(await style("p"), /<p style=\{\{ color: "red", width: "10px" \}\}>/);
+    assert.match(await style("b"), /<b style=\{\{ width: "10px" \}\}>/);
+    assert.match(await style("i"), /<i style=\{\{ color: "red", width: "10px", \}\}>/);
+  } finally { await f.cleanup(); }
+});
+
+test("text wrapping styles are written only with safe values", async () => {
+  const f = await fixture('export default function App(){return <main><img src="/a.png" alt="A" /></main>}');
+  try {
+    const image = (await analyzeProject(f.root)).elements.find((element) => element.tag === "img")!;
+    const style = (name: string, value: string | number) => createPatch(f.root, req(image, "style", value, name));
+    for (const [name, value] of [["float", "left"], ["clear", "both"], ["shapeOutside", 'url("/a.png")'], ["shapeOutside", "polygon(0% 0%, 100% 0%, 50% 100%)"], ["shapeOutside", "margin-box"],
+      ["shapeMargin", 8], ["shapeMargin", "0.5rem"], ["zIndex", -1], ["zIndex", "auto"], ["verticalAlign", "middle"]] as const)
+      assert.match((await style(name, value)).after, new RegExp(`${name}: `), `${name} ${value}`);
+    for (const [name, value] of [["float", "center"], ["clear", "all"], ["shapeOutside", 'url("a.png"); color: red'], ["shapeOutside", "url(javascript:alert(1))"], ["shapeOutside", "paint(x)"],
+      ["shapeMargin", -2], ["shapeMargin", "calc(1px)"], ["zIndex", 1.5], ["zIndex", "9999999"], ["verticalAlign", "12px"]] as const)
+      await assert.rejects(() => style(name, value), /Allowed style values/, `${name} ${value}`);
+  } finally { await f.cleanup(); }
+});
+test("a wrap choice is recognised from the styles it wrote, and the next choice takes them back", () => {
+  const own: Record<string, StyleValue> = { color: "red", marginRight: 4 };
+  const read = (name: string) => own[name];
+  for (const choice of ["square", "tight", "topBottom", "inline", "behind", "front", "square", "front", "tight"] as const) {
+    for (const [name, value] of wrapStyles(choice, read, 'url("/a.png")')) own[name] = value;
+    assert.equal(wrapChoice(read), choice);
+    assert.equal(own.color, "red");
+    assert.equal(own.marginRight, 4);
+  }
+  assert.equal(wrapChoice(() => undefined), undefined);
+  assert.equal(wrapChoice((name) => name === "float" ? null : undefined), null);
+  assert.ok(!wrapStyles("front", () => undefined, null, true).some(([name]) => name === "position"));
+  assert.equal(outlineUrl("/a.png"), 'url("/a.png")');
+  for (const src of [undefined, 4, "data:image/png;base64,AA==", 'x") red', "a b.png", "javascript:alert(1)"]) assert.equal(outlineUrl(src), null, String(src));
 });

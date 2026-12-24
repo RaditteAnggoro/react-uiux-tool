@@ -6,7 +6,6 @@ import {
   Suspense,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useId,
   useMemo,
   useRef,
@@ -24,24 +23,64 @@ import { api, setProject, setToken } from "./api";
 import NextRuntimeView from "./NextRuntimeView";
 import { vscodeSourceUrl } from "./source-location";
 import { sourceLineRange } from "./code-location";
-import { createIdRemap, RenderedIds } from "./source-ids";
+import Shortcuts from "./Shortcuts";
+import { createIdRemap, RenderedIds, sourceVersion } from "./source-ids";
 import ComponentBoards from "./ComponentBoards";
+import { flushSync } from "react-dom";
 import { isBoardProvider } from "../../src/engine/board-providers";
+import { STYLE_KEYS } from "../../src/engine/style-keys";
 import CssTokenEditor from "./CssTokenEditor";
 import { en, id, evidenceText, type Key } from "./i18n";
 import { releaseHistory } from "./release-history";
+import { Icon } from "./ui/icons";
+import { TextField } from "./ui/fields";
+import { cssHex, rememberColor, resolveVariable, type ColorTarget, type Swatch } from "./ui/colors";
+import { colorPalettes, PaletteDock, ToolStrip, useColorTarget, useToolEscape, type Tool } from "./ui/palettes";
+import { IconButton, PanelResizer, PanelTabs, PropertyRow, Section, usePanels, usePanelWidth, useStoredChoice } from "./ui/panel";
+import DesignControls, { sharedStyle } from "./features/react-studio/DesignControls";
+import { ContextMenu, isSelectionClick, type MenuEntry } from "./ui/context-menu";
+import { canvasAction, isTyping, type CanvasAction } from "./ui/shortcuts";
+import { wheelZoom } from "./ui/canvas";
+import type { AlignTo, ArrangeAction } from "./ui/arrange";
+import type { AlignMode, Box, Handle } from "./canvas/geometry";
+import InsertElement from "./features/react-studio/InsertElement";
+import { EventEditor, PropsEditor } from "./features/react-studio/PropsEditor";
 const ReportStudio = lazy(() => import("./features/report-studio/ReportStudio"));
 type Screen = "home" | "wizard" | "open" | "analysis" | "studio" | "report";
 type ModalName = "language" | "preview" | "about" | "guide" | "review" | "leave-project" | "close-tab" | "history" | null;
-type PageTab = { id: string; path: string; name: string; file: string; selectedId: string | null; selectedIds: string[]; inspectorTab: Key; zoom: number; kind?: "route" | "design"; componentId?: string };
+type InspectorTab = "design" | "props" | "info";
+type LeftTab = "layers" | "add" | "files";
+/** A change from the side panel. It waits while another change is being written. */
+type PanelEdit = { key: string; ids: string[]; operation: PatchRequest["operation"]; extra: Partial<PatchRequest> };
+type PageTab = { id: string; path: string; name: string; file: string; selectedId: string | null; selectedIds: string[]; inspectorTab: InspectorTab; zoom: number; kind?: "route" | "design"; componentId?: string };
 type CanvasPosition = { elementId: string; instanceIndex: number };
-type CanvasItem = { elementId: string | null; instanceIndex: number; component: boolean; roots?: string[] };
-type PlacementRequest = { dx?: number; dy?: number; align?: "top" | "bottom" | "left" | "right" };
+/** `rendered` holds the id for each source version the page may still show. */
+type CanvasId = { elementId: string; rendered: Record<string, string> };
+type CanvasItem = CanvasId & { instanceIndex: number; component: boolean; roots?: CanvasId[] };
+type PlacementRequest = {
+  dx?: number; dy?: number;
+  align?: AlignMode; distribute?: "x" | "y"; to?: "selection" | "parent" | "page";
+  /** Frames in page pixels. Every object keeps its share of the frame. */
+  resize?: { from: Box; to: Box; handle: Handle };
+};
+type InsertPosition = NonNullable<PatchRequest["position"]>;
+type ActionKeys = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">;
+/** Copy and paste of elements stay inside Studio, so they are ordinary keys here and not clipboard events. */
+function studioAction(event: ActionKeys): CanvasAction | "copy" | "paste" | null {
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+    const key = event.key.toLowerCase();
+    if (key === "c") return "copy";
+    if (key === "v") return "paste";
+  }
+  return canvasAction(event);
+}
+const IDENTITY = /^(?:id|name|fromName|toName|[A-Za-z_$][\w$]*(?:Id|ID))$/;
+const MAX_ZOOM = 200;
 type Placement = {
   token: number;
   missing: boolean;
   blocked?: boolean;
-  items?: { left: number; top: number; changes: { name: string; value: string }[] }[];
+  items?: { left: number; top: number; width?: number; height?: number; changes: { name: string; value: string }[] }[];
 };
 type ScrollPosition = { elementId: string | null; instanceIndex: number; left: number; top: number };
 /** Real page widths. "panel" uses whatever space the canvas has. */
@@ -70,35 +109,6 @@ type Preview = {
   warnings?: string[];
   stylesIncomplete?: boolean;
 };
-type Board = {
-  id: string;
-  name: string;
-  scenario: string;
-};
-function isWritablePropName(name: string): boolean {
-  return /^[A-Za-z_][\w:-]*$/.test(name) && !/^on[A-Z]/.test(name) && !["dangerouslySetInnerHTML", "ref", "key", "style", "children"].includes(name);
-}
-const NATIVE_EVENTS = [
-  "onClick",
-  "onDoubleClick",
-  "onChange",
-  "onInput",
-  "onSubmit",
-  "onFocus",
-  "onBlur",
-  "onKeyDown",
-  "onKeyUp",
-  "onMouseEnter",
-  "onMouseLeave",
-  "onPointerDown",
-  "onPointerUp",
-  "onDragStart",
-  "onDragOver",
-  "onDrop",
-  "onScroll",
-  "onLoad",
-  "onError",
-] as const;
 const PRIMITIVE_PALETTE: ReadonlyArray<{
   tag: string;
   label: Key;
@@ -111,232 +121,18 @@ const PRIMITIVE_PALETTE: ReadonlyArray<{
   { tag: "section", label: "visualSection", icon: "section" },
   { tag: "input", label: "visualTextInput", icon: "text-input" },
 ];
-const icons: Record<string, ReactNode> = {
-  home: (
-    <>
-      <path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z" />
-    </>
-  ),
-  exit: (
-    <>
-      <path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5" />
-      <path d="M14 8l4 4-4 4M8 12h10" />
-    </>
-  ),
-  plus: (
-    <>
-      <path d="M12 5v14M5 12h14" />
-    </>
-  ),
-  copy: (
-    <>
-      <rect x="8" y="8" width="12" height="12" rx="2" />
-      <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
-    </>
-  ),
-  trash: (
-    <>
-      <path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14" />
-      <path d="M10 11v6M14 11v6" />
-    </>
-  ),
-  folder: (
-    <>
-      <path d="M3 7h7l2-3h8a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z" />
-      <path d="M3 8h18" />
-    </>
-  ),
-  arrow: (
-    <>
-      <path d="M5 12h14m-5-5 5 5-5 5" />
-    </>
-  ),
-  code: (
-    <>
-      <path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16" />
-    </>
-  ),
-  layers: (
-    <>
-      <path d="m12 3 10 5-10 5L2 8Zm-9 10 9 5 9-5m-18 5 9 5 9-5" />
-    </>
-  ),
-  board: (
-    <>
-      <rect x="3" y="3" width="18" height="18" rx="3" />
-      <path d="M3 9h18M9 9v12" />
-    </>
-  ),
-  sun: (
-    <>
-      <circle cx="12" cy="12" r="4" />
-      <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1" />
-    </>
-  ),
-  help: (
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M9.5 8a2.5 2.5 0 1 1 4.2 1.8c-1.2.7-1.7 1.2-1.7 2.7m0 3.5h.01" />
-    </>
-  ),
-  chevron: <path d="m9 5 7 7-7 7" />,
-  check: <path d="m5 12 4 4L19 6" />,
-  close: <path d="m6 6 12 12M6 18 18 6" />,
-  search: (
-    <>
-      <circle cx="10.5" cy="10.5" r="6.5" />
-      <path d="m16 16 4 4" />
-    </>
-  ),
-  lock: (
-    <>
-      <rect x="5" y="10" width="14" height="11" rx="2" />
-      <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3" />
-    </>
-  ),
-  desktop: (
-    <>
-      <rect x="2" y="3" width="20" height="14" rx="2" />
-      <path d="M8 22h8m-4-5v5" />
-    </>
-  ),
-  undo: (
-    <>
-      <path d="M4 4v6h6M4 10a8 8 0 1 1 0 7" />
-    </>
-  ),
-  refresh: (
-    <>
-      <path d="M20 4v6h-6M4 20v-6h6M4 9a8 8 0 0 1 13-5l3 6M4 14l3 6a8 8 0 0 0 13-5" />
-    </>
-  ),
-  file: (
-    <>
-      <path d="M13 2H5a1 1 0 0 0-1 1v18a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9Z" />
-      <path d="M13 2v7h7m-12 4h8m-8 4h6" />
-    </>
-  ),
-  play: <path d="m8 4 13 8-13 8Z" />,
-  stop: <rect x="5" y="5" width="14" height="14" rx="2" />,
-  assets: (
-    <>
-      <rect x="3" y="3" width="18" height="18" rx="3" />
-      <circle cx="8" cy="8" r="1.5" />
-      <path d="m3 17 6-6 5 5 3-3 4 4" />
-    </>
-  ),
-  globe: (
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <ellipse cx="12" cy="12" rx="4" ry="9" />
-      <path d="M3 12h18" />
-    </>
-  ),
-  container: (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      <rect x="7" y="8" width="10" height="8" rx="1" />
-    </>
-  ),
-  "button-control": (
-    <>
-      <rect x="3" y="6" width="18" height="12" rx="3" />
-      <path d="M8 12h8" />
-    </>
-  ),
-  paragraph: (
-    <>
-      <path d="M15 4H9a4 4 0 0 0 0 8h3" />
-      <path d="M12 4v16M16 4v16" />
-    </>
-  ),
-  heading: (
-    <>
-      <path d="M4 5v14M14 5v14M4 12h10" />
-      <path d="m17 10 2-2v11M17 19h4" />
-    </>
-  ),
-  section: (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      <path d="M3 9h18M8 9v11" />
-    </>
-  ),
-  "text-input": (
-    <>
-      <rect x="3" y="6" width="18" height="12" rx="2" />
-      <path d="M8 9v6M11 9v6M8 12h3" />
-    </>
-  ),
-  calendar: (
-    <>
-      <rect x="3" y="5" width="18" height="16" rx="2" />
-      <path d="M7 3v4M17 3v4M3 10h18M7 14h.01M12 14h.01M17 14h.01M7 18h.01M12 18h.01" />
-    </>
-  ),
-  combo: (
-    <>
-      <rect x="3" y="6" width="18" height="12" rx="2" />
-      <path d="M16 6v12m-3-7 3 3 3-3" />
-    </>
-  ),
-  table: (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      <path d="M3 9h18M3 14h18M9 4v16M15 4v16" />
-    </>
-  ),
-  form: (
-    <>
-      <path d="M5 6h4M5 12h4M5 18h4" />
-      <rect x="11" y="4" width="8" height="4" rx="1" />
-      <rect x="11" y="10" width="8" height="4" rx="1" />
-      <rect x="11" y="16" width="8" height="4" rx="1" />
-    </>
-  ),
-  alert: (
-    <>
-      <path d="M12 3 2.8 20h18.4Z" />
-      <path d="M12 9v5m0 3h.01" />
-    </>
-  ),
-  "align-left": (
-    <>
-      <path d="M4 3v18M8 6h11M8 10h7M8 14h11M8 18h6" />
-    </>
-  ),
-  "align-right": (
-    <>
-      <path d="M20 3v18M5 6h11M9 10h7M5 14h11M10 18h6" />
-    </>
-  ),
-  "align-top": (
-    <>
-      <path d="M3 4h18M6 8v11M10 8v7M14 8v11M18 8v6" />
-    </>
-  ),
-  "align-bottom": (
-    <>
-      <path d="M3 20h18M6 5v11M10 9v7M14 5v11M18 10v6" />
-    </>
-  ),
-};
-function Icon({ name, size = 18 }: { name: string; size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {icons[name] || icons.code}
-    </svg>
-  );
+/** Conditional JSX is one place in the source, so a usage there can be selected and edited like any other. */
+const isEditablePlace = (element: JsxElement) => !element.dynamic || element.conditional === true;
+const isEditable = (element: JsxElement) => !["READ_ONLY", "UNRESOLVED", "ERROR"].includes(element.editability);
+function elementIcon(tag: string) {
+  if (/^h[1-6]$/.test(tag)) return "heading";
+  if (/^(p|span|strong|em|label|small|a|li|b|i)$/.test(tag)) return "text";
+  if (tag === "button") return "button-control";
+  if (/^(input|textarea|select)$/.test(tag)) return "text-input";
+  if (/^(img|svg|picture|video)$/.test(tag)) return "assets";
+  if (/^(table|thead|tbody|tr|td|th)$/.test(tag)) return "table";
+  if (tag === "form") return "form";
+  return "box";
 }
 function componentPaletteIcon(name: string) {
   const value = name.toLowerCase();
@@ -580,8 +376,7 @@ export default function App() {
     [selectionWarning, setSelectionWarning] = useState(""),
     [toast, setToast] = useState(""),
     [pendingInsert, setPendingInsert] = useState(""),
-    [draggingPalette, setDraggingPalette] = useState(false),
-    [isDemo, setIsDemo] = useState(false);
+    [draggingPalette, setDraggingPalette] = useState(false);
   const activeActions = useRef(0);
   const [path, setPath] = useState(""),
     [wizardStep, setWizardStep] = useState(0),
@@ -595,11 +390,16 @@ export default function App() {
   });
   const [selectedId, setSelectedId] = useState<string | null>(null),
     [selectedIds, setSelectedIds] = useState<string[]>([]),
-    [leftTab, setLeftTab] = useState<"components" | "tree" | "files">("tree"),
-    [nav, setNav] = useState("pages"),
+    [layerSearch, setLayerSearch] = useState(""),
     [pageSearch, setPageSearch] = useState(""),
     [componentSearch, setComponentSearch] = useState("");
-  const [mobilePanel, setMobilePanel] = useState<"canvas" | "navigation" | "inspector">("canvas");
+  const [leftTab, setLeftTab] = useStoredChoice<LeftTab>("uiux-tab-react", ["layers", "add", "files"], "layers");
+  const panels = usePanels();
+  const [leftWidth, resizeLeft] = usePanelWidth("left", 260);
+  const [rightWidth, resizeRight] = usePanelWidth("right", 300);
+  /** The source file whose elements the Layers tab lists. */
+  const [layerFile, setLayerFile] = useState("");
+  const layerList = useRef<HTMLDivElement>(null);
   const [treeChildren, setTreeChildren] = useState<
       Record<string, ProjectTreeEntry[]>
     >({}),
@@ -607,9 +407,10 @@ export default function App() {
     [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set()),
     [treeLoading, setTreeLoading] = useState<Set<string>>(new Set()),
     [guideStep, setGuideStep] = useState(0);
-  const [inspectorTab, setInspectorTab] = useState<Key>("props"),
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("design"),
     [bottomTab, setBottomTab] = useState<Key>("changes"),
     [bottomOpen, setBottomOpen] = useState(false);
+  const [interacting, setInteracting] = useState(false);
   const [mode, setMode] = useState<"design" | "code">("design"),
     [viewport, setViewport] = useState("desktop"),
     // 0 fits the page in the canvas.
@@ -636,10 +437,20 @@ export default function App() {
   const renderedIds = useRef(new RenderedIds());
   // The open page already shows a placed object, so it must reload instead of hot-updating.
   const localPlacement = useRef(false);
-  const pendingMove = useRef<{ ids: string[]; dx: number; dy: number } | null>(null);
+  const pendingMove = useRef<{ ids: string[]; request: PlacementRequest } | null>(null);
+  /** A drag or resize is running in the canvas, so Escape belongs to it. */
+  const canvasGesture = useRef(false);
+  /** The element whose text is being edited on the canvas. */
+  const editedText = useRef<string | null>(null);
+  const [canvasMenu, setCanvasMenu] = useState<{ x: number; y: number } | null>(null);
+  const [alignTo, setAlignTo] = useState<AlignTo>("selection");
+  /** Whether a flex, grid or absolute layout on the page places the selected objects. */
+  const [canvasPlace, setCanvasPlace] = useState<{ key: string; place: "" | "container" | "positioned" }>({ key: "", place: "" });
+  const [tool, setTool] = useState<Tool>("select");
+  useToolEscape(tool, setTool);
   const placementToken = useRef(0);
   const placementReply = useRef<{ token: number; resolve: (value: Placement | null) => void } | null>(null);
-  const placementCheck = useRef<{ id: string; left: number; top: number }[] | null>(null);
+  const placementCheck = useRef<{ id: string; left: number; top: number; width?: number; height?: number }[] | null>(null);
   const scrollPositions = useRef(new Map<string, Map<string, ScrollPosition>>());
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const measureCanvas = useCallback((node: HTMLDivElement | null) => {
@@ -690,58 +501,29 @@ export default function App() {
     window.addEventListener("keydown", onFind);
     return () => window.removeEventListener("keydown", onFind);
   }, [screen, mode]);
-  const [copiedElement, setCopiedElement] = useState<JsxElement | null>(null);
-  useEffect(() => { setCopiedElement(null); }, [report?.projectRoot]);
+  const [copiedIds, setCopiedIds] = useState<string[]>([]);
+  useEffect(() => { setCopiedIds([]); }, [report?.projectRoot]);
   useEffect(() => { if (screen !== "studio") setSelectionWarning(""); }, [screen]);
-  const [textValue, setTextValue] = useState(""),
-    [propName, setPropName] = useState("className"),
-    [propValue, setPropValue] = useState(""),
-    [propValueType, setPropValueType] = useState<
-      "string" | "number" | "boolean"
-    >("string"),
-    [eventName, setEventName] = useState("onClick"),
-    [eventHandler, setEventHandler] = useState(""),
-    [styleName, setStyleName] = useState("padding"),
-    [styleValue, setStyleValue] = useState(""),
-    [insertTag, setInsertTag] = useState("button"),
-    [insertText, setInsertText] = useState("New button"),
-    [insertPropName, setInsertPropName] = useState(""),
-    [insertPropValue, setInsertPropValue] = useState(""),
-    [insertPropType, setInsertPropType] = useState<
-      "string" | "number" | "boolean"
-    >("string"),
-    [insertEventName, setInsertEventName] = useState(""),
-    [insertHandler, setInsertHandler] = useState(""),
-    [duplicateIdentity, setDuplicateIdentity] = useState(""),
+  const [propRequest, setPropRequest] = useState<string | null>(null);
+  const panelEdits = useRef<PanelEdit[]>([]);
+  /** Panel values already sent, shown until the source report contains them. */
+  const [pendingValues, setPendingValues] = useState<Record<string, unknown>>({});
+  const pendingSave = useRef(false);
+  const serverLogs = useRef<string[] | null>(null);
+  const canvasPressed = useRef(false);
+  const [styleName, setStyleName] = useState(""), [styleValue, setStyleValue] = useState("");
+  const [duplicateIdentity, setDuplicateIdentity] = useState(""),
     [duplicateValue, setDuplicateValue] = useState("");
   const [logs, setLogs] = useState<string[]>([]),
     [sourceChanged, setSourceChanged] = useState(false),
     [watchingIncomplete, setWatchingIncomplete] = useState(false),
     [projectSwitched, setProjectSwitched] = useState(false),
     [checkpoint, setCheckpoint] = useState(false);
-  const [boards, setBoards] = useState<Board[]>([
-      { id: "button", name: "Button / States", scenario: "default" },
-    ]),
-    [boardId, setBoardId] = useState("button"),
-    [boardNaming, setBoardNaming] = useState<
-      "new" | "rename" | "variant" | null
-    >(null),
-    [boardName, setBoardName] = useState("");
-  const [panelWidths, setPanelWidths] = useState(() => {
-    try {
-      return JSON.parse(
-        localStorage.getItem("uiux-panels") || '{"left":252,"right":310}',
-      );
-    } catch {
-      return { left: 252, right: 310 };
-    }
-  });
   const frame = useRef<HTMLIFrameElement>(null);
   const previewSelections = useRef(
     new Map<string, CanvasPosition>(),
   );
   const pendingUndo = useRef(false);
-  const propDraft = useRef<{ elementId: string | null; dirty: boolean }>({ elementId: null, dirty: false });
   const readySelectionToken = useRef(0);
   const allElements = report?.elements || [];
   const elementById = useMemo(
@@ -781,45 +563,47 @@ export default function App() {
     }
     return result;
   }, [report?.elements]);
-  const duplicateCandidates = useMemo(() => {
-    if (!selected) return [];
-    const candidates: {
-      key: string;
-      elementId: string;
-      tag: string;
-      name: string;
-      value: string | number | boolean;
-    }[] = [];
+  /** Ids and names inside an element that a copy may not share with it. */
+  const identitiesOf = (root: JsxElement) => {
+    const found: { key: string; elementId: string; tag: string; name: string; value: string | number }[] = [];
     const visit = (element: JsxElement) => {
       for (const prop of element.props)
-        if (
-          /^(?:id|name|fromName|toName|[A-Za-z_$][\w$]*(?:Id|ID))$/.test(
-            prop.name,
-          ) &&
-          ["string", "number"].includes(typeof prop.value)
-        )
-          candidates.push({
-            key: JSON.stringify([element.id, prop.name]),
-            elementId: element.id,
-            tag: element.tag,
-            name: prop.name,
-            value: prop.value as string | number | boolean,
-          });
-      element.children
-        .map((id) => elementById.get(id))
-        .filter((child): child is JsxElement => !!child)
-        .forEach(visit);
+        if (IDENTITY.test(prop.name) && (typeof prop.value === "string" || typeof prop.value === "number"))
+          found.push({ key: JSON.stringify([element.id, prop.name]), elementId: element.id, tag: element.tag, name: prop.name, value: prop.value });
+      for (const id of element.children) {
+        const child = elementById.get(id);
+        if (child) visit(child);
+      }
     };
-    visit(selected);
-    return candidates;
-  }, [selectedId, report?.analyzedAt]);
-  const currentBoard = boards.find((b) => b.id === boardId);
+    visit(root);
+    return found;
+  };
+  /** The next value for a copied id or name that nothing in the project uses. */
+  const freeIdentity = ({ name, value }: { name: string; value: string | number }) => {
+    const used = new Set(allElements.flatMap((element) => element.props.filter((prop) => prop.name === name).map((prop) => String(prop.value))));
+    if (typeof value === "number") {
+      let next = value + 1;
+      while (used.has(String(next))) next++;
+      return next;
+    }
+    let next = `${value}Copy`;
+    for (let suffix = 2; used.has(next); suffix++) next = `${value}Copy${suffix}`;
+    return next;
+  };
+  /** Colour variables of the project. The value on `:root` counts; themes may override it. */
+  const variables = useMemo(() => {
+    const values = new Map<string, string>();
+    for (const token of report?.styleTokens ?? []) if (!values.has(token.name) || token.selector === ":root") values.set(token.name, token.value);
+    return values;
+  }, [report?.styleTokens]);
+  const resolveColor = (value: string) => resolveVariable(value, variables);
+  const swatches = useMemo<Swatch[]>(() => [...variables].flatMap(([name, value]) => {
+    const color = resolveVariable(value, variables);
+    return color && CSS.supports("color", color) ? [{ name, value: `var(${name})`, color }] : [];
+  }).slice(0, 80), [variables]);
+  const duplicateCandidates = useMemo(() => selected ? identitiesOf(selected) : [], [selectedId, report?.analyzedAt]);
   const frameUrl = preview?.url ? new URL(route, preview.url) : null;
   if (frameUrl && previewRevision) frameUrl.searchParams.set("__view", String(previewRevision));
-  if (frameUrl && nav === "boards" && isDemo) {
-    frameUrl.searchParams.set("board", "button");
-    frameUrl.searchParams.set("scenario", currentBoard?.scenario || "default");
-  }
   const frameSrc = frameUrl?.href;
   const act = async (fn: () => Promise<void>) => {
     activeActions.current += 1;
@@ -882,7 +666,7 @@ export default function App() {
         setSelectedId(next.target?.selectedId ?? null);
         setSelectedIds(next.target?.selectedIds ?? []);
         previewSelections.current.clear();
-        setInspectorTab(next.target?.inspectorTab ?? "props");
+        setInspectorTab(next.target?.inspectorTab ?? "design");
         setZoom(next.target?.zoom ?? 0);
         setMode("design");
         setDesignTarget(renderedTarget);
@@ -938,7 +722,7 @@ export default function App() {
       flash(t("tabReplaced").replace("{name}", clean.name));
     }
     const file = report.routes.find((candidate) => candidate.path === path)?.file ?? report.files.find((candidate) => /(^|\/)App\.[jt]sx?$/.test(candidate.file))?.file ?? "";
-    const tab: PageTab = { id: `tab:${path}`, path, name: routeName(path), file, selectedId: null, selectedIds: [], inspectorTab: "props", zoom: 0, kind: "route" };
+    const tab: PageTab = { id: `tab:${path}`, path, name: routeName(path), file, selectedId: null, selectedIds: [], inspectorTab: "design", zoom: 0, kind: "route" };
     setPageTabs((tabs) => [...tabs, tab]);
     if (activate) void activateTab(tab);
   };
@@ -961,10 +745,30 @@ export default function App() {
     setGuideStep(0);
     setModal("guide");
   };
+  // An edit can finish after another object was selected, so its result must not use the older selection.
+  const latest = useRef({ report, selectedId, selectedIds, previewState });
+  latest.current = { report, selectedId, selectedIds, previewState };
+  /** The canvas commands, always with the values of the latest drawing. */
+  const runAction = useRef<(action: CanvasAction | "copy" | "paste") => void>(() => {});
+  /** The keys that act on the selection, also with the latest values. */
+  const selectionKeys = useRef({ remove: () => {}, nudge: (_key: string, _step: number) => {}, clear: () => {} });
+  const waitingKeys = useRef<Array<{ token: number; run: () => void }>>([]);
+  const lastKeyToken = useRef(0);
+  const releaseKeys = (token: number) => {
+    while (waitingKeys.current[0] && waitingKeys.current[0].token <= token) flushSync(waitingKeys.current.shift()!.run);
+  };
+  /**
+   * The canvas reports a click with a message, and a key pressed right after the click can overtake it.
+   * The key therefore waits for an answer from the canvas, which comes after everything it sent before.
+   */
+  const afterCanvas = useRef<(run: () => void) => void>(() => {});
+  const canvasWheel = useRef<{ zoom: (direction: 1 | -1) => void; at: { x: number; y: number } | null; turn: ReturnType<typeof wheelZoom> }>(null!);
+  canvasWheel.current ??= { zoom: () => {}, at: null, turn: wheelZoom((direction) => canvasWheel.current.zoom(direction)) };
   const applyReport = (value: AnalysisReport, change?: SourcePatch) => {
+    const { report, selectedId, selectedIds } = latest.current;
     setProject(value.projectRoot);
     const remap = createIdRemap(report?.elements ?? [], value.elements, change);
-    if (change) renderedIds.current.apply(change.file, report?.elements ?? [], remap);
+    if (change) renderedIds.current.apply(change, report?.elements ?? [], remap);
     const remapAll = (ids: string[]) => [...new Set(ids.flatMap((id) => remap(id) ?? []))];
     const nextSelectedIds = remapAll(selectedIds);
     const nextSelectedId = remap(selectedId);
@@ -973,7 +777,6 @@ export default function App() {
       const elementId = remap(position.elementId);
       return nextId && elementId ? [[nextId, { ...position, elementId }] as const] : [];
     }));
-    setPageTabs((tabs) => tabs.map((tab) => ({ ...tab, selectedId: remap(tab.selectedId), selectedIds: remapAll(tab.selectedIds) })));
     for (const [tab, positions] of scrollPositions.current)
       scrollPositions.current.set(tab, new Map([...positions].flatMap(([key, position]) => {
         if (position.elementId === null) return [[key, position] as const];
@@ -981,14 +784,26 @@ export default function App() {
         return elementId ? [[`${elementId}#${position.instanceIndex}`, { ...position, elementId }] as const] : [];
       })));
     if (pendingMove.current) pendingMove.current.ids = remapAll(pendingMove.current.ids);
-    setReport(value);
-    setSourceChanged(false);
-    setSelectedIds(nextSelectedIds);
-    setSelectedId(
-      nextSelectedId && nextSelectedIds.includes(nextSelectedId)
-        ? nextSelectedId
-        : nextSelectedIds.at(-1) ?? nextSelectedId,
-    );
+    for (const edit of panelEdits.current) edit.ids = remapAll(edit.ids);
+    editedText.current = remap(editedText.current);
+    // Draw at once: a click before the next drawing would still carry the old object ids.
+    flushSync(() => {
+      setExpandedNodes((keys) => new Set([...keys].flatMap((key) => {
+        if (!key.startsWith("element:")) return [key];
+        const id = remap(key.slice(8));
+        return id ? [`element:${id}`] : [];
+      })));
+      setPageTabs((tabs) => tabs.map((tab) => ({ ...tab, selectedId: remap(tab.selectedId), selectedIds: remapAll(tab.selectedIds) })));
+      setReport(value);
+      setSourceChanged(false);
+      setCopiedIds(remapAll);
+      setSelectedIds(nextSelectedIds);
+      setSelectedId(
+        nextSelectedId && nextSelectedIds.includes(nextSelectedId)
+          ? nextSelectedId
+          : nextSelectedIds.at(-1) ?? nextSelectedId,
+      );
+    });
   };
   const leaveProject = () => {
     if (draftOpen) return setModal("leave-project");
@@ -1041,7 +856,15 @@ export default function App() {
     const timer = window.setInterval(() => {
       api("status")
         .then((value) => {
-          setLogs(value.logs || []);
+          // The server only knows its own messages, so add its new ones to the errors kept here.
+          const lines: string[] = value.logs || [], seen = serverLogs.current;
+          serverLogs.current = lines;
+          let known = Math.min(seen?.length ?? 0, lines.length);
+          while (known && !lines.slice(0, known).every((line, index) => line === seen!.at(index - known))) known -= 1;
+          setLogs((current) => {
+            const added = seen ? lines.slice(known) : lines.filter((line) => !current.includes(line));
+            return added.length ? [...current, ...added].slice(-200) : current;
+          });
           setSourceChanged(!!value.sourceChanged);
           setWatchingIncomplete(!!value.watchingIncomplete);
           setProjectSwitched(value.projectRoot !== report.projectRoot);
@@ -1090,8 +913,8 @@ export default function App() {
       }
       if (event.origin !== origin) return;
       if (event.data?.type === "uiux:loading") {
+        canvasGesture.current = false;
         setPreviewState("starting");
-        renderedIds.current.reset();
         localPlacement.current = false;
         placementReply.current?.resolve(null);
       }
@@ -1107,7 +930,7 @@ export default function App() {
       if (event.data?.type === "uiux:scroll") {
         const { instanceIndex, left, top } = event.data;
         if (!activeTabId || ![instanceIndex, left, top].every(Number.isFinite)) return;
-        const elementId = typeof event.data.elementId === "string" ? renderedIds.current.toCurrent(event.data.elementId) : null;
+        const elementId = typeof event.data.elementId === "string" ? renderedIds.current.toCurrent(event.data.elementId, event.data.version) : null;
         if (event.data.elementId !== null && !elementId) return;
         const positions = scrollPositions.current.get(activeTabId) ?? new Map<string, ScrollPosition>();
         positions.set(elementId ? `${elementId}#${instanceIndex}` : "page", { elementId, instanceIndex, left, top });
@@ -1119,12 +942,13 @@ export default function App() {
         sendCanvasSelection(readySelectionToken.current);
         const board = boardKey && lastBoardProps.current.get(boardKey);
         if (board) sendBoardProps(board);
+        else if (event.data.empty === true) setSelectionWarning(t("componentEmpty"));
       }
       if (event.data?.type === "uiux:selection-applied" && event.data.token === readySelectionToken.current && readySelectionToken.current > 0) {
         setPreviewState("ready");
-        const items = (placementCheck.current ?? []).flatMap(({ id, left, top }) => {
+        const items = (placementCheck.current ?? []).flatMap(({ id, ...place }) => {
           const element = report?.elements.find((candidate) => candidate.id === id);
-          return element ? [{ ...canvasItem(element), left, top }] : [];
+          return element ? [{ ...canvasItem(element), ...place }] : [];
         });
         if (items.length) postToCanvas({ type: "uiux:verify", items });
       }
@@ -1140,16 +964,87 @@ export default function App() {
         requestUndo();
         return;
       }
+      if (event.data?.type === "uiux:redo") {
+        if (!busy) void redoDraft();
+        return;
+      }
+      if (event.data?.type === "uiux:move-blocked") {
+        setSelectionWarning(t("positionLocked"));
+        return;
+      }
+      if (event.data?.type === "uiux:gesture") {
+        canvasGesture.current = event.data.active === true;
+        return;
+      }
+      if (event.data?.type === "uiux:key") {
+        const { key, code } = event.data;
+        const action = typeof key === "string" && typeof code === "string" ? studioAction({
+          key, code, ctrlKey: event.data.ctrlKey === true, metaKey: event.data.metaKey === true, shiftKey: event.data.shiftKey === true, altKey: false,
+        }) : null;
+        if (action) runAction.current(action);
+        return;
+      }
+      if (event.data?.type === "uiux:turn") {
+        if (Number.isSafeInteger(event.data.token)) releaseKeys(event.data.token);
+        return;
+      }
+      if (event.data?.type === "uiux:versions") {
+        if (Array.isArray(event.data.versions)) renderedIds.current.shown = new Set(event.data.versions.filter((version: unknown) => typeof version === "string").slice(0, 500));
+        return;
+      }
+      if (event.data?.type === "uiux:wheel") {
+        const { deltaY, x, y } = event.data;
+        if ([deltaY, x, y].every(Number.isFinite)) canvasWheel.current.at = { x, y }, canvasWheel.current.turn({ deltaY });
+        return;
+      }
+      if (event.data?.type === "uiux:place-kind") {
+        const { key, place } = event.data;
+        if (typeof key === "string" && ["", "container", "positioned"].includes(place)) setCanvasPlace((current) => current.key === key && current.place === place ? current : { key, place });
+        return;
+      }
+      if (event.data?.type === "uiux:tool-select") {
+        setTool("select");
+        return;
+      }
+      if (event.data?.type === "uiux:pan-by") {
+        if (Number.isFinite(event.data.dx)) frame.current?.closest(".canvas-area")?.scrollBy({ left: -event.data.dx, behavior: "instant" });
+        return;
+      }
+      if (event.data?.type === "uiux:context") {
+        const rect = frame.current?.getBoundingClientRect(), { x, y } = event.data;
+        if (rect && Number.isFinite(x) && Number.isFinite(y)) setCanvasMenu({ x: rect.left + x * canvasScale, y: rect.top + y * canvasScale });
+        return;
+      }
+      if (event.data?.type === "uiux:text") {
+        const id = editedText.current;
+        editedText.current = null;
+        if (id && typeof event.data.value === "string" && event.data.value.length <= 10_000) {
+          const edit: PanelEdit = { key: "text:", ids: [id], operation: "text", extra: { value: event.data.value } };
+          if (busy) panelEdits.current.push(edit);
+          else runPanelEdit(edit);
+        }
+        return;
+      }
+      if (event.data?.type === "uiux:text-closed") {
+        // Keys go back to Studio, where the panels are.
+        if (document.activeElement === frame.current) frame.current?.blur();
+        return;
+      }
+      if (event.data?.type === "uiux:drop-missed") {
+        setSelectionWarning(t("dropNoContainer"));
+        return;
+      }
       let placing = false;
       const data = typeof event.data?.elementId === "string"
-        ? { ...event.data, elementId: renderedIds.current.toCurrent(event.data.elementId) }
+        ? { ...event.data, elementId: renderedIds.current.toCurrent(event.data.elementId, event.data.version) }
         : event.data;
       try {
           if (data?.type === "uiux:marquee") {
+            canvasPressed.current = true;
             const items: Array<Record<string, unknown>> = Array.isArray(data.items) ? data.items : [];
             const resolved: Array<{ element: JsxElement; item: Record<string, unknown> }> = [];
             for (const item of items) {
-              const id = typeof item.elementId === "string" ? renderedIds.current.toCurrent(item.elementId) : null;
+              const id = typeof item.elementId === "string" ? renderedIds.current.toCurrent(item.elementId, item.version) : null;
               const element = report?.elements.find((candidate) => candidate.id === id);
               if (element) resolved.push({ element: singleUsage(element) ?? element, item: { ...item, elementId: id } });
             }
@@ -1176,6 +1071,8 @@ export default function App() {
           "uiux:drop",
           "uiux:nudge",
           "uiux:move",
+          "uiux:resize",
+          "uiux:edit-text",
           "uiux:delete",
         ].includes(data?.type) &&
         typeof data.elementId === "string"
@@ -1198,23 +1095,23 @@ export default function App() {
             const usages = componentUsages(sourceElement);
             if (usages.length === 1) target = usages[0];
             else if (designTarget) {
-              if (["div", "section", "form", "fieldset"].includes(sourceElement.tag) && data.type === "uiux:select") {
+              if (!usages.length && ["div", "section", "form", "fieldset"].includes(sourceElement.tag) && data.type === "uiux:select") {
                 setSelectedId(null);
                 setSelectedIds([]);
                 previewSelections.current.clear();
-                setSelectionCandidates(usages.filter(usage => !usage.dynamic));
+                setSelectionCandidates(usages.filter(usage => isEditablePlace(usage)));
                 setSelectionWarning(t("ambiguousCanvasTarget"));
                 return;
               }
               if (usages.length > 1) {
                 const text = typeof data.renderedText === "string" ? data.renderedText.trim() : "";
-                const matching = text ? usages.filter((usage) => !usage.dynamic && (
+                const matching = text ? usages.filter((usage) => isEditablePlace(usage) && (
                   usage.text?.trim() === text || usage.props.some((prop) =>
-                    ["label", "children"].includes(prop.name) && prop.kind === "string" && String(prop.value).trim() === text)
+                    ["label", "children", "title"].includes(prop.name) && prop.kind === "string" && String(prop.value).trim() === text)
                 )) : [];
                 const identity = data.identity;
                 const componentDefinition = report?.components.find((component) => component.id === sourceElement.ownerComponent);
-                const identityMatches = identity && typeof identity === "object" ? usages.filter((usage) => !usage.dynamic && ["id", "name", "aria-label"].some((name) => {
+                const identityMatches = identity && typeof identity === "object" ? usages.filter((usage) => isEditablePlace(usage) && ["id", "name", "aria-label"].some((name) => {
                   if (typeof identity[name] !== "string") return false;
                   const prop = usage.props.find((item) => item.name === name);
                   if (prop) return prop.kind === "string" && prop.value === identity[name];
@@ -1226,7 +1123,7 @@ export default function App() {
                 if (exact.length !== 1) {
                   setSelectedId(null); setSelectedIds([]);
                   previewSelections.current.clear();
-                  setSelectionCandidates(usages.filter(usage => !usage.dynamic));
+                  setSelectionCandidates(usages.filter(usage => isEditablePlace(usage)));
                   setSelectionWarning(t("ambiguousCanvasTarget"));
                   return;
                 }
@@ -1237,14 +1134,18 @@ export default function App() {
           const logical = logicalAncestor(target);
           if (logical) target = logical;
           if (data.type === "uiux:drop") {
-            const selectedTarget = report?.elements.find((element) => element.id === selectedId);
-            if (!selectedTarget?.operations.includes("insert")) {
-              setSelectionWarning(t("simpleDropError"));
+            // The container under the pointer, or the nearest one around it that accepts new content.
+            let container: JsxElement | undefined = target;
+            while (container && !container.operations.includes("insert"))
+              container = report?.elements.find((element) => element.id === container!.parentId);
+            if (!container) {
+              setSelectionWarning(t("dropNoContainer"));
               return;
             }
-            target = selectedTarget;
+            target = container;
           }
           if (data.type === "uiux:select") {
+            canvasPressed.current = true;
             setSelectionWarning("");
             if (data.additive) {
               const next = data.selected === false
@@ -1291,8 +1192,9 @@ export default function App() {
             return;
           }
           if (data.type === "uiux:move") {
-            const dx = Math.round(Number(data.dx));
-            const dy = Math.round(Number(data.dy));
+            // A snapped object can end between two pixels.
+            const dx = Math.round(Number(data.dx) * 100) / 100;
+            const dy = Math.round(Number(data.dy) * 100) / 100;
             if (
               Number.isFinite(dx) &&
               Number.isFinite(dy) &&
@@ -1305,31 +1207,53 @@ export default function App() {
             }
             return;
           }
+          if (data.type === "uiux:resize") {
+            const frameOf = (value: unknown): Box | null => {
+              const box = value as Partial<Box> | null;
+              return box && [box.x, box.y, box.width, box.height].every((size) => Number.isFinite(size) && Math.abs(size!) <= 100_000) && box.width! > 0 && box.height! > 0
+                ? { x: box.x!, y: box.y!, width: box.width!, height: box.height! } : null;
+            };
+            const from = frameOf(data.from), to = frameOf(data.to);
+            if (from && to && /^(?:[ns][ew]?|[ew])$/.test(String(data.handle))) {
+              placing = true;
+              placeOnCanvas(movedGroup(target), { resize: { from, to, handle: data.handle as Handle } });
+            }
+            return;
+          }
+          if (data.type === "uiux:edit-text") {
+            editTextOnCanvas(target);
+            return;
+          }
           if (data.type === "uiux:delete") {
             removeSelectedElement(target);
             return;
           }
           if (data.type === "uiux:drop") {
-            if (!target.operations.includes("insert")) {
-              setSelectionWarning(t("simpleDropError"));
-              return;
-            }
             const component = report?.components.find(
               (candidate) => candidate.id === data.componentId,
             );
-            if (component) stageDroppedComponent(target, component);
+            const beside = data.beside as { elementId?: unknown; version?: unknown; position?: unknown } | null;
+            const nextId = typeof beside?.elementId === "string" ? renderedIds.current.toCurrent(beside.elementId, beside.version) : null;
+            const next = report?.elements.find((element) => element.id === nextId);
+            const neighbour = next && (singleUsage(next) ?? next);
+            const position: InsertPosition = neighbour && takesNeighbour(neighbour) && (beside?.position === "before" || beside?.position === "after") ? beside.position : "inside";
+            const place = position === "inside" ? target : neighbour!;
+            if (component) stageDroppedComponent(place, component, position);
             else if (typeof data.tag === "string" && data.tag)
-              stageDroppedElement(target, data.tag);
+              stageDroppedElement(place, data.tag, position);
           }
         }
       }
       } finally {
         // A drop that cannot be applied returns to its saved place.
-        if (data?.type === "uiux:move" && !placing) cancelPlacement();
+        if ((data?.type === "uiux:move" || data?.type === "uiux:resize") && !placing) cancelPlacement();
       }
     };
-    window.addEventListener("message", handler);
-    return () => window.removeEventListener("message", handler);
+    // What follows a click or an edit has to find the new state, not the previous one.
+    const receive = (event: MessageEvent) => ["uiux:select", "uiux:marquee", "uiux:context", "uiux:text"].includes(event.data?.type)
+      ? flushSync(() => handler(event)) : handler(event);
+    window.addEventListener("message", receive);
+    return () => window.removeEventListener("message", receive);
   }, [
     preview,
     report,
@@ -1347,7 +1271,9 @@ export default function App() {
   ]);
   useEffect(() => {
     sendMode();
-  }, [mode, preview, frameSrc, language]);
+  }, [mode, preview, frameSrc, language, interacting, tool]);
+  // The whole-app preview can reach real services, so only a component opened in Design takes clicks.
+  useEffect(() => setInteracting(false), [designTarget, activeTabId]);
   useEffect(() => {
     if (preview && preview.kind !== "next") setPreviewState("starting");
   }, [frameSrc, preview?.kind]);
@@ -1469,22 +1395,35 @@ export default function App() {
   useEffect(() => {
     if (screen !== "studio") return;
     const handler = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey)) return;
-      const target = event.target as HTMLElement | null;
-      if (target && (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable)) return;
-      const key = event.key.toLowerCase();
-      if (key === "z") {
-        event.preventDefault();
-        if (event.shiftKey) void redoDraft();
-        else requestUndo();
-      } else if (key === "y") {
-        event.preventDefault();
-        void redoDraft();
-      }
+      if (modal) return;
+      const action = studioAction(event);
+      // A field applies what is being typed first, and then Save includes it.
+      if (isTyping(event.target) && action !== "save") return;
+      if (!action || mode !== "design" && !["save", "undo", "redo"].includes(action)) return;
+      // Text that someone selected on the page is copied by the browser.
+      if (action === "copy" && !getSelection()?.isCollapsed) return;
+      event.preventDefault();
+      if (!event.repeat || action === "undo" || action === "redo") afterCanvas.current(() => runAction.current(action));
     };
+    // Holding Space moves the page in the canvas. The canvas does not take focus, so its frame has to be told.
+    const pan = (held: boolean) => (event: KeyboardEvent) => {
+      if (event.key !== " " || held && (event.repeat || modal || mode !== "design" || isTyping(event.target) || (event.target as HTMLElement).closest?.("button,a,summary,[role=tab],[role=treeitem]"))) {
+        if (event.key === " " && event.repeat && (event.target === document.body)) event.preventDefault();
+        return;
+      }
+      if (held) event.preventDefault();
+      postToCanvas({ type: "uiux:pan", held });
+    };
+    const press = pan(true), release = pan(false);
     window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [screen, draftOpen, draftCount, draftRedo, checkpoint, busy]);
+    window.addEventListener("keydown", press);
+    window.addEventListener("keyup", release);
+    return () => {
+      window.removeEventListener("keydown", handler);
+      window.removeEventListener("keydown", press);
+      window.removeEventListener("keyup", release);
+    };
+  }, [screen, mode, modal, preview]);
 
   useEffect(() => {
     setSelectedIds((current) => {
@@ -1492,40 +1431,8 @@ export default function App() {
       return current.includes(selectedId) ? current : [selectedId];
     });
   }, [selectedId]);
-  // Reset the fields in the same commit as the selection, so typing cannot land before the reset.
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!selected) return;
-    if (propDraft.current.elementId !== selectedId) propDraft.current = { elementId: selectedId, dirty: false };
-    setTextValue(selected.text || "");
-    const firstProp =
-      selected.props.find((prop) => prop.editable && isWritablePropName(prop.name)) ??
-      selectedDefinition?.props.find((prop) => isWritablePropName(prop.name));
-    const nextPropName = firstProp?.name ?? (/^[a-z]/.test(selected.tag) ? "className" : "");
-    const instanceProp = selected.props.find(
-      (prop) => prop.name === nextPropName,
-    );
-    const contractProp = selectedDefinition?.props.find(
-      (prop) => prop.name === nextPropName,
-    );
-    if (!propDraft.current.dirty) {
-      setPropName(nextPropName);
-      setPropValue(String(instanceProp?.value ?? contractProp?.defaultValue ?? ""));
-      const nextType = contractProp?.type.match(/^(string|number|boolean)$/)?.[1]
-        ?? instanceProp?.kind.match(/^(string|number|boolean)$/)?.[1]
-        ?? "string";
-      setPropValueType(nextType as "string" | "number" | "boolean");
-    }
-    const firstEvent =
-      selected.events[0]?.name ??
-      selectedDefinition?.events[0] ??
-      (/^[a-z]/.test(selected.tag) ? "onClick" : "");
-    setEventName(firstEvent);
-    const expression = selected.events.find(
-      (event) => event.name === firstEvent,
-    )?.expression;
-    setEventHandler(
-      expression && /^[A-Za-z_$][\w$]*$/.test(expression) ? expression : "",
-    );
     void api<{
       source: string;
     }>("source?file=" + encodeURIComponent(selected.source.file))
@@ -1543,26 +1450,11 @@ export default function App() {
       return;
     }
     setDuplicateIdentity(candidate.key);
-    const used = new Set(
-      allElements.flatMap((element) =>
-        element.props
-          .filter((prop) => prop.name === candidate.name)
-          .map((prop) => String(prop.value)),
-      ),
-    );
-    if (typeof candidate.value === "number") {
-      let next = candidate.value + 1;
-      while (used.has(String(next))) next++;
-      setDuplicateValue(String(next));
-      return;
-    }
-    const base = `${String(candidate.value)}Copy`;
-    let next = base;
-    let suffix = 2;
-    while (used.has(next)) next = `${base}${suffix++}`;
-    setDuplicateValue(next);
+    setDuplicateValue(String(freeIdentity(candidate)));
   }, [duplicateCandidates]);
   useEffect(() => {
+    // The other screens have their own keys. A React element stays selected behind them.
+    if (screen !== "studio") return;
     const handler = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       const tablist = target.closest?.("[role=tablist]");
@@ -1590,59 +1482,74 @@ export default function App() {
           return;
         }
       }
+      if (modal) return;
+      // Nothing on the page has focus, so the key may belong to a click that is still on its way.
+      const afterClick = mode === "design" && target === document.body;
       const typing =
         target.isContentEditable ||
         ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
       if (
         !typing &&
-        (event.ctrlKey || event.metaKey) &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === "z"
-      ) {
-        event.preventDefault();
-        requestUndo();
-        return;
-      }
-      if (
-        !typing &&
         !event.repeat &&
-        selected &&
-        selectedIds.length <= 1 &&
+        (selected || afterClick) &&
         ["Delete", "Backspace"].includes(event.key)
       ) {
         event.preventDefault();
-        removeSelectedElement(selected);
+        afterCanvas.current(() => selectionKeys.current.remove());
         return;
       }
       if (
         !typing &&
         mode === "design" &&
-        selected &&
+        (selected || afterClick) &&
         ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(
           event.key,
         )
       ) {
         event.preventDefault();
-        nudgeElement(
-          selected,
-          event.key,
-          event.ctrlKey || event.metaKey ? 8 : 1,
-        );
+        const { key } = event, step = event.ctrlKey || event.metaKey ? 8 : 1;
+        afterCanvas.current(() => selectionKeys.current.nudge(key, step));
         return;
       }
       if (event.key === "Escape") {
-        setSelectedId(null);
-        setSelectedIds([]);
-        previewSelections.current.clear();
+        if (canvasGesture.current || draggingPalette) {
+          postToCanvas({ type: "uiux:cancel" });
+          return;
+        }
+        afterCanvas.current(() => selectionKeys.current.clear());
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [mode, selectedId, selectedIds.length, report?.analyzedAt, busy, checkpoint, draftOpen, draftCount, activeTabId]);
+  }, [screen, mode, modal, draggingPalette, selectedId, selectedIds, report?.analyzedAt, busy, checkpoint, draftOpen, draftCount, activeTabId]);
+  // After a press on the canvas, Tab hides or shows the panels. Elsewhere it keeps moving focus.
   useEffect(() => {
-    if (!busy && (draftOpen ? draftCount > 0 : checkpoint) && pendingUndo.current) {
+    if (screen !== "studio" || mode !== "design" || modal) return;
+    const onPointer = (event: PointerEvent) => { canvasPressed.current = !!(event.target as HTMLElement).closest(".canvas-area"); };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || event.ctrlKey || event.metaKey || event.altKey || !canvasPressed.current) return;
+      if (event.shiftKey || (event.target as HTMLElement).closest("input,textarea,select,[contenteditable]")) { canvasPressed.current = false; return; }
+      event.preventDefault();
+      panels.toggleAll();
+    };
+    window.addEventListener("pointerdown", onPointer, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointer, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [screen, mode, modal, panels.left, panels.right]);
+  useEffect(() => {
+    if (busy) return;
+    const edit = panelEdits.current.shift();
+    if (edit) return runPanelEdit(edit);
+    setPendingValues((values) => Object.keys(values).length ? {} : values);
+    if ((draftOpen ? draftCount > 0 : checkpoint) && pendingUndo.current) {
       pendingUndo.current = false;
       void undo();
+    } else if (pendingSave.current) {
+      pendingSave.current = false;
+      if (draftOpen && draftCount > 0) void saveDraft();
     }
   }, [busy, checkpoint, draftOpen, draftCount]);
   function sendMode() {
@@ -1650,7 +1557,8 @@ export default function App() {
       frame.current?.contentWindow?.postMessage(
         {
           type: "uiux:mode",
-          mode: "design",
+          mode: interacting ? "interact" : "design",
+          tool,
         },
         new URL(preview.url).origin,
       );
@@ -1682,16 +1590,19 @@ export default function App() {
     const position = previewSelections.current.get(element.id) ?? { elementId: element.id, instanceIndex: 0 };
     const component = !/^[a-z]/.test(element.tag);
     return {
-      elementId: renderedIds.current.toRendered(position.elementId),
+      elementId: position.elementId,
+      rendered: renderedIds.current.toRendered(position.elementId),
       instanceIndex: position.instanceIndex,
       component,
       roots: component && element.componentId
         ? (report?.elements ?? [])
             .filter((item) => item.ownerComponent === element.componentId && item.parentId === null)
-            .flatMap((item) => renderedIds.current.toRendered(item.id) ?? [])
+            .map((item) => ({ elementId: item.id, rendered: renderedIds.current.toRendered(item.id) }))
         : undefined,
     };
   }
+  const isMovable = (element: JsxElement) =>
+    ["EDITABLE", "LIMITED"].includes(element.editability) && element.operations.includes("style");
   function sendCanvasSelection(readyToken?: number) {
     if (!preview || !frame.current) return;
     const sourceIds =
@@ -1699,15 +1610,13 @@ export default function App() {
         ? [selectedId]
         : selectedIds;
     const items = sourceIds.flatMap((id) => report?.elements.find((element) => element.id === id) ?? []);
-    const movable = items.length === sourceIds.length && items.length > 0 && items.every((item) =>
-      ["EDITABLE", "LIMITED"].includes(item.editability) && item.operations.includes("style"));
     const primary = items.find((item) => item.id === selectedId);
     postToCanvas({
       type: "uiux:select-many",
-      language,
       scale: canvasScale,
-      selections: items.map((item) => ({ ...canvasItem(item), movable })),
+      selections: items.map((item) => ({ ...canvasItem(item), name: item.tag, movable: isMovable(item) })),
       primary: primary ? canvasItem(primary) : null,
+      placeKey: selectedIds.join("|"),
       readyToken,
       scroll: readyToken === undefined ? undefined : [...(activeTabId && scrollPositions.current.get(activeTabId) || new Map<string, ScrollPosition>()).values()],
     });
@@ -1716,7 +1625,6 @@ export default function App() {
     await act(async () => {
       const value = await api<AnalysisReport>("open", { path: projectPath });
       applyReport(value);
-      setIsDemo(false);
       setPreview(null);
       setDesignTarget(null);
       setPreviewState("stopped");
@@ -1817,7 +1725,6 @@ export default function App() {
         confirmScope: shared,
         ...extra,
       });
-      if (operation === "prop") propDraft.current.dirty = false;
       applyReport(value.analysis, value.patch);
       setDraftFiles(value.files);
       recordChange(value.patch, element.tag, operation);
@@ -1853,7 +1760,7 @@ export default function App() {
             setSelectedId(matches[0]!.id);
             setSelectedIds([matches[0]!.id]);
             previewSelections.current.clear();
-            setInspectorTab("props");
+            setInspectorTab("design");
           }
         }
       }
@@ -1871,8 +1778,36 @@ export default function App() {
     if (selected) await editElement(selected, operation, extra);
   }
   function removeSelectedElement(element: JsxElement) {
-    if (busy || !element.operations.includes("remove")) return;
-    void editElement(element, "remove");
+    if (busy) return;
+    if (selectedElements.length > 1 && selectedIds.includes(element.id)) {
+      void removeSelection(selectedElements);
+      return;
+    }
+    if (element.operations.includes("remove")) void editElement(element, "remove");
+  }
+  async function removeSelection(group: JsxElement[]) {
+    const problem = group.some((item) => !item.operations.includes("remove")) ? "deleteLocked"
+      : new Set(group.map((item) => item.source.file)).size > 1 ? "deleteSameScreen" : null;
+    if (problem) {
+      setSelectionWarning(t(problem));
+      return;
+    }
+    await act(async () => {
+      const result = await api<{ analysis: AnalysisReport; patch: SourcePatch; count: number; canRedo: boolean; files: string[] }>("draft/edit-group", {
+        operation: "remove",
+        items: group.map((element) => {
+          const shared = isSharedImplementation(element);
+          return { file: element.source.file, elementId: element.id, expectedHash: element.hash, scope: shared ? "shared" : "instance", confirmScope: shared };
+        }),
+      });
+      applyReport(result.analysis, result.patch);
+      setDraftFiles(result.files);
+      recordChange(result.patch, "selection", "remove");
+      setSelectedId(null); setSelectedIds([]);
+      previewSelections.current.clear();
+      setDraftOpen(true); setDraftCount(result.count); setDraftRedo(result.canRedo); setDraftPreviewStale(true);
+      scheduleDraftPreview();
+    });
   }
   async function discard() {
     await act(async () => {
@@ -1931,6 +1866,7 @@ export default function App() {
     if (draftOpen ? draftCount > 0 : checkpoint) void undo();
   }
   async function redoDraft() {
+    if (!draftOpen || !draftRedo) return;
     await act(async () => {
       const result = await api<{ analysis: AnalysisReport; patch: SourcePatch; count: number; canRedo: boolean; files: string[] }>("draft/redo", {});
       applyReport(result.analysis, result.patch);
@@ -1949,9 +1885,11 @@ export default function App() {
   async function refreshDraftPreview() {
     if (navigatingTab.current) return;
     await act(async () => {
-      const result = await api<{ hot: boolean }>("draft/preview", { reload: localPlacement.current });
+      // A page that is still loading misses a hot update and would keep showing the old source.
+      const result = await api<{ hot: boolean }>("draft/preview", {
+        reload: localPlacement.current || latest.current.previewState !== "ready",
+      });
       if (navigatingTab.current) return;
-      if (result.hot) renderedIds.current.reset();
       setDraftPreviewStale(false);
       if (!result.hot && preview && frame.current && frameSrc) {
         const url = new URL(frameSrc);
@@ -2052,7 +1990,6 @@ export default function App() {
     await act(async () => {
       const result = await api("create", { ...form, approved: true });
       applyReport(result.analysis);
-      setIsDemo(false);
       setCheckpoint(false);
       setPatch(null);
       setPreview(null);
@@ -2062,34 +1999,6 @@ export default function App() {
       setWizardStep(0);
     });
   }
-  function resizePanel(side: "left" | "right", delta: number) {
-    setPanelWidths((value: any) => {
-      const next = {
-        ...value,
-        [side]: Math.max(
-          side === "left" ? 190 : 260,
-          Math.min(450, value[side] + delta),
-        ),
-      };
-      localStorage.setItem("uiux-panels", JSON.stringify(next));
-      return next;
-    });
-  }
-  function resizeStart(event: React.PointerEvent, side: "left" | "right") {
-    event.currentTarget.setPointerCapture(event.pointerId);
-    let previous = event.clientX;
-    const move = (e: PointerEvent) => {
-      const delta = e.clientX - previous;
-      previous = e.clientX;
-      resizePanel(side, side === "left" ? delta : -delta);
-    };
-    const end = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", end);
-  }
   const themeControl = (
     <select
       className="quiet-select theme-select"
@@ -2097,9 +2006,9 @@ export default function App() {
       value={theme}
       onChange={(e) => setTheme(e.target.value)}
     >
-      <option value="light">☀ {t("light")}</option>
-      <option value="dark">◐ {t("dark")}</option>
-      <option value="system">◧ {t("system")}</option>
+      <option value="light">{t("light")}</option>
+      <option value="dark">{t("dark")}</option>
+      <option value="system">{t("system")}</option>
     </select>
   );
   const languageControl = (
@@ -2177,19 +2086,6 @@ export default function App() {
       .map((item) => item.component)
       .slice(0, 120);
   }, [report?.components, report?.routes, normalizedComponentSearch]);
-  const insertTypedValue: string | number | boolean =
-    insertPropType === "number"
-      ? Number(insertPropValue)
-      : insertPropType === "boolean"
-        ? insertPropValue === "true"
-        : insertPropValue;
-  const insertConfigurationValid =
-    (!insertPropName ||
-      (insertPropValue !== "" &&
-        (insertPropType !== "number" ||
-          Number.isFinite(Number(insertPropValue))))) &&
-    ((!insertEventName && !insertHandler) ||
-      (!!insertEventName && !!insertHandler));
   const selectedDuplicate = duplicateCandidates.find(
     (candidate) => candidate.key === duplicateIdentity,
   );
@@ -2204,30 +2100,8 @@ export default function App() {
         : [],
     [normalizedSearch, report?.files],
   );
-  const editableSelected =
-    selected &&
-    !busy &&
-    selected.editability !== "READ_ONLY" &&
-    selected.editability !== "UNRESOLVED" &&
-    selected.editability !== "ERROR";
-  const propertyContracts = selectedDefinition?.props.filter(
-    (prop) => isWritablePropName(prop.name),
-  ) ?? [];
-  const activeProperty = selected?.props.find(
-    (prop) => prop.name === propName,
-  );
-  const activeContract = propertyContracts.find(
-    (prop) => prop.name === propName,
-  );
-  const activePropertyLocked = !!activeProperty && !activeProperty.editable;
-  const availableEvents = [
-    ...new Set([
-      ...(selected?.events.map((event) => event.name) ?? []),
-      ...(selectedDefinition?.events ?? []),
-      ...(/^[a-z]/.test(selected?.tag ?? "") ? NATIVE_EVENTS : []),
-    ]),
-  ];
-  const callableOptions = ownerDefinition?.callables ?? [];
+  /** Fields stay usable while a change is being written; the next change waits for it. */
+  const canEdit = !!selected && !["READ_ONLY", "UNRESOLVED", "ERROR"].includes(selected.editability);
   const stateLabel = (state: string) =>
     t(
       state === "EDITABLE"
@@ -2248,6 +2122,35 @@ export default function App() {
             ? "readOnlyMeaning"
             : "unresolvedMeaning",
     );
+  const componentKey = (component: AnalysisReport["components"][number]) => `component:${component.source.file}#${component.name}`;
+  const activeTab = pageTabs.find((tab) => tab.id === activeTabId);
+  const firstFile = report?.routes.find((item) => item.path === "/")?.file ?? report?.files.find((file) => /(^|\/)App\.[jt]sx?$/.test(file.file))?.file ?? report?.elements[0]?.source.file ?? "";
+  const shownLayerFile = report?.files.some((file) => file.file === layerFile) ? layerFile : firstFile;
+  useEffect(() => { if (activeTab?.file) setLayerFile(activeTab.file); }, [activeTabId]);
+  useEffect(() => { if (selected) setLayerFile(selected.source.file); }, [selectedId]);
+  // A newly shown file opens its components; a selected element opens everything around it.
+  useEffect(() => {
+    const keys = (componentsByFile.get(shownLayerFile) ?? []).slice(0, 12).map(componentKey);
+    for (const element of allElements)
+      if (element.source.file === shownLayerFile && element.children.length && !(element.parentId && elementById.has(element.parentId))) keys.push(`element:${element.id}`);
+    setExpandedNodes((current) => new Set([...current, ...keys]));
+  }, [shownLayerFile, report?.projectRoot]);
+  useEffect(() => {
+    if (!selected) return;
+    const keys: string[] = [];
+    if (ownerDefinition) keys.push(componentKey(ownerDefinition));
+    for (let parent = selected.parentId ? elementById.get(selected.parentId) : undefined; parent; parent = parent.parentId ? elementById.get(parent.parentId) : undefined)
+      keys.push(`element:${parent.id}`);
+    setExpandedNodes((current) => keys.every((key) => current.has(key)) ? current : new Set([...current, ...keys]));
+    const frameId = requestAnimationFrame(() => layerList.current?.querySelector('[role="treeitem"].selected')?.scrollIntoView({ block: "nearest" }));
+    return () => cancelAnimationFrame(frameId);
+  }, [selectedId, leftTab]);
+  const openLayers = (component: AnalysisReport["components"][number]) => {
+    openDesignTab(component);
+    setLayerFile(component.source.file);
+    setExpandedNodes((current) => new Set([...current, componentKey(component)]));
+    setLeftTab("layers");
+  };
   const toggleExpanded = (key: string) =>
     setExpandedNodes((current) => {
       const next = new Set(current);
@@ -2294,7 +2197,7 @@ export default function App() {
       requestCodeSource(file, anchor ?? (first ? { line: first.source.line, hash: first.hash } : null));
     }
   };
-  function stageDroppedElement(element: JsxElement, tag: string) {
+  function stageDroppedElement(element: JsxElement, tag: string, position: InsertPosition = "inside") {
     setSelectedId(element.id);
     setPendingInsert(tag);
     const classNames = new Set((report?.elements ?? [])
@@ -2303,13 +2206,14 @@ export default function App() {
     void editElement(element, "insert", {
       name: tag,
       value: tag === "button" ? "New button" : tag === "p" ? "New paragraph" : "",
-      position: "inside",
+      position,
       insertProps: classNames.size === 1 ? [{ name: "className", value: [...classNames][0] }] : undefined,
     }).finally(() => setPendingInsert(""));
   }
   function stageDroppedComponent(
     element: JsxElement,
     component: AnalysisReport["components"][number],
+    position: InsertPosition = "inside",
   ) {
     setSelectedId(element.id);
     setPendingInsert(component.name);
@@ -2331,7 +2235,7 @@ export default function App() {
     }
     void editElement(element, "insert", {
       name: component.name,
-      position: "inside",
+      position,
       insertProps,
       insertComponent: {
         name: component.name,
@@ -2348,6 +2252,54 @@ export default function App() {
       String(currentProperty?.value ?? currentProperty?.expression ?? "0"),
     );
     return Number.isFinite(current) ? current : 0;
+  }
+  /** Writes inline styles in one step. All objects must be in the same source file. */
+  function sendStyles(changes: { element: JsxElement; name: string; value: string | number }[]) {
+    const items = changes.map(({ element, name, value }) => {
+      const shared = isSharedImplementation(element);
+      return {
+        file: element.source.file,
+        elementId: element.id,
+        expectedHash: element.hash,
+        name,
+        value,
+        scope: shared ? "shared" : "instance",
+        confirmScope: shared,
+      };
+    });
+    const single = items.length === 1;
+    return api<{ analysis: AnalysisReport; patch: SourcePatch; count: number; canRedo: boolean; files: string[] }>(
+      single ? "draft/edit" : "draft/edit-group",
+      single ? { ...items[0], operation: "style" } : { items },
+    );
+  }
+  function styleObjects(targets: JsxElement[], styles: Array<[string, string | number]>) {
+    if (new Set(targets.map((item) => item.source.file)).size > 1) return setSelectionWarning(t("groupSameScreen"));
+    void act(async () => {
+      const result = await sendStyles(targets.flatMap((element) => styles.map(([name, value]) => ({ element, name, value }))));
+      applyReport(result.analysis, result.patch);
+      setDraftFiles(result.files);
+      recordChange(result.patch, targets.length === 1 ? targets[0]!.tag : "selection", "style");
+      setDraftOpen(true); setDraftCount(result.count); setDraftRedo(result.canRedo); setDraftPreviewStale(true);
+      scheduleDraftPreview();
+    });
+  }
+  /** Applies a change from the side panel, or keeps it until the running change is written. */
+  function commitEdit(operation: PatchRequest["operation"], extra: Partial<PatchRequest> = {}) {
+    const targets = operation === "style" && selectedElements.length > 1 ? selectedElements : selected ? [selected] : [];
+    if (!targets.length) return;
+    const key = operation === "style" ? extra.name! : `${operation}:${extra.name ?? ""}`;
+    const edit: PanelEdit = { key, ids: targets.map((item) => item.id), operation, extra };
+    setPendingValues((values) => ({ ...values, [key]: extra.value }));
+    if (!busy) return runPanelEdit(edit);
+    // A newer value replaces a waiting one for the same objects.
+    panelEdits.current = [...panelEdits.current.filter((item) => item.key !== key || item.ids.join() !== edit.ids.join()), edit];
+  }
+  function runPanelEdit({ ids, operation, extra }: PanelEdit) {
+    const targets = ids.flatMap((id) => elementById.get(id) ?? []);
+    if (targets.length !== ids.length || !targets.length) return setPendingValues({});
+    if (operation === "style") styleObjects(targets, [[extra.name!, extra.value as string | number]]);
+    else void editElement(targets[0]!, operation, extra);
   }
   function applyStylePreset(preset: string) {
     if (busy) return;
@@ -2368,25 +2320,7 @@ export default function App() {
     };
     const styles = presets[preset];
     if (!styles) return;
-    void act(async () => {
-      const items = usable.flatMap((target) =>
-        styles.map(([name, value]) => ({
-          file: target.source.file,
-          elementId: target.id,
-          expectedHash: target.hash,
-          name,
-          value,
-          scope: "instance" as const,
-          confirmScope: false,
-        })),
-      );
-      const result = await api<{ analysis: AnalysisReport; patch: SourcePatch; count: number; canRedo: boolean; files: string[] }>("draft/edit-group", { items });
-      applyReport(result.analysis, result.patch);
-      setDraftFiles(result.files);
-      recordChange(result.patch, "selection", "move/align");
-      setDraftOpen(true); setDraftCount(result.count); setDraftRedo(result.canRedo); setDraftPreviewStale(true);
-      scheduleDraftPreview();
-    });
+    styleObjects(usable, styles);
   }
 
   function requestPlacement(group: JsxElement[], request: PlacementRequest): Promise<Placement | null> {
@@ -2416,7 +2350,7 @@ export default function App() {
       : new Set(group.map((item) => item.source.file)).size > 1 ? "groupSameScreen" : null;
     if (problem) {
       cancelPlacement();
-      setError(t(problem));
+      setSelectionWarning(t(problem));
       return [];
     }
     let changes: { element: JsxElement; name: string; value: string }[] = [];
@@ -2426,32 +2360,16 @@ export default function App() {
       try {
         if (measured) {
           changes = group.flatMap((element, index) => (measured[index]?.changes ?? []).map((change) => ({ element, ...change })));
-          if (!changes.length && placed?.blocked) throw new Error(t("positionBlocked"));
+          if (!changes.length && placed?.blocked) throw new Error(t(request.resize ? "sizeBlocked" : "positionBlocked"));
         } else {
-          if (request.align) throw new Error(t("selectOnCanvasForAlign"));
+          if (request.align || request.distribute || request.resize) throw new Error(t("selectOnCanvasForAlign"));
           changes = group.flatMap((element) => [
             ...(request.dx ? [{ element, name: "marginLeft", value: `${currentOffset(element, "marginLeft") + request.dx}px` }] : []),
             ...(request.dy ? [{ element, name: "marginTop", value: `${currentOffset(element, "marginTop") + request.dy}px` }] : []),
           ]);
         }
         if (!changes.length) return cancelPlacement(placed?.token);
-        const items = changes.map(({ element, name, value }) => {
-          const shared = isSharedImplementation(element);
-          return {
-            file: element.source.file,
-            elementId: element.id,
-            expectedHash: element.hash,
-            name,
-            value,
-            scope: shared ? "shared" : "instance",
-            confirmScope: shared,
-          };
-        });
-        const single = items.length === 1;
-        const result = await api<{ analysis: AnalysisReport; patch: SourcePatch; count: number; canRedo: boolean; files: string[] }>(
-          single ? "draft/edit" : "draft/edit-group",
-          single ? { ...items[0], operation: "style" } : { items },
-        );
+        const result = await sendStyles(changes);
         const remap = createIdRemap(report?.elements ?? [], result.analysis.elements, result.patch);
         applyReport(result.analysis, result.patch);
         setDraftFiles(result.files);
@@ -2461,7 +2379,8 @@ export default function App() {
         // A component decides itself whether it uses the position, so render the draft and compare.
         const components = measured ? group.flatMap((element, index) => {
           const id = /^[a-z]/.test(element.tag) ? null : remap(element.id);
-          return id ? [{ id, left: measured[index]!.left, top: measured[index]!.top }] : [];
+          const { left, top, width, height } = measured[index]!;
+          return id ? [{ id, left, top, width, height }] : [];
         }) : [];
         placementCheck.current = components.length ? components : null;
         if (!measured || components.length) {
@@ -2476,8 +2395,9 @@ export default function App() {
     });
     return changes;
   }
+  /** Objects controlled by code stay where they are and do not hold back the rest of the selection. */
   const movedGroup = (element: JsxElement) =>
-    selectedIds.length > 1 && selectedIds.includes(element.id) ? selectedElements : [element];
+    isMovable(element) && selectedIds.length > 1 && selectedIds.includes(element.id) ? selectedElements.filter(isMovable) : [element];
   function nudgeElement(
     element: JsxElement,
     direction: string,
@@ -2486,37 +2406,203 @@ export default function App() {
     if (busy) return;
     const distance = direction === "ArrowUp" || direction === "ArrowLeft" ? -step : step;
     const vertical = direction === "ArrowUp" || direction === "ArrowDown";
-    void placeElements(movedGroup(element), vertical ? { dy: distance } : { dx: distance }).then((changes) => {
-      const own = changes.find((change) => change.element.id === element.id);
-      if (!own) return;
-      setStyleName(own.name);
-      setStyleValue(own.value);
-    });
+    void placeElements(movedGroup(element), vertical ? { dy: distance } : { dx: distance });
   }
-  function moveOnCanvas(element: JsxElement, dx: number, dy: number) {
-    const group = movedGroup(element);
+  function placeOnCanvas(group: JsxElement[], request: PlacementRequest) {
     // The dropped object stays where it is until the running action ends.
-    if (busy) pendingMove.current = { ids: group.map((item) => item.id), dx, dy };
-    else void placeElements(group, { dx, dy });
+    if (busy) pendingMove.current = { ids: group.map((item) => item.id), request };
+    else void placeElements(group, request);
   }
+  const moveOnCanvas = (element: JsxElement, dx: number, dy: number) => placeOnCanvas(movedGroup(element), { dx, dy });
   useEffect(() => {
     const move = pendingMove.current;
-    if (busy || !move) return;
+    if (busy || !move || panelEdits.current.length) return;
     pendingMove.current = null;
     const group = move.ids.flatMap((id) => elementById.get(id) ?? []);
-    if (group.length) void placeElements(group, { dx: move.dx, dy: move.dy });
+    if (group.length) void placeElements(group, move.request);
     else cancelPlacement();
   }, [busy]);
-  function alignSelected(
-    alignment: "top" | "bottom" | "left" | "right",
-  ) {
-    if (busy || selectedElements.length < 2) return;
-    void placeElements(selectedElements, { align: alignment });
+  function arrangeSelected(action: ArrangeAction) {
+    if (busy || !selected) return;
+    const group = selectedElements.length > 1 ? selectedElements : [selected];
+    const to = group.length < 2 && alignTo === "selection" || alignTo === "section" ? "parent" : alignTo === "page" ? "page" : "selection";
+    void placeElements(group, { ...action, to });
   }
+  /** Whether a new element can be written right before or after this one. */
+  const takesNeighbour = (element: JsxElement) => {
+    const container = element.parentId ? elementById.get(element.parentId) : undefined;
+    return !element.dynamic && !!container && container.ownerComponent === element.ownerComponent && container.operations.includes("insert");
+  };
+  /** Tells the canvas where source can take new content, so it can show the place before the drop. */
+  function sendDropRules() {
+    if (!report) return;
+    const ids = (elements: JsxElement[]) => elements.map((element) => ({ [sourceVersion(element.hash)]: element.id, ...renderedIds.current.toRendered(element.id) }));
+    postToCanvas({
+      type: "uiux:drop-rules",
+      inside: ids(report.elements.filter((element) => (singleUsage(element) ?? element).operations.includes("insert") || element.operations.includes("insert"))),
+      beside: ids(report.elements.filter((element) => takesNeighbour(element.parentId ? element : singleUsage(element) ?? element))),
+      words: { before: t("dropBefore"), after: t("dropAfter"), inside: t("dropInside"), refused: t("dropRefusedByCode") },
+    });
+  }
+  function editTextOnCanvas(element: JsxElement) {
+    if (!element.operations.includes("text") || element.text === null) return setSelectionWarning(t("textHint"));
+    if (previewState !== "ready" || mode !== "design") return;
+    editedText.current = element.id;
+    frame.current?.focus({ preventScroll: true });
+    // Line breaks and indentation in source are single spaces on the page.
+    postToCanvas({ type: "uiux:text-edit", ...canvasItem(element), value: element.text.replace(/\s*\n\s*/g, " ").trim(), label: t("text") });
+  }
+  const parentOf = (element: JsxElement) => element.parentId ? elementById.get(element.parentId) : undefined;
+  /** An object inside another selected object goes along with it. */
+  const outermost = (group: JsxElement[]) => group.filter((element) => {
+    for (let parent = parentOf(element); parent; parent = parentOf(parent)) if (group.includes(parent)) return false;
+    return true;
+  });
+  function selectElements(ids: string[]) {
+    previewSelections.current.clear();
+    setSelectedIds(ids);
+    setSelectedId(ids.at(-1) ?? null);
+    setSelectionWarning("");
+  }
+  /** Everything next to the selection. Once that is selected, everything one level up. */
+  function selectAll() {
+    const file = pageTabs.find((tab) => tab.id === activeTabId)?.file;
+    const root = report?.elements.find((element) => element.parentId === null && element.source.file === file);
+    let anchor = selected ?? (root?.children[0] ? elementById.get(root.children[0]) : root);
+    if (!anchor) return;
+    const level = (element: JsxElement) => (parentOf(element)?.children ?? [element.id]).filter((id) => elementById.get(id)?.ownerComponent === element.ownerComponent);
+    let ids = level(anchor);
+    for (let parent = parentOf(anchor); parent && ids.every((id) => selectedIds.includes(id)); parent = parentOf(anchor)) {
+      anchor = parent;
+      ids = level(anchor);
+    }
+    selectElements(ids);
+  }
+  /** Copies objects next to themselves, or into a container, and selects the copies. */
+  async function copyElements(elements: JsxElement[], targetId?: string) {
+    const group = outermost(elements);
+    if (busy || !group.length) return;
+    if (group.some((element) => !element.operations.includes("duplicate"))) return setSelectionWarning(t("copyLocked"));
+    if (new Set(group.map((element) => element.source.file)).size > 1) return setSelectionWarning(t("copySameScreen"));
+    const items = group.map((element) => {
+      const shared = isSharedImplementation(element);
+      return { file: element.source.file, elementId: element.id, expectedHash: element.hash, scope: shared ? "shared" : "instance", confirmScope: shared };
+    });
+    const identity = group.length === 1 ? identitiesOf(group[0]!) : [];
+    const duplicateProp = identity.length === 1
+      ? { elementId: identity[0]!.elementId, name: identity[0]!.name, value: freeIdentity(identity[0]!) } : undefined;
+    await act(async () => {
+      const result = await api<{ analysis: AnalysisReport; patch: SourcePatch; count: number; canRedo: boolean; files: string[] }>(
+        items.length === 1 ? "draft/edit" : "draft/edit-group",
+        items.length === 1 ? { ...items[0], operation: "duplicate", targetId, duplicateProp } : { operation: "duplicate", items, targetId },
+      );
+      applyReport(result.analysis, result.patch);
+      setDraftFiles(result.files);
+      recordChange(result.patch, group.length === 1 ? group[0]!.tag : "selection", "duplicate");
+      const known = new Set(result.analysis.elements.map((element) => element.id));
+      const copies = (result.patch.created ?? []).map(([start]) => `${result.patch.file}:${start}`).filter((id) => known.has(id));
+      if (copies.length) selectElements(copies);
+      setDraftOpen(true); setDraftCount(result.count); setDraftRedo(result.canRedo); setDraftPreviewStale(true);
+      scheduleDraftPreview();
+    });
+  }
+  const copiedElements = copiedIds.flatMap((id) => elementById.get(id) ?? []);
+  function pasteCopied() {
+    if (!copiedElements.length) return;
+    const parents = new Set(outermost(copiedElements).map((element) => element.parentId));
+    const holds = (element?: JsxElement | null) => !!element && element.operations.includes("insert") && !copiedIds.includes(element.id);
+    // Into the selected container, or into the one around the selected object.
+    const target = selected && (holds(selected) ? selected : holds(parentOf(selected)) ? parentOf(selected) : undefined);
+    // Back into the same container means next to the original.
+    if (!selected || target && parents.size === 1 && parents.has(target.id)) return void copyElements(copiedElements);
+    if (!target) return setSelectionWarning(t("pasteNeedsContainer"));
+    void copyElements(copiedElements, target.id);
+  }
+  function zoomTo(percent: number) {
+    const before = canvasScale, { x, y } = canvasWheel.current.at ?? { x: 0, y: 0 };
+    const area = frame.current?.closest(".canvas-area"), left = frame.current?.getBoundingClientRect().left ?? 0;
+    flushSync(() => setZoom(percent));
+    const after = percent / 100;
+    if (!area || !canvasWheel.current.at) return;
+    // The point under the pointer stays there.
+    area.scrollLeft += (frame.current?.getBoundingClientRect().left ?? 0) + x * after - (left + x * before);
+    postToCanvas({ type: "uiux:scroll-by", top: y * (1 - before / after) });
+  }
+  const zoomBy = (direction: 1 | -1) => zoomTo(direction > 0
+    ? Math.min(MAX_ZOOM, Math.floor(zoomPercent / 10) * 10 + 10) : Math.max(20, Math.ceil(zoomPercent / 10) * 10 - 10));
+  canvasWheel.current.zoom = (direction) => { zoomBy(direction); canvasWheel.current.at = null; };
+  selectionKeys.current = {
+    remove: () => { if (selected) removeSelectedElement(selected); },
+    nudge: (key, step) => { if (selected) nudgeElement(selected, key, step); },
+    clear: () => { setSelectedId(null); setSelectedIds([]); previewSelections.current.clear(); },
+  };
+  afterCanvas.current = (run) => {
+    if (!preview || preview.kind === "next" || previewState !== "ready" || mode !== "design" || !frame.current) return run();
+    const token = ++lastKeyToken.current;
+    waitingKeys.current.push({ token, run });
+    postToCanvas({ type: "uiux:turn", token });
+    // A page that is busy or has stopped must not swallow the key.
+    window.setTimeout(() => releaseKeys(token), 300);
+  };
+  runAction.current = (action) => {
+    const group = selectedElements.length > 1 ? selectedElements : selected ? [selected] : [];
+    if (action === "undo") requestUndo();
+    else if (action === "redo") { if (!busy) void redoDraft(); }
+    else if (action === "save") { if (busy) pendingSave.current = true; else if (draftOpen && draftCount > 0) void saveDraft(); }
+    else if (action === "selectAll") selectAll();
+    else if (action === "copy") {
+      if (!group.length) return;
+      if (group.some((element) => !element.operations.includes("duplicate"))) return setSelectionWarning(t("copyLocked"));
+      setCopiedIds(group.map((element) => element.id));
+      flash(t("copiedCount").replace("{count}", String(group.length)));
+    }
+    else if (action === "paste") pasteCopied();
+    else if (action === "duplicate") void copyElements(group);
+    // Later in source is drawn later, so on top of what comes before it.
+    else if (action === "front" || action === "back") { if (!busy && group.length === 1 && group[0]!.operations.includes("move")) void editElement(group[0]!, "move", { direction: action === "front" ? "down" : "up" }); }
+    else if (action === "editText") { if (group.length === 1) editTextOnCanvas(group[0]!); }
+    else if (action === "fit") setZoom(0);
+    else if (action === "actual") setZoom(100);
+  };
+  const lockedCount = selectedElements.filter((element) => !isMovable(element)).length;
+  const menu = useMemo(() => {
+    if (!canvasMenu) return null;
+    const group = selectedElements.length > 1 ? selectedElements : selected ? [selected] : [];
+    const one = group.length === 1 ? group[0]! : null, run = (action: CanvasAction | "copy" | "paste") => () => runAction.current(action);
+    const copies = group.length > 0 && group.every((element) => element.operations.includes("duplicate"));
+    const parent = one && parentOf(one);
+    const entries: MenuEntry[] = [
+      { label: t("menuEditText"), keys: "Ctrl+E", run: run("editText"), disabled: !one?.operations.includes("text"), reason: t("textHint") },
+      "-",
+      { label: t("menuCopy"), keys: "Ctrl+C", run: run("copy"), disabled: !copies, reason: t("copyLocked") },
+      { label: t("menuPaste"), keys: "Ctrl+V", run: run("paste"), disabled: !copiedElements.length || busy },
+      { label: t("menuDuplicate"), keys: "Ctrl+D", run: run("duplicate"), disabled: !copies || busy, reason: t("copyLocked") },
+      "-",
+      { label: t("moveUp"), keys: "Ctrl+[", run: run("back"), disabled: busy || !one?.operations.includes("move") },
+      { label: t("moveDown"), keys: "Ctrl+]", run: run("front"), disabled: busy || !one?.operations.includes("move") },
+      "-",
+      { label: t("selectParent"), run: () => parent && selectElements([parent.id]), disabled: !parent },
+      { label: t("menuSelectAll"), keys: "Ctrl+A", run: run("selectAll") },
+      { label: t("viewSource"), run: () => setMode("code"), disabled: !one },
+      "-",
+      { label: t("menuDelete"), keys: "Delete", danger: true, run: () => { if (selected) removeSelectedElement(selected); }, disabled: busy || !group.length || group.some((element) => !element.operations.includes("remove")), reason: t("deleteLocked") },
+    ];
+    return { ...canvasMenu, entries };
+  }, [canvasMenu, selectedId, selectedIds, report?.analyzedAt, busy, language, copiedIds]);
+  const canvasPoint = (event: { clientX: number; clientY: number }) => {
+    const rect = frame.current?.getBoundingClientRect();
+    return rect && { x: (event.clientX - rect.left) / canvasScale, y: (event.clientY - rect.top) / canvasScale };
+  };
+  /** A ready design canvas picks the container under the pointer; otherwise the selected one is used. */
+  const dropsAtPointer = previewState === "ready" && mode === "design" && !(draftOpen && draftPreviewStale);
   function dropPaletteOnCanvas(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     event.stopPropagation();
     setDraggingPalette(false);
+    if (dropsAtPointer) {
+      postToCanvas({ type: "uiux:drop-at", ...canvasPoint(event), tag: event.dataTransfer.getData("uiux/tag"), componentId: event.dataTransfer.getData("uiux/component") });
+      return;
+    }
     const target = selected;
     if (!target?.operations.includes("insert")) {
       if (previewState === "error") setError(t("previewFailedDrop"));
@@ -2531,6 +2617,18 @@ export default function App() {
     if (component) stageDroppedComponent(target, component);
     else if (tag) stageDroppedElement(target, tag);
     else setError(t("simpleDropError"));
+  }
+  function startPaletteDrag(event: DragEvent<HTMLElement>, type: "uiux/tag" | "uiux/component", value: string) {
+    setDraggingPalette(true);
+    sendDropRules();
+    event.dataTransfer.setData(type, value);
+    event.dataTransfer.setData("text/plain", JSON.stringify({ kind: type === "uiux/tag" ? "tag" : "component", value }));
+    event.dataTransfer.effectAllowed = "copy";
+  }
+  function addToSelection(add: (target: JsxElement) => void) {
+    if (selected?.operations.includes("insert")) add(selected);
+    else if (previewState === "error") setError(t("previewFailedDrop"));
+    else setSelectionWarning(t("simpleDropError"));
   }
   const openDesignTab = (component: AnalysisReport["components"][number]) => {
     if (!component.exported) {
@@ -2562,7 +2660,7 @@ export default function App() {
       file: component.source.file,
       selectedId: elementsByOwner.get(component.id)?.[0]?.id ?? null,
       selectedIds: [],
-      inspectorTab: "props",
+      inspectorTab: "design",
       zoom: 0,
       kind: "design",
       componentId: component.id,
@@ -2586,9 +2684,11 @@ export default function App() {
           aria-selected={selectedIds.includes(element.id)}
           className={`explorer-row ${selectedIds.includes(element.id) ? "selected" : ""}`}
           style={{ paddingLeft: 8 + depth * 14 }}
+          title={`${element.tag} · ${element.source.file}:${element.source.line}`}
           onClick={(event) => {
+            if (children.length && (event.target as HTMLElement).closest(".explorer-chevron")) return toggleExpanded(key);
             setSelectionWarning("");
-            if (event.ctrlKey || event.metaKey) {
+            if (event.ctrlKey || event.metaKey || event.shiftKey) {
               const next = selectedIds.includes(element.id)
                 ? selectedIds.filter((id) => id !== element.id)
                 : [...selectedIds, element.id];
@@ -2602,7 +2702,13 @@ export default function App() {
             }
             setSelectedIds([element.id]);
             setSelectedId(element.id);
-            if (children.length) toggleExpanded(key);
+          }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            if (isSelectionClick(event)) return;
+            if (!selectedIds.includes(element.id)) selectElements([element.id]);
+            const row = event.currentTarget.getBoundingClientRect();
+            setCanvasMenu({ x: event.clientX || row.left + 24, y: event.clientY || row.bottom });
           }}
           onDragOver={(event) => {
             if (element.operations.includes("insert")) event.preventDefault();
@@ -2619,60 +2725,45 @@ export default function App() {
           }}
         >
           <span className="explorer-chevron">
-            {children.length ? (expanded ? "⌄" : "›") : ""}
+            {children.length > 0 && <span className="ui-caret" />}
           </span>
-          <Icon
-            name={element.editability === "READ_ONLY" ? "lock" : "code"}
-            size={13}
-          />
+          <Icon name={element.componentId ? "layers" : elementIcon(element.tag)} size={15} />
           <span className="explorer-name">{element.tag}</span>
           {element.text?.trim() && (
             <small className="explorer-detail">
-              {element.text.trim().slice(0, 24)}
+              {element.text.trim().slice(0, 40)}
             </small>
           )}
+          {!isEditable(element) && <span className="ui-tree-flags"><Icon name="lock" size={14} /></span>}
         </button>
         {expanded &&
           children.map((child) => renderElementNode(child, depth + 1))}
       </div>
     );
   };
-  const renderComponentNode = (
-    component: AnalysisReport["components"][number],
-    depth: number,
-  ): ReactNode => {
-    const key = `component:${component.id}`;
-    const owned = elementsByOwner.get(component.id) || [];
-    const roots = owned.filter((element) => {
-      const parent = element.parentId
-        ? elementById.get(element.parentId)
-        : null;
-      return !parent || parent.ownerComponent !== component.id;
-    });
+  const isRoot = (element: JsxElement) => {
+    const parent = element.parentId ? elementById.get(element.parentId) : null;
+    return !parent || parent.ownerComponent !== element.ownerComponent;
+  };
+  const renderComponentLayers = (component: AnalysisReport["components"][number]): ReactNode => {
+    const key = componentKey(component);
+    const roots = (elementsByOwner.get(component.id) || []).filter(isRoot);
     const expanded = expandedNodes.has(key);
     return (
       <div key={key}>
         <button
           role="treeitem"
           data-tree-key={key}
-          aria-level={depth + 1}
+          aria-level={1}
           aria-expanded={roots.length ? expanded : undefined}
           className="explorer-row component-row"
-          style={{ paddingLeft: 8 + depth * 14 }}
-          onClick={() => {
-            openDesignTab(component);
-            if (roots.length) toggleExpanded(key);
-          }}
+          onClick={() => toggleExpanded(key)}
         >
-          <span className="explorer-chevron">
-            {roots.length ? (expanded ? "⌄" : "›") : ""}
-          </span>
-          <Icon name="layers" size={13} />
+          <span className="explorer-chevron">{roots.length > 0 && <span className="ui-caret" />}</span>
+          <Icon name="layers" size={15} />
           <span className="explorer-name">{component.name}</span>
-          <small className="explorer-detail">{roots.length}</small>
         </button>
-        {expanded &&
-          roots.map((element) => renderElementNode(element, depth + 1))}
+        {expanded && roots.map((element) => renderElementNode(element, 1))}
       </div>
     );
   };
@@ -2700,18 +2791,30 @@ export default function App() {
           title={entry.path}
         >
           <span className="explorer-chevron">
-            {components.length ? (expanded ? "⌄" : "›") : ""}
+            {components.length > 0 && <span className="ui-caret" />}
           </span>
-          <Icon name="file" size={13} />
+          <Icon name="file" size={15} />
           <span className="explorer-name">{entry.name}</span>
           {components.length > 0 && (
             <small className="explorer-detail">{components.length}</small>
           )}
         </button>
         {expanded &&
-          components.map((component) =>
-            renderComponentNode(component, depth + 1),
-          )}
+          components.map((component) => (
+            <button
+              key={component.id}
+              role="treeitem"
+              data-tree-key={componentKey(component)}
+              aria-level={depth + 2}
+              className="explorer-row component-row"
+              style={{ paddingLeft: 8 + (depth + 1) * 14 }}
+              onClick={() => openLayers(component)}
+            >
+              <span className="explorer-chevron" />
+              <Icon name="layers" size={15} />
+              <span className="explorer-name">{component.name}</span>
+            </button>
+          ))}
       </div>
     );
   };
@@ -2734,8 +2837,8 @@ export default function App() {
           onClick={() => toggleDirectory(entry.path)}
           title={entry.path}
         >
-          <span className="explorer-chevron">{expanded ? "⌄" : "›"}</span>
-          <Icon name="folder" size={14} />
+          <span className="explorer-chevron"><span className="ui-caret" /></span>
+          <Icon name="folder" size={15} />
           <span className="explorer-name">{entry.name}</span>
         </button>
         {expanded && treeLoading.has(entry.path) && (
@@ -2763,31 +2866,47 @@ export default function App() {
       </div>
     );
   };
+  const treeKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const item = (event.target as HTMLElement).closest<HTMLButtonElement>('[role="treeitem"]');
+    if (!item) return;
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="treeitem"]:not(:disabled)'));
+    const index = items.indexOf(item);
+    const key = item.dataset.treeKey;
+    const expanded = item.getAttribute("aria-expanded");
+    if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+      event.preventDefault();
+      const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : Math.max(0, Math.min(items.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)));
+      items[next]?.focus();
+    } else if (event.key === "ArrowRight" && expanded === "true") {
+      event.preventDefault();
+      if (Number(items[index + 1]?.ariaLevel) > Number(item.ariaLevel)) items[index + 1]?.focus();
+    } else if ((event.key === "ArrowRight" && expanded === "false") || (event.key === "ArrowLeft" && expanded === "true")) {
+      event.preventDefault();
+      if (key?.startsWith("dir:") && key !== "dir:") toggleDirectory(key.slice(4));
+      else if (key) toggleExpanded(key);
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      items.slice(0, index).reverse().find((other) => Number(other.ariaLevel) < Number(item.ariaLevel))?.focus();
+    }
+    // The canvas must not move its selection while the tree has the arrow keys.
+    if (event.key.startsWith("Arrow")) event.stopPropagation();
+  };
+  const layerQuery = layerSearch.trim().toLowerCase();
+  const layerElements = allElements.filter((element) => element.source.file === shownLayerFile);
+  const layerMatches = layerQuery ? layerElements.filter((element) => `${element.tag} ${element.text ?? ""}`.toLowerCase().includes(layerQuery)).slice(0, 150) : [];
+  const layerTree = (
+    <div className="layer-tree" ref={layerList} role="tree" aria-label={t("tabLayers")} aria-multiselectable="true" onKeyDown={treeKeys}>
+      {layerQuery
+        ? layerMatches.map((element) => renderElementNode(element, 0))
+        : <>
+          {(componentsByFile.get(shownLayerFile) ?? []).filter((component) => elementsByOwner.has(component.id)).map(renderComponentLayers)}
+          {layerElements.filter((element) => !element.ownerComponent && isRoot(element)).map((element) => renderElementNode(element, 0))}
+        </>}
+      {!(layerQuery ? layerMatches : layerElements).length && <p className="ui-hint panel-note">{t(layerQuery ? "noResults" : "noLayers")}</p>}
+    </div>
+  );
   const sourceExplorer = (
-    <div className="source-explorer" role="tree" aria-label={t("sourceTree")} aria-multiselectable="true" onKeyDown={(event) => {
-      const item = (event.target as HTMLElement).closest<HTMLButtonElement>('[role="treeitem"]');
-      if (!item) return;
-      const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="treeitem"]:not(:disabled)'));
-      const index = items.indexOf(item);
-      const key = item.dataset.treeKey;
-      const expanded = item.getAttribute("aria-expanded");
-      if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
-        event.preventDefault();
-        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : Math.max(0, Math.min(items.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)));
-        items[next]?.focus();
-      } else if (event.key === "ArrowRight" && expanded === "true") {
-        event.preventDefault();
-        const child = key === "dir:" ? items[index + 1] : item.parentElement?.querySelector<HTMLButtonElement>(':scope > div [role="treeitem"]');
-        child?.focus();
-      } else if ((event.key === "ArrowRight" && expanded === "false") || (event.key === "ArrowLeft" && expanded === "true")) {
-        event.preventDefault();
-        if (key?.startsWith("dir:") && key !== "dir:") toggleDirectory(key.slice(4));
-        else if (key) toggleExpanded(key);
-      } else if (event.key === "ArrowLeft") {
-        const parent = item.parentElement?.parentElement?.closest("div")?.querySelector<HTMLButtonElement>(':scope > [role="treeitem"]');
-        if (parent) { event.preventDefault(); parent.focus(); }
-      }
-    }}>
+    <div className="source-explorer" role="tree" aria-label={t("sourceTree")} onKeyDown={treeKeys}>
       {normalizedSearch ? (
         searchedFiles.length ? (
           searchedFiles.map((file) =>
@@ -2815,9 +2934,9 @@ export default function App() {
             onClick={() => toggleExpanded("dir:")}
           >
             <span className="explorer-chevron">
-              {expandedNodes.has("dir:") ? "⌄" : "›"}
+              <span className="ui-caret" />
             </span>
-            <Icon name="folder" size={14} />
+            <Icon name="folder" size={15} />
             <span className="explorer-name">{report?.name}</span>
           </button>
           {expandedNodes.has("dir:") && treeLoading.has("") && (
@@ -2959,6 +3078,14 @@ export default function App() {
       icon: "check",
       action: "direct",
       bullets: [t("guideDirectUndo"), t("guideDirectLocked")],
+    },
+    {
+      title: t("shortcuts"),
+      body: t("guideShortcutsBody"),
+      icon: "settings",
+      action: "direct",
+      bullets: [],
+      shortcuts: true,
     },
     {
       title: t("guideSafetyTitle"),
@@ -3180,790 +3307,159 @@ export default function App() {
       </div>
     );
   }
+  const many = selectedElements.length > 1;
+  const inspected = many ? selectedElements : selected ? [selected] : [];
+  const canStyle = canEdit && inspected.every((element) => element.operations.includes("style"));
+  const canDelete = inspected.every((element) => element.operations.includes("remove"));
+  const canText = canEdit && !!selected?.operations.includes("text");
+  const colorTargets: ColorTarget[] = inspected.length ? (["text", "fill", "border"] as const).map((id) => {
+    const { value, locked } = sharedStyle(inspected, pendingValues, COLOR_STYLES[id]);
+    return { id, value, disabled: !canStyle || locked };
+  }) : [];
+  const [colorTarget, setColorTarget] = useColorTarget(colorTargets);
+  const applyColor = (value: string) => { if (colorTarget && !colorTarget.disabled) commitEdit("style", { name: COLOR_STYLES[colorTarget.id], value }); };
+  const opacityStyle = inspected.length ? sharedStyle(inspected, pendingValues, "opacity") : { value: undefined, locked: true };
+  const opacity = opacityStyle.value === undefined || opacityStyle.value === null || Number.isFinite(Number(opacityStyle.value)) ? opacityStyle.value : null;
+  function renderDesign(element: JsxElement) {
+    return <>
+      <DesignControls
+        elements={inspected}
+        pending={pendingValues}
+        resolve={(value) => cssHex(resolveColor(value))}
+        disabled={!canStyle}
+        busy={busy}
+        tr={t}
+        onStyle={(name, value) => commitEdit("style", { name, value })}
+        onPreset={applyStylePreset}
+        place={canvasPlace.key === selectedIds.join("|") ? canvasPlace.place : ""}
+        onStyles={(styles) => { if (!busy && styles.length && inspected.length) styleObjects(inspected, styles); }}
+        onNudge={(direction) => nudgeElement(element, direction, 1)}
+        alignTo={alignTo}
+        onAlignTo={setAlignTo}
+        onArrange={arrangeSelected}
+        onInvalid={(value) => setSelectionWarning(t("invalidCss").replace("{value}", value))}
+        content={!many && (canText || !!element.text?.trim()) && <Section id="content" title={t("text")}>
+          <TextField multiline accessibleName={t("text")} disabled={!canText}
+            value={"text:" in pendingValues ? String(pendingValues["text:"]) : element.text ?? ""}
+            onCommit={(value) => commitEdit("text", { value })} />
+          <p className="ui-hint">{t(canText ? "textKeys" : "textHint")}</p>
+        </Section>}
+      />
+      {!many && <Section id="react-structure" title={t("structure")} open={false}>
+        <div className="ui-actions">
+          <button type="button" className="ui-button" disabled={busy || !element.operations.includes("move")} onClick={() => void stage("move", { direction: "up" })}><Icon name="forward" size={15} />{t("moveUp")}</button>
+          <button type="button" className="ui-button" disabled={busy || !element.operations.includes("move")} onClick={() => void stage("move", { direction: "down" })}><Icon name="backward" size={15} />{t("moveDown")}</button>
+        </div>
+        <h4 className="ui-subhead">{t("duplicateComponent")}</h4>
+        {duplicateCandidates.length > 0 && <>
+          <PropertyRow label={t("identityProperty")}>
+            <select value={duplicateIdentity} onChange={(event) => {
+              setDuplicateIdentity(event.target.value);
+              const candidate = duplicateCandidates.find((item) => item.key === event.target.value);
+              if (candidate) setDuplicateValue(typeof candidate.value === "number" ? String(candidate.value + 1) : `${candidate.value}Copy`);
+            }}>
+              {duplicateCandidates.map((candidate) => <option key={candidate.key} value={candidate.key}>{candidate.tag}.{candidate.name} = {String(candidate.value)}</option>)}
+            </select>
+          </PropertyRow>
+          <PropertyRow label={t("newIdentityValue")}><input value={duplicateValue} onChange={(event) => setDuplicateValue(event.target.value)} /></PropertyRow>
+        </>}
+        <div className="ui-actions">
+          <button type="button" className="ui-button"
+            disabled={busy || (duplicateCandidates.length ? !selectedDuplicate || !duplicateValue : !element.operations.includes("duplicate"))}
+            onClick={() => void stage("duplicate", selectedDuplicate ? { duplicateProp: {
+              elementId: selectedDuplicate.elementId,
+              name: selectedDuplicate.name,
+              value: typeof selectedDuplicate.value === "number" ? Number(duplicateValue) : duplicateValue,
+            } } : {})}><Icon name="duplicate" size={15} />{t("duplicateNow")}</button>
+          {!duplicateCandidates.length && <button type="button" className="ui-button" disabled={busy || !element.operations.includes("duplicate")}
+            onClick={() => { setCopiedIds([element.id]); flash(t("copiedSelectDestination")); }}>{t("copyToAnotherArea")}</button>}
+          {copiedElements.length > 0 && !copiedIds.includes(element.id) && <button type="button" className="ui-button" disabled={busy || !element.operations.includes("insert")}
+            onClick={() => void copyElements(copiedElements, element.id)}>{t("pasteCopiedInside")}</button>}
+        </div>
+      </Section>}
+    </>;
+  }
+  function renderProps(element: JsxElement) {
+    const editor = { element, definition: selectedDefinition, analyzedAt: report!.analyzedAt, canEdit, busy, tr: t };
+    return <>
+      {selectedDefinition?.props.some((prop) => prop.name === "value") && !element.props.some((prop) => prop.name === "value") && <p className="ui-hint panel-note" role="status">{t("unboundComponentData")}</p>}
+      <PropsEditor {...editor} pending={pendingValues} evidence={evidence} request={propRequest} onRequestDone={() => setPropRequest(null)} onEdit={commitEdit} />
+      <EventEditor {...editor} callables={ownerDefinition?.callables ?? []} onEdit={(operation, extra) => void stage(operation, extra)} />
+      <Section id="advanced" title={t("advanced")} open={false}>
+        <PropertyRow label={t("cssProperty")}><input list="style-keys" value={styleName} placeholder={t("stylePlaceholder")} disabled={!canStyle} onChange={(event) => setStyleName(event.target.value)} /></PropertyRow>
+        <datalist id="style-keys">{[...STYLE_KEYS].map((name) => <option key={name} value={name} />)}</datalist>
+        <PropertyRow label={t("cssValue")}><input value={styleValue} placeholder={t("valuePlaceholder")} disabled={!canStyle} onChange={(event) => setStyleValue(event.target.value)} /></PropertyRow>
+        <button type="button" className="ui-button" disabled={busy || !canStyle || !STYLE_KEYS.has(styleName.trim()) || !styleValue.trim()}
+          onClick={() => void stage("style", { name: styleName.trim(), value: styleValue })}>{t("stage")}</button>
+        {styleName.trim() && !STYLE_KEYS.has(styleName.trim()) && <p className="ui-hint" role="status">{t("unsupportedStyleName")}</p>}
+      </Section>
+    </>;
+  }
+  function renderInfo(element: JsxElement) {
+    const named = element.props.filter((prop) => prop.name.startsWith("aria-") || ["role", "alt", "title", "tabIndex"].includes(prop.name));
+    return <>
+      <Section id="react-source" title={t("source")}>
+        <dl className="ui-facts">
+          <div><dt>{t("editStatus")}</dt><dd>{stateLabel(element.editability)}</dd></div>
+          <div><dt>{t("ownerComponent")}</dt><dd>{element.ownerComponent ? ownerDefinition?.name ?? element.ownerComponent : "–"}</dd></div>
+          <div><dt>{t("knownUsages")}</dt><dd>{element.references.knownCount}</dd></div>
+        </dl>
+        <p className="ui-hint">{stateDescription(element.editability)}</p>
+        <p className="ui-hint">{t("directSourceHint")}</p>
+      </Section>
+      <Section id="react-origin" title={t("styleOrigin")}>
+        {!element.styleOrigins.length && <p className="ui-hint">{t("noStyle")}</p>}
+        {element.styleOrigins.map((origin, index) => <div className="origin-row" key={index}>
+          <div><code>{origin.property}</code><Badge>{origin.origin}</Badge></div>
+          <span>{origin.value}</span>
+          <small>{origin.source.file}:{origin.source.line} · {origin.confidence} · {origin.scope}</small>
+        </div>)}
+      </Section>
+      {report && <CssTokenEditor key={report.projectRoot} report={report} disabled={busy || draftOpen || !!patch} tr={t}
+        onReview={(request) => void act(async () => {
+          setPatch(await api<SourcePatch>("patch/token", request));
+          setModal("review");
+        })} />}
+      <Section id="react-behavior" title={t("behavior")}>
+        {element.behavior.length > 0 && <div className="ui-actions">{element.behavior.map((value) => <Badge key={value}>{value}</Badge>)}</div>}
+        <p className="ui-hint">{t("noData")}</p>
+      </Section>
+      <Section id="react-a11y" title={t("a11y")}>
+        {named.map((prop) => <div className="prop-row" key={prop.name}><code>{prop.name}</code><span>{String(prop.value || prop.expression)}</span></div>)}
+        {!element.props.some((prop) => prop.name === "aria-label") && <button type="button" className="ui-button" disabled={!canEdit}
+          onClick={() => { setInspectorTab("props"); setPropRequest("aria-label"); }}>{t("addAriaLabel")}</button>}
+      </Section>
+    </>;
+  }
   function renderInspector() {
     return (
-      <aside className="inspector-panel" style={{ width: panelWidths.right }}>
-        <div className="panel-heading">
-          <strong>{t("inspector")}</strong>
-          <button
-            className="icon-button"
-            title={t("viewSource")}
-            aria-label={t("viewSource")}
-            onClick={() => setMode("code")}
-          >
-            <Icon name="code" size={16} />
-          </button>
-        </div>
-        <div
-          className="inspector-tabs"
-          role="tablist"
-          aria-label={t("inspector")}
-        >
-          {(
-            [
-              "props",
-              "style",
-              "layout",
-              "events",
-              "data",
-              "a11y",
-            ] as Key[]
-          ).map((tab) => (
-            <button
-              role="tab"
-              aria-selected={inspectorTab === tab}
-              className={inspectorTab === tab ? "active" : ""}
-              key={tab}
-              onClick={() => setInspectorTab(tab)}
-            >
-              {t(tab)}
-            </button>
-          ))}
-        </div>
-        {!selected ? (
-          <div className="panel-empty">
-            <span className="cursor-symbol">↖</span>
-            <strong>{t("selectHint")}</strong>
-            <p>{t("scopeHint")}</p>
-          </div>
-        ) : (
-          <div className="inspector-content">
-            {selectedDefinition?.props.some((prop) => prop.name === "value") && !selected.props.some((prop) => prop.name === "value") && <p className="small muted" role="status">{t("unboundComponentData")}</p>}
-            <div className="selected-heading">
-              <span className="node-large">
-                <Icon name={editableSelected ? "code" : "lock"} size={20} />
-              </span>
-              <div>
-                <h3>{selected.tag}</h3>
-                <span>{selected.ownerComponent || t("sourceElements")}</span>
+      <aside className="ui-panel right inspector-panel">
+        <PanelTabs label={t("inspector")} value={inspectorTab} onChange={setInspectorTab}
+          tabs={[{ id: "design", label: t("style"), icon: "pencil" }, { id: "props", label: t("propsAndEvents"), icon: "code" }, { id: "info", label: t("info"), icon: "help" }]} />
+        {!selected
+          ? <p className="ui-hint panel-note">{t("selectHint")}</p>
+          : <div className="ui-panel-body" role="tabpanel" aria-label={t(inspectorTab === "props" ? "propsAndEvents" : inspectorTab === "info" ? "info" : "style")}>
+            <div className="ui-object-head">
+              <Icon name={many ? "layers" : selected.componentId ? "layers" : elementIcon(selected.tag)} size={16} />
+              <span className="ui-object-name" title={selected.tag}>{many ? `${selectedElements.length} ${t("selectedCount")}` : selected.tag}</span>
+              <div className="ui-buttons">
+                <IconButton icon="code" label={t("viewSource")} onClick={() => setMode("code")} />
+                <IconButton icon="trash" label={t(many ? "deleteSelectedMany" : "deleteSelected")} title={canDelete ? `${t(many ? "deleteSelectedMany" : "deleteSelected")} (Delete)` : t("deleteLocked")}
+                  disabled={busy || !canDelete} onClick={() => removeSelectedElement(selected)} />
               </div>
-              <Badge tone={editableSelected ? "green" : "neutral"}>
-                {stateLabel(selected.editability)}
-              </Badge>
-              {selectedElements.length > 1 && (
-                <Badge tone="purple">
-                  {selectedElements.length} {t("selectedCount")}
-                </Badge>
-              )}
+              {!many && <span className="source-location" title={`${selected.source.file}:${selected.source.line}`}>{selected.source.file}:{selected.source.line}</span>}
+              {(!canEdit || selected.conditional) && <div className="edit-status" role="status">
+                {!canEdit && <strong><Icon name="lock" size={14} />{t("locked")}</strong>}
+                {selected.reasons.slice(0, canEdit ? 1 : undefined).map((reason, index) => <p key={index}>{evidence(reason)}</p>)}
+              </div>}
             </div>
-            {inspectorTab === "props" && <button className="source-location" onClick={() => setMode("code")}>
-              <Icon name="file" size={13} />
-              <span>{selected.source.file}:{selected.source.line}</span><span>↗</span>
-            </button>}
-            <div className={`edit-status ${selected.editability.toLowerCase()}`}>
-              <strong>{stateLabel(selected.editability)}</strong>
-              <p>{stateDescription(selected.editability)}</p>
-            </div>
-            {!editableSelected && (
-              <div className="locked-notice">
-                <Icon name="lock" size={17} />
-                <div>
-                  <strong>{t("locked")}</strong>
-                  {selected.reasons.map((reason, index) => (
-                    <p key={index}>{evidence(reason)}</p>
-                  ))}
-                </div>
-              </div>
-            )}
-            {inspectorTab === "props" && (
-              <>
-                <section className="inspector-section">
-                  <h4>{t("directSourceMode")}</h4>
-                  <p className="small muted">{t("directSourceHint")}</p>
-                </section>
-                <section className="inspector-section">
-                  <h4>{t("text")}</h4>
-                  <textarea
-                    aria-label={t("text")}
-                    value={textValue}
-                    onChange={(e) => setTextValue(e.target.value)}
-                    disabled={
-                      !editableSelected || !selected.operations.includes("text")
-                    }
-                  />
-                  <small className="muted">{t("textHint")}</small>
-                  <button
-                    className="button full"
-                    disabled={
-                      busy ||
-                      !editableSelected ||
-                      !selected.operations.includes("text")
-                    }
-                    onClick={() => void stage("text", { value: textValue })}
-                  >
-                    {t("stage")}
-                  </button>
-                </section>
-                <section className="inspector-section">
-                  <h4>{t("props")}</h4>
-                  {selectedDefinition && (
-                    <p className="small muted">
-                      {t("componentContract")}: {selectedDefinition.name} ·{" "}
-                      {propertyContracts.length} {t("props").toLowerCase()} ·{" "}
-                      {selectedDefinition.events.length} {t("events").toLowerCase()}
-                    </p>
-                  )}
-                  {selected.props
-                    .filter((prop) => prop.name !== "style" && !prop.name.startsWith("style."))
-                    .map((prop) => (
-                      <div className="prop-row" key={prop.name}>
-                        <code>{prop.name}</code>
-                        <span className={prop.editable ? "" : "muted"}>
-                          {prop.expression || String(prop.value)}
-                        </span>
-                        {!prop.editable && <Icon name="lock" size={12} />}
-                        {!prop.editable && prop.reason && <small>{evidence(prop.reason)}</small>}
-                      </div>
-                    ))}
-                  <Field label={t("propName")}>
-                    <input
-                      value={propName}
-                      onChange={(e) => {
-                        propDraft.current.dirty = true;
-                        const name = e.target.value;
-                        setPropName(name);
-                        const instance = selected.props.find(
-                          (prop) => prop.name === name,
-                        );
-                        const contract = propertyContracts.find(
-                          (prop) => prop.name === name,
-                        );
-                        setPropValue(
-                          String(instance?.value ?? contract?.defaultValue ?? ""),
-                        );
-                        const kind =
-                          contract?.type.match(/^(string|number|boolean)$/)?.[1] ??
-                          instance?.kind.match(/^(string|number|boolean)$/)?.[1] ??
-                          "string";
-                        setPropValueType(
-                          kind as "string" | "number" | "boolean",
-                        );
-                      }}
-                      list="prop-names"
-                      disabled={!editableSelected}
-                    />
-                    <datalist id="prop-names">
-                      {[...new Set([
-                        ...(/^[a-z]/.test(selected.tag) ? ["className", "title", "placeholder", "disabled", "aria-label"] : []),
-                        ...propertyContracts.map((prop) => prop.name),
-                        ...selected.props.filter((prop) => prop.editable && isWritablePropName(prop.name)).map((prop) => prop.name),
-                      ])].map((name) => (
-                        <option key={name} value={name} />
-                      ))}
-                    </datalist>
-                  </Field>
-                  <Field label={t("valueType")}>
-                    <select
-                      value={propValueType}
-                      onChange={(event) => {
-                        propDraft.current.dirty = true;
-                        setPropValueType(
-                          event.target.value as "string" | "number" | "boolean",
-                        );
-                      }}
-                      disabled={
-                        !editableSelected ||
-                        activePropertyLocked ||
-                        !!activeContract?.options
-                      }
-                    >
-                      <option value="string">string</option>
-                      <option value="number">number</option>
-                      <option value="boolean">boolean</option>
-                    </select>
-                  </Field>
-                  <Field label={t("propValue")}>
-                    {activeContract?.options?.length ? (
-                      <select
-                        value={propValue}
-                        onChange={(event) => { propDraft.current.dirty = true; setPropValue(event.target.value); }}
-                        disabled={!editableSelected || activePropertyLocked}
-                      >
-                        {!activeContract.options.includes(propValue) && (
-                          <option value={propValue}>{propValue || "—"}</option>
-                        )}
-                        {activeContract.options.map((option) => (
-                          <option key={option} value={option}>{option}</option>
-                        ))}
-                      </select>
-                    ) : propValueType === "boolean" ? (
-                      <select
-                        value={propValue || "false"}
-                        onChange={(event) => { propDraft.current.dirty = true; setPropValue(event.target.value); }}
-                        disabled={!editableSelected || activePropertyLocked}
-                      >
-                        <option value="false">false</option>
-                        <option value="true">true</option>
-                      </select>
-                    ) : (
-                      <input
-                        type={propValueType === "number" ? "number" : "text"}
-                        value={propValue}
-                        onChange={(e) => { propDraft.current.dirty = true; setPropValue(e.target.value); }}
-                        disabled={!editableSelected || activePropertyLocked}
-                      />
-                    )}
-                  </Field>
-                  {activePropertyLocked && (
-                    <div className="property-lock-note">
-                      <Icon name="lock" size={14} />
-                      <div>
-                        <strong>{t("valueLockedTitle")}</strong>
-                        <p>{t("valueLockedHint")}</p>
-                      </div>
-                    </div>
-                  )}
-                  {propName && !isWritablePropName(propName) && <p className="property-lock-note">{t("unsupportedPropName")}</p>}
-                  <button
-                    className="button full"
-                    disabled={
-                      busy ||
-                      !editableSelected ||
-                      activePropertyLocked ||
-                      !isWritablePropName(propName) ||
-                      (propValueType === "number" &&
-                        !Number.isFinite(Number(propValue)))
-                    }
-                    onClick={() =>
-                      void stage("prop", {
-                        name: propName,
-                        value:
-                          propValueType === "boolean"
-                            ? propValue === "true"
-                            : propValueType === "number"
-                              ? Number(propValue)
-                              : propValue,
-                      })
-                    }
-                  >
-                    {t("stage")}
-                  </button>
-                </section>
-              </>
-            )}
-            {(inspectorTab === "style" || inspectorTab === "layout") && (
-              <>
-                {inspectorTab === "layout" && (
-                  <section className="inspector-section">
-                    <h4>{t("finePosition")}</h4>
-                    <p className="small muted">{t("multiSelectHint")}</p>
-                    <div className="nudge-pad">
-                      <button
-                        className="button nudge-up"
-                        aria-label={`${t("finePosition")} ↑`}
-                        disabled={busy || !selected.operations.includes("style")}
-                        onClick={() => nudgeElement(selected, "ArrowUp", 1)}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        className="button nudge-left"
-                        aria-label={`${t("finePosition")} ←`}
-                        disabled={busy || !selected.operations.includes("style")}
-                        onClick={() => nudgeElement(selected, "ArrowLeft", 1)}
-                      >
-                        ←
-                      </button>
-                      <button
-                        className="button nudge-center"
-                        disabled
-                        aria-hidden="true"
-                      >
-                        •
-                      </button>
-                      <button
-                        className="button nudge-right"
-                        aria-label={`${t("finePosition")} →`}
-                        disabled={busy || !selected.operations.includes("style")}
-                        onClick={() => nudgeElement(selected, "ArrowRight", 1)}
-                      >
-                        →
-                      </button>
-                      <button
-                        className="button nudge-down"
-                        aria-label={`${t("finePosition")} ↓`}
-                        disabled={busy || !selected.operations.includes("style")}
-                        onClick={() => nudgeElement(selected, "ArrowDown", 1)}
-                      >
-                        ↓
-                      </button>
-                    </div>
-                    <p className="small muted">{t("finePositionHint")}</p>
-                    <div className="alignment-grid">
-                      {(
-                        [
-                          ["left", "alignLeft"],
-                          ["right", "alignRight"],
-                          ["top", "alignTop"],
-                          ["bottom", "alignBottom"],
-                        ] as const
-                      ).map(([alignment, label]) => (
-                        <button
-                          key={alignment}
-                          className="button"
-                          aria-label={t(label)}
-                          title={t(label)}
-                          disabled={busy || selectedElements.length < 2}
-                          onClick={() => alignSelected(alignment)}
-                        >
-                          <Icon name={`align-${alignment}`} size={16} />
-                          <span>{t(label)}</span>
-                        </button>
-                      ))}
-                    </div>
-                    <button
-                      className="button full danger-quiet selection-delete"
-                      disabled={
-                        busy ||
-                        selectedIds.length > 1 ||
-                        !selected.operations.includes("remove")
-                      }
-                      onClick={() => removeSelectedElement(selected)}
-                    >
-                      <Icon name="trash" size={15} />
-                      <span>{t("deleteSelected")}</span>
-                      <kbd>Delete</kbd>
-                    </button>
-                    <p className="small muted delete-shortcut-hint">
-                      {t("deleteShortcutHint")}
-                    </p>
-                  </section>
-                )}
-                <section className="inspector-section">
-                  <h4>{t("formattingPalette")}</h4>
-                  <p className="small muted">{t("formattingPaletteHint")}</p>
-                  <Field label={t("formattingChoice")}>
-                    <select value={styleName} disabled={!editableSelected || !selected.operations.includes("style")} onChange={(event) => setStyleName(event.target.value)}>
-                      {[
-                        "padding", "fontFamily", "fontSize", "fontWeight", "fontStyle", "textDecorationLine", "color", "backgroundColor", "letterSpacing", "lineHeight", "textAlign", "borderWidth", "borderColor", "whiteSpace", "transform",
-                      ].map((value, index) => <option key={value} value={value}>{t("formatOptions").split("|")[index]}</option>)}
-                    </select>
-                  </Field>
-                  <Field label={t("cssValue")}>
-                    <input value={styleValue} onChange={(event) => setStyleValue(event.target.value)} disabled={!editableSelected || !selected.operations.includes("style")} placeholder={t("formatValueExample")} />
-                  </Field>
-                  <button className="button full" disabled={busy || !editableSelected || !selected.operations.includes("style") || !styleValue.trim()} onClick={() => void stage("style", { name: styleName, value: styleValue })}>{t("stage")}</button>
-                </section>
-                <section className="inspector-section">
-                  <h4>{t("styleOrigin")}</h4>
-                  {selected.styleOrigins.length ? (
-                    selected.styleOrigins.map((origin, index) => (
-                      <div className="origin-row" key={index}>
-                        <div>
-                          <code>{origin.property}</code>
-                          <Badge>{origin.origin}</Badge>
-                        </div>
-                        <span>{origin.value}</span>
-                        <small>
-                          {origin.source.file}:{origin.source.line} ·{" "}
-                          {origin.confidence} · {origin.scope}
-                        </small>
-                        {(() => {
-                          const prop = selected.props.find((item) => item.name === `style.${origin.property}`);
-                          return origin.origin === "inline" && prop?.editable && selected.operations.includes("style") && editableSelected ? (
-                            <button className="text-button" onClick={() => {
-                              setStyleName(origin.property);
-                              setStyleValue(String(prop.value ?? ""));
-                            }}>{t("editInlineOrigin")}</button>
-                          ) : <small>{t("sourceOwnedStyle")}</small>;
-                        })()}
-                      </div>
-                    ))
-                  ) : (
-                    <p className="muted small">{t("noStyle")}</p>
-                  )}
-                </section>
-                {report && <CssTokenEditor key={report.projectRoot} report={report} disabled={busy || draftOpen || !!patch} tr={t}
-                  onReview={request => void act(async () => {
-                    setPatch(await api<SourcePatch>("patch/token", request));
-                    setModal("review");
-                  })} />}
-                <section className="inspector-section">
-                  <h4>{t("inlineStyle")}</h4>
-                  <Field label={t("cssProperty")}>
-                    <input
-                      value={styleName}
-                      onChange={(e) => setStyleName(e.target.value)}
-                      placeholder={t("stylePlaceholder")}
-                      disabled={!editableSelected}
-                    />
-                  </Field>
-                  <Field label={t("cssValue")}>
-                    <input
-                      value={styleValue}
-                      onChange={(e) => setStyleValue(e.target.value)}
-                      placeholder={t("valuePlaceholder")}
-                      disabled={!editableSelected}
-                    />
-                  </Field>
-                  <button
-                    className="button full"
-                    disabled={busy || !editableSelected}
-                    onClick={() =>
-                      void stage("style", {
-                        name: styleName,
-                        value: styleValue,
-                      })
-                    }
-                  >
-                    {t("stage")}
-                  </button>
-                  <p className="small muted">{t("pending")}</p>
-                </section>
-              </>
-            )}
-            {inspectorTab === "events" && (
-              <section className="inspector-section">
-                <h4>{t("events")}</h4>
-                {selected.events.length ? (
-                  selected.events.map((event) => (
-                    <div className="event-row" key={event.name}>
-                      <code>{event.name}</code>
-                      <pre>{event.expression}</pre>
-                      <small>{t("componentContract")}</small>
-                    </div>
-                  ))
-                ) : (
-                  <p className="muted small">{t("noEvents")}</p>
-                )}
-                <Field label={t("eventName")}>
-                  <select
-                    value={eventName}
-                    onChange={(event) => {
-                      const name = event.target.value;
-                      setEventName(name);
-                      const expression = selected.events.find(
-                        (item) => item.name === name,
-                      )?.expression;
-                      setEventHandler(
-                        expression && /^[A-Za-z_$][\w$]*$/.test(expression)
-                          ? expression
-                          : "",
-                      );
-                    }}
-                    disabled={busy || !editableSelected || !availableEvents.length}
-                  >
-                    {!availableEvents.length && <option value="">—</option>}
-                    {availableEvents.map((name) => (
-                      <option key={name} value={name}>{name}</option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label={t("eventHandler")}>
-                  <input
-                    value={eventHandler}
-                    list="event-handler-names"
-                    placeholder="handleChange"
-                    onChange={(event) => setEventHandler(event.target.value)}
-                    disabled={busy || !editableSelected}
-                  />
-                  <datalist id="event-handler-names">
-                    {callableOptions.map((name) => (
-                      <option key={name} value={name} />
-                    ))}
-                  </datalist>
-                </Field>
-                {!callableOptions.length && (
-                  <p className="small muted">{t("noCallables")}</p>
-                )}
-                <p className="small muted">{t("eventContractHint")}</p>
-                <button
-                  className="button full"
-                  disabled={
-                    busy ||
-                    !editableSelected ||
-                    !eventName ||
-                    !eventHandler
-                  }
-                  onClick={() =>
-                    void stage("event", {
-                      name: eventName,
-                      value: eventHandler,
-                    })
-                  }
-                >
-                  {t("saveEvent")}
-                </button>
-                <button
-                  className="button full"
-                  disabled={busy || !editableSelected || !selected.events.some((event) => event.name === eventName && /^[A-Za-z_$][\w$]*$/.test(event.expression))}
-                  onClick={() => {
-                    if (true)
-                      void stage("remove-event", { name: eventName });
-                  }}
-                >
-                  {t("removeEvent")}
-                </button>
-                <p className="small muted">{t("methodHint")}</p>
-              </section>
-            )}
-            {inspectorTab === "data" && (
-              <section className="inspector-section">
-                <h4>{t("behavior")}</h4>
-                {selected.behavior.map((value) => (
-                  <Badge key={value}>{value}</Badge>
-                ))}
-                <p className="muted small">{t("noData")}</p>
-                <p className="small">
-                  {selected.sourceOwnership} · {selected.references.knownCount}{" "}
-                  {t("knownUsages")}
-                </p>
-              </section>
-            )}
-            {inspectorTab === "a11y" && (
-              <section className="inspector-section">
-                <h4>{t("a11y")}</h4>
-                {selected.props
-                  .filter(
-                    (prop) =>
-                      prop.name.startsWith("aria-") ||
-                      ["role", "alt", "title", "tabIndex"].includes(prop.name),
-                  )
-                  .map((prop) => (
-                    <div className="prop-row" key={prop.name}>
-                      <code>{prop.name}</code>
-                      <span>{String(prop.value || prop.expression)}</span>
-                    </div>
-                  ))}
-                <p className="muted small">{t("codeOwned")}</p>
-                <button
-                  className="button full"
-                  onClick={() => {
-                    setInspectorTab("props");
-                    setPropName("aria-label");
-                    setPropValue("");
-                  }}
-                >
-                  {t("props")} · aria-label
-                </button>
-              </section>
-            )}
-            {(["props", "layout"] as Key[]).includes(inspectorTab) && (
-              <section className="inspector-section">
-                <h4>{t("structure")}</h4>
-                <div className="button-pair">
-                  <button
-                    className="button"
-                    disabled={busy || !selected.operations.includes("move")}
-                    onClick={() => void stage("move", { direction: "up" })}
-                  >
-                    ↑ {t("moveUp")}
-                  </button>
-                  <button
-                    className="button"
-                    disabled={busy || !selected.operations.includes("move")}
-                    onClick={() => void stage("move", { direction: "down" })}
-                  >
-                    ↓ {t("moveDown")}
-                  </button>
-                </div>
-                <div className="structure-divider" />
-                <h4>{t("duplicateComponent")}</h4>
-                {copiedElement && selected.id !== copiedElement.id && (
-                  <button className="button full" disabled={busy || !selected.operations.includes("insert")} onClick={() => void editElement(copiedElement, "duplicate", { targetId: selected.id })}>
-                    {t("pasteCopiedInside")}
-                  </button>
-                )}
-                {duplicateCandidates.length ? (
-                  <>
-                    <Field label={t("identityProperty")}>
-                      <select
-                        value={duplicateIdentity}
-                        onChange={(event) => {
-                          setDuplicateIdentity(event.target.value);
-                          const candidate = duplicateCandidates.find(
-                            (item) => item.key === event.target.value,
-                          );
-                          if (candidate)
-                            setDuplicateValue(
-                              typeof candidate.value === "number"
-                                ? String(candidate.value + 1)
-                                : `${candidate.value}Copy`,
-                            );
-                        }}
-                      >
-                        {duplicateCandidates.map((candidate) => (
-                          <option key={candidate.key} value={candidate.key}>
-                            {candidate.tag}.{candidate.name} = {String(candidate.value)}
-                          </option>
-                        ))}
-                      </select>
-                    </Field>
-                    <Field label={t("newIdentityValue")}>
-                      <input
-                        value={duplicateValue}
-                        onChange={(event) =>
-                          setDuplicateValue(event.target.value)
-                        }
-                      />
-                    </Field>
-                    <button
-                      className="button full"
-                      disabled={busy || !selectedDuplicate || !duplicateValue}
-                      onClick={() =>
-                        selectedDuplicate &&
-                        void stage("duplicate", {
-                          duplicateProp: {
-                            elementId: selectedDuplicate.elementId,
-                            name: selectedDuplicate.name,
-                            value:
-                              typeof selectedDuplicate.value === "number"
-                                ? Number(duplicateValue)
-                                : duplicateValue,
-                          },
-                        })
-                      }
-                    >
-                      <Icon name="copy" size={14} />
-                      {t("duplicateNow")}
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <p className="small muted">{t("duplicateIdentityHint")}</p>
-                    <button className="button full" disabled={busy || !selected.operations.includes("duplicate")} onClick={() => void stage("duplicate")}>
-                      <Icon name="copy" size={14} /> {t("duplicateNow")}
-                    </button>
-                    <button className="button full" disabled={busy || !selected.operations.includes("duplicate")} onClick={() => { setCopiedElement(selected); flash(t("copiedSelectDestination")); }}>
-                      <Icon name="copy" size={14} /> {t("copyToAnotherArea")}
-                    </button>
-                  </>
-                )}
-                <div className="structure-divider" />
-                <h4>{t("insertPrimitive")}</h4>
-                <Field label={t("insertTag")}>
-                  <select
-                    value={insertTag}
-                    onChange={(e) => setInsertTag(e.target.value)}
-                  >
-                    {[
-                      "div",
-                      "section",
-                      "p",
-                      "h2",
-                      "button",
-                      "span",
-                      "input",
-                    ].map((tag) => (
-                      <option key={tag}>{tag}</option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label={t("insertText")}>
-                  <input
-                    value={insertText}
-                    onChange={(e) => setInsertText(e.target.value)}
-                  />
-                </Field>
-                <div className="insert-config-grid">
-                  <Field label={t("insertPropName")}>
-                    <input
-                      value={insertPropName}
-                      placeholder="aria-label"
-                      onChange={(e) => setInsertPropName(e.target.value)}
-                    />
-                  </Field>
-                  <Field label={t("insertValueType")}>
-                    <select
-                      value={insertPropType}
-                      onChange={(e) =>
-                        setInsertPropType(
-                          e.target.value as "string" | "number" | "boolean",
-                        )
-                      }
-                    >
-                      <option value="string">string</option>
-                      <option value="number">number</option>
-                      <option value="boolean">boolean</option>
-                    </select>
-                  </Field>
-                </div>
-                {insertPropType === "boolean" ? (
-                  <Field label={t("insertPropValue")}>
-                    <select
-                      value={insertPropValue || "false"}
-                      onChange={(e) => setInsertPropValue(e.target.value)}
-                    >
-                      <option value="false">false</option>
-                      <option value="true">true</option>
-                    </select>
-                  </Field>
-                ) : (
-                  <Field label={t("insertPropValue")}>
-                    <input
-                      value={insertPropValue}
-                      onChange={(e) => setInsertPropValue(e.target.value)}
-                    />
-                  </Field>
-                )}
-                <div className="insert-config-grid">
-                  <Field label={t("insertEvent")}>
-                    <select
-                      value={insertEventName}
-                      onChange={(e) => setInsertEventName(e.target.value)}
-                    >
-                      <option value="">{t("none")}</option>
-                      <option value="onClick">onClick</option>
-                      <option value="onChange">onChange</option>
-                      <option value="onSubmit">onSubmit</option>
-                      <option value="onBlur">onBlur</option>
-                      <option value="onFocus">onFocus</option>
-                    </select>
-                  </Field>
-                  <Field label={t("insertHandler")}>
-                    <input
-                      value={insertHandler}
-                      placeholder="handleSave"
-                      onChange={(e) => setInsertHandler(e.target.value)}
-                    />
-                  </Field>
-                </div>
-                <p className="small muted">{t("insertHandlerHint")}</p>
-                <button
-                  className="button full"
-                  disabled={
-                    busy ||
-                    !selected.operations.includes("insert") ||
-                    !insertConfigurationValid
-                  }
-                  onClick={() =>
-                    void stage("insert", {
-                      name: insertTag,
-                      value: insertText,
-                      position: "inside",
-                      insertProps: insertPropName
-                        ? [
-                            {
-                              name: insertPropName,
-                              value: insertTypedValue,
-                            },
-                          ]
-                        : undefined,
-                      insertEvent:
-                        insertEventName && insertHandler
-                          ? {
-                              name: insertEventName,
-                              handler: insertHandler,
-                            }
-                          : undefined,
-                    })
-                  }
-                >
-                  <Icon name="plus" size={15} />
-                  {t("insert")}
-                </button>
-                <button
-                  className="button full danger-quiet"
-                  disabled={busy || !selected.operations.includes("remove")}
-                  onClick={() => removeSelectedElement(selected)}
-                >
-                  <Icon name="trash" size={15} />
-                  {t("remove")}
-                </button>
-              </section>
-            )}
-          </div>
-        )}
+            {inspectorTab === "design" ? renderDesign(selected) : inspectorTab === "props" ? renderProps(selected) : renderInfo(selected)}
+          </div>}
+        {inspectorTab === "design" && <PaletteDock word={t} palettes={colorPalettes({
+          word: t, targets: colorTargets, target: colorTarget, onTarget: setColorTarget, onColor: applyColor,
+          swatches, swatchHint: t("swatchToken"), resolve: resolveColor,
+          opacity: { value: opacity === null ? null : Number(opacity ?? 1), disabled: !canStyle || opacityStyle.locked, onChange: (value) => commitEdit("style", { name: "opacity", value }) },
+        })} />}
       </aside>
     );
   }
@@ -4470,477 +3966,160 @@ export default function App() {
             data-draft-count={draftCount}
             data-draft-open={draftOpen ? "true" : "false"}
           >
-            <button
-              className="brand"
-              onClick={leaveProject}
-              title={t("leaveWorkspace")}
-            >
-              <span className="brand-icon">
-                <Icon name="code" size={20} />
-              </span>
-              <span>
-                React <strong>UI/UX Tool</strong>
-              </span>
-            </button>
-            <span className="header-divider" />
+            <IconButton icon="exit" label={t("leaveWorkspace")} onClick={leaveProject} />
             <button
               className="project-switch"
+              title={report.projectRoot}
               onClick={() => draftOpen ? setModal("leave-project") : setScreen("analysis")}
             >
               <Icon name="folder" size={15} />
               <span>{report.name}</span>
-              <span>⌄</span>
             </button>
-            <div
-              className="mode-control"
-              role="tablist"
-              aria-label="Editor mode"
-            >
+            <div className="mode-control" role="tablist" aria-label={t("editorMode")}>
               {(["design", "code"] as const).map((value) => (
-                <button
-                  key={value}
-                  role="tab"
-                  aria-selected={mode === value}
-                  className={mode === value ? "active" : ""}
-                  onClick={() => setMode(value)}
-                >
+                <button key={value} role="tab" aria-selected={mode === value} className={mode === value ? "active" : ""} onClick={() => setMode(value)}>
                   {t(value)}
                 </button>
               ))}
             </div>
-            <div className="header-end">
-              {languageControl}
-              {themeControl}
+            <div className="canvas-actions draft-actions">
+              {buildStatus && (
+                    <span role="status" className={`build-status ${buildStatus.state}`}>
+                      {buildStatus.message}
+                    </span>
+                  )}
+              <IconButton icon="undo" label={t("undoShort")} title={`${t("undoShort")} (Ctrl/Cmd+Z)`}
+                disabled={busy || (draftOpen ? draftCount === 0 : !checkpoint)} onClick={requestUndo} />
+              <IconButton icon="redo" label={t("redoShort")} title={`${t("redoShort")} (Ctrl/Cmd+Shift+Z)`}
+                disabled={busy || !draftRedo} onClick={() => void redoDraft()} />
               <button
-                className="icon-button"
-                aria-label={t("help")}
-                onClick={openGuide}
+                className="ui-button primary"
+                disabled={!Object.keys(pendingValues).length && (busy || !draftOpen || draftCount === 0)}
+                aria-keyshortcuts="Control+S Meta+S"
+                onClick={() => { if (busy) pendingSave.current = true; else void saveDraft(); }}
               >
-                <Icon name="help" />
+                {t("save")}
               </button>
-            </div>
-          </header>
-          <div className="mobile-panel-controls" aria-label={t("workspacePanels")}>
-            {(["canvas", "inspector"] as const).map((panel) => <button key={panel} className={mobilePanel === panel ? "active" : ""} aria-pressed={mobilePanel === panel} onClick={() => setMobilePanel(panel)}>{t(panel)}</button>)}
-          </div>
-          <div
-            className={`workbench mobile-${mobilePanel}`}
-            style={
-              {
-                "--left-width": `${panelWidths.left}px`,
-                "--right-width": `${panelWidths.right}px`,
-              } as React.CSSProperties
-            }
-          >
-            <nav className="icon-rail" aria-label={t("project")}>
               <button
-                className="rail-button rail-exit"
-                title={t("leaveWorkspace")}
-                aria-label={t("leaveWorkspace")}
-                onClick={leaveProject}
+                className="ui-button"
+                disabled={busy || buildStatus?.state === "running"}
+                title={
+                  language === "id"
+                    ? "Simpan draft lalu jalankan npm run build pada project"
+                    : "Save the draft, then run the project's npm run build"
+                }
+                onClick={() => void saveAndBuild()}
               >
-                <Icon name="exit" />
+                {draftOpen && draftCount > 0 ? "Save & Build" : "Build"}
               </button>
-              <span className="rail-divider" />
-              {[
-                ["pages", "file"],
-                ["components", "layers"],
-              ].map(([name, icon]) => (
-                <button
-                  key={name}
-                  className={`rail-button ${nav === name ? "active" : ""}`}
-                  title={t(name as Key)}
-                  aria-label={t(name as Key)}
-                  onClick={() => {
-                    setNav(name);
-                    setMobilePanel("navigation");
-                    if (name === "components") {
-                      setLeftTab("components");
-                      setMode("design");
-                    }
-                    if (name === "pages") setLeftTab("tree");
-                  }}
-                >
-                  <Icon name={icon} />
-                </button>
-              ))}
-
-            </nav>
-            <aside className="left-panel" style={{ width: panelWidths.left }}>
-              <div className="panel-heading">
-                <strong>{t(nav as Key)}</strong>
-                {nav === "boards" && isDemo ? (
-                  <button
-                    className="icon-button"
-                    aria-label={t("newBoard")}
-                    onClick={() => {
-                      setBoardNaming("new");
-                      setBoardName("New board");
+                  <details
+                    className="canvas-more"
+                    ref={canvasMore}
+                    onBlur={event => {
+                      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+                    }}
+                    onKeyDown={event => {
+                      if (event.key !== "Escape" || !event.currentTarget.open) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      event.currentTarget.open = false;
+                      event.currentTarget.querySelector("summary")?.focus();
                     }}
                   >
-                    <Icon name="plus" size={16} />
-                  </button>
-                ) : nav !== "boards" ? (
-                  <Badge>
-                    {nav === "components"
-                      ? report.components.length
-                      : report.files.length}
-                  </Badge>
-                ) : null}
-              </div>
-              {nav === "boards" ? (
-                <div className="boards-list">
-                  {isDemo && boards.map((board) => (
-                    <button
-                      className={`board-item ${board.id === boardId ? "selected" : ""}`}
-                      key={board.id}
-                      onClick={() => setBoardId(board.id)}
-                    >
-                      <Icon name="board" size={16} />
-                      <span>
-                        {board.name}
-                        <small>{board.scenario}</small>
-                      </span>
-                    </button>
-                  ))}
-                  <p className="small muted">
-                    {isDemo ? t("boardHint") : t("boardUnavailable")}
-                  </p>
-                  {isDemo && currentBoard && (
-                    <>
-                      <div className="button-pair">
-                        <button
-                          className="button"
-                          onClick={() => {
-                            const newId = crypto.randomUUID();
-                            setBoards([
-                              ...boards,
-                              {
-                                ...currentBoard,
-                                id: newId,
-                                name: currentBoard.name + " copy",
-                              },
-                            ]);
-                            setBoardId(newId);
-                          }}
-                        >
-                          {t("duplicate")}
-                        </button>
-                        <button
-                          className="button"
-                          onClick={() => {
-                            setBoardNaming("rename");
-                            setBoardName(currentBoard.name);
-                          }}
-                        >
-                          {t("rename")}
-                        </button>
-                      </div>
+                    <summary aria-label={language === "id" ? "Aksi lain" : "More actions"}><Icon name="more" size={16} /></summary>
+                    <div className="canvas-more-menu">
                       <button
-                        className="button full"
-                        onClick={() => {
-                          setBoardNaming("variant");
-                          setBoardName(
-                            (currentBoard?.name || "Board") + " variant",
-                          );
-                        }}
+                        disabled={busy || !draftOpen || !preview}
+                        onClick={() => { if (canvasMore.current) canvasMore.current.open = false; void refreshDraftPreview(); }}
                       >
-                        {t("addVariant")}
+                        {language === "id" ? "Tampilkan draft" : "Preview draft"}
                       </button>
-                      <button
-                        className="button full danger-quiet"
-                        onClick={() => {
-                          if (true) {
-                            const nextBoards = boards.filter(
-                              (b) => b.id !== boardId,
-                            );
-                            setBoards(nextBoards);
-                            setBoardId(nextBoards[0]?.id || "");
-                          }
-                        }}
-                      >
-                        {t("deleteBoard")}
+                      <button disabled={busy || !draftOpen} onClick={() => { if (canvasMore.current) canvasMore.current.open = false; void discardDraft(); }}>
+                        {language === "id" ? "Buang draft" : "Discard Draft"}
                       </button>
-                      <button
-                        className="button full"
-                        onClick={() => {
-                          setBoards(
-                            boards.map((b) =>
-                              b.id === boardId
-                                ? { ...b, scenario: "default" }
-                                : b,
-                            ),
-                          );
-                          setSelectedId(
-                            report.elements.find((e) => e.tag === "button")
-                              ?.id || null,
-                          );
-                          setMode("code");
-                        }}
-                      >
-                        {t("viewSource")}
-                      </button>
-                    </>
-                  )}
-                </div>
-              ) : (
-                <>
-                  {nav === "pages" && (
+                    </div>
+                  </details>
+            </div>
+            <div className="header-end">
+              <IconButton icon="panel-left" label={t("toggleLeftPanel")} pressed={panels.left} onClick={() => panels.setLeft(!panels.left)} />
+              <IconButton icon="panel-right" label={t("toggleRightPanel")} pressed={panels.right} onClick={() => panels.setRight(!panels.right)} />
+              {languageControl}
+              {themeControl}
+              <IconButton icon="help" label={t("help")} onClick={openGuide} />
+            </div>
+          </header>
+          <div
+            className={`ui-frame ${panels.left ? "left-open" : ""}`}
+            style={{ "--ui-left": `${leftWidth}px`, "--ui-right": `${rightWidth}px` } as React.CSSProperties}
+          >
+            <aside className={`ui-panel left left-panel ${panels.left ? "" : "folded"}`}>
+              <PanelTabs label={t("toolsPanel")} folded={!panels.left} value={leftTab}
+                tabs={[{ id: "layers", label: t("tabLayers"), icon: "layers" }, { id: "add", label: t("tabAdd"), icon: "add" }, { id: "files", label: t("tabFiles"), icon: "folder" }]}
+                onChange={(tab) => { setLeftTab(tab); panels.setLeft(true); }} />
+              {panels.left && <div className="ui-panel-body" role="tabpanel" aria-label={t(leftTab === "layers" ? "tabLayers" : leftTab === "add" ? "tabAdd" : "tabFiles")}>
+                {leftTab === "layers" && <>
+                  <div className="ui-tree-tools">
+                    <input type="search" aria-label={t("searchLayers")} placeholder={t("searchLayers")} value={layerSearch} onChange={(event) => setLayerSearch(event.target.value)} />
+                    <span className="ui-hint layer-file" title={shownLayerFile}>{shownLayerFile}</span>
+                  </div>
+                  {layerTree}
+                </>}
+                {leftTab === "add" && <>
+                  <div className="ui-tree-tools">
+                    <input type="search" aria-label={t("search")} placeholder={t("search")} value={componentSearch} onChange={(event) => setComponentSearch(event.target.value)} />
                     <div
-                      className="left-tabs"
-                      role="tablist"
-                      aria-label={t("pages")}
+                      className={`component-drop-target ${selected?.operations.includes("insert") ? "ready" : ""}`}
+                      onDragOver={(event) => event.preventDefault()}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        const tag = event.dataTransfer.getData("uiux/tag"), componentId = event.dataTransfer.getData("uiux/component");
+                        const component = report.components.find((candidate) => candidate.id === componentId);
+                        if (component) addToSelection((target) => stageDroppedComponent(target, component));
+                        else if (tag) addToSelection((target) => stageDroppedElement(target, tag));
+                      }}
                     >
-                      {(["tree", "files"] as const).map((tab) => (
-                        <button
-                          role="tab"
-                          aria-selected={leftTab === tab}
-                          key={tab}
-                          className={leftTab === tab ? "active" : ""}
-                          onClick={() => setLeftTab(tab)}
-                        >
-                          {t(tab)}
+                      {pendingInsert ? `${t("addingComponent")} ${pendingInsert}…`
+                        : selected?.operations.includes("insert") ? <>{t("addInside")} <code>{selected.tag}</code> <span title={`${selected.source.file}:${selected.source.line}`}>{selected.source.file.split("/").at(-1)}:{selected.source.line}</span></>
+                        : t(selected ? "unsupportedInsertTarget" : "chooseInsertTarget")}
+                    </div>
+                  </div>
+                  {!normalizedComponentSearch && <Section id="react-basic" title={t("primitives")}>
+                    <div className="ui-palette primitive-grid">
+                      {PRIMITIVE_PALETTE.map((item) => (
+                        <button key={item.tag} type="button" draggable title={`${t(item.label)} · ${t("dragWritesDirectly")}`}
+                          onDragStart={(event) => startPaletteDrag(event, "uiux/tag", item.tag)}
+                          onDragEnd={() => setDraggingPalette(false)}
+                          onClick={() => addToSelection((target) => stageDroppedElement(target, item.tag))}>
+                          <Icon name={item.icon} size={16} /><span>{t(item.label)}</span>
                         </button>
                       ))}
                     </div>
-                  )}
-                  <div className="search-wrap">
-                    <Icon name="search" size={15} />
-                    <input
-                      aria-label={nav === "components" ? t("search") : t("sourceSearch")}
-                      placeholder={nav === "components" ? t("search") : t("sourceSearch")}
-                      value={nav === "components" ? componentSearch : pageSearch}
-                      onChange={(e) => nav === "components" ? setComponentSearch(e.target.value) : setPageSearch(e.target.value)}
-                    />
-                    <span>⌕</span>
-                  </div>
-                  {nav === "pages" && leftTab === "files" ? (
-                    <div className="file-list">
-                      {report.files
-                        .filter((file) =>
-                          file.file
-                            .toLowerCase()
-                            .includes(normalizedSearch),
-                        )
-                        .map((file) => (
-                          <button
-                            key={file.file}
-                            className="file-item"
-                            onClick={() => openSourceFile(file.file)}
-                          >
-                            <Icon name="file" size={14} />
-                            <span>{file.file}</span>
-                          </button>
-                        ))}
+                  </Section>}
+                  <Section id="react-components" title={t("projectComponents")}>
+                    {!projectCatalog.length && <p className="ui-hint">{t("noProjectComponents")}</p>}
+                    <div className="ui-palette project-component-list">
+                      {projectCatalog.map((component) => (
+                        <button key={component.id} type="button" draggable title={`${component.name} · ${component.source.file}`}
+                          onDragStart={(event) => startPaletteDrag(event, "uiux/component", component.id)}
+                          onDragEnd={() => setDraggingPalette(false)}
+                          onClick={() => addToSelection((target) => stageDroppedComponent(target, component))}>
+                          <Icon name={componentPaletteIcon(component.name)} size={16} /><span>{component.name}</span>
+                        </button>
+                      ))}
                     </div>
-                  ) : (
-                    <>
-                      {nav === "components" && (
-                        <div className="component-palette">
-                          <details className="style-presets">
-                            <summary className="list-section-label">{t("stylePresets")}</summary>
-                            <div className="style-preset-chips">
-                              {(
-                                [
-                                  "heading",
-                                  "body",
-                                  "muted",
-                                  "accent",
-                                  "card",
-                                  "danger",
-                                ] as const
-                              ).map((preset) => (
-                                <button
-                                  key={preset}
-                                  disabled={
-                                    busy ||
-                                    !selected ||
-                                    !selected.operations.includes("style")
-                                  }
-                                  title={t("stylePresetHint")}
-                                  onClick={() => applyStylePreset(preset)}
-                                >
-                                  {t(`preset_${preset}` as Key)}
-                                </button>
-                              ))}
-                            </div>
-                          </details>
-                          <div
-                            className={`component-drop-target ${selected?.operations.includes("insert") ? "ready" : ""}`}
-                            onDragOver={(event) => event.preventDefault()}
-                            onDrop={(event) => {
-                              event.preventDefault();
-                              if (!selected?.operations.includes("insert")) {
-                                if (previewState === "error") setError(t("previewFailedDrop"));
-                                else setSelectionWarning(t("simpleDropError"));
-                                return;
-                              }
-                              const tag = event.dataTransfer.getData("uiux/tag");
-                              const componentId = event.dataTransfer.getData(
-                                "uiux/component",
-                              );
-                              const component = report.components.find(
-                                (candidate) => candidate.id === componentId,
-                              );
-                              if (component)
-                                stageDroppedComponent(selected, component);
-                              else if (tag) stageDroppedElement(selected, tag);
-                            }}
-                          >
-                            <Icon name="plus" size={16} />
-                            <div>
-                              <strong>{t("selectedInsertTarget")}</strong>
-                              {pendingInsert ? (
-                                <>
-                                  <code>
-                                    {t("addingComponent")} {pendingInsert}…
-                                  </code>
-                                  <span>{t("addingComponentHint")}</span>
-                                </>
-                              ) : selected?.operations.includes("insert") ? (
-                                <>
-                                  <code>{selected.tag}</code>
-                                  <small>
-                                    {selected.source.file}:{selected.source.line}
-                                  </small>
-                                  <span>{t("dropComponentHere")}</span>
-                                </>
-                              ) : (
-                                <span>
-                                  {selected
-                                    ? t("unsupportedInsertTarget")
-                                    : t("chooseInsertTarget")}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          <div className="list-section-label">
-                            {t("projectComponents")} {" "}
-                            <span>{projectCatalog.length}</span>
-                          </div>
-                          <p className="catalog-hint">
-                            {t("reusableComponentsHint")}
-                          </p>
-                          <div className="project-component-list">
-                            {projectCatalog.length ? (
-                              projectCatalog.map((component) => (
-                                <button
-                                  key={component.id}
-                                  draggable
-                                  onDragStart={(event) => {
-                                    setDraggingPalette(true);
-                                    event.dataTransfer.setData(
-                                      "uiux/component",
-                                      component.id,
-                                    );
-                                    event.dataTransfer.setData(
-                                      "text/plain",
-                                      JSON.stringify({
-                                        kind: "component",
-                                        value: component.id,
-                                      }),
-                                    );
-                                    event.dataTransfer.effectAllowed = "copy";
-                                  }}
-                                  onDragEnd={() => setDraggingPalette(false)}
-                                  onClick={() => {
-                                    if (
-                                      selected?.operations.includes("insert")
-                                    )
-                                      stageDroppedComponent(
-                                        selected,
-                                        component,
-                                      );
-                                    else setSelectionWarning(t("simpleDropError"));
-                                  }}
-                                  title={`${component.source.file} · ${t("dragWritesDirectly")}`}
-                                >
-                                  <Icon
-                                    name={componentPaletteIcon(component.name)}
-                                    size={16}
-                                  />
-                                  <span>{component.name}</span>
-                                  <small>
-                                    {component.props.length}P · {component.events.length}E
-                                  </small>
-                                </button>
-                              ))
-                            ) : (
-                              <p className="primitive-hint">
-                                {t("noProjectComponents")}
-                              </p>
-                            )}
-                          </div>
-                          <div className="list-section-label">
-                            {t("primitives")}
-                          </div>
-                          <div className="primitive-grid">
-                            {PRIMITIVE_PALETTE.map((item) => (
-                              <button
-                                key={item.tag}
-                                draggable
-                                onDragStart={(event) => {
-                                  setDraggingPalette(true);
-                                  event.dataTransfer.setData(
-                                    "uiux/tag",
-                                    item.tag,
-                                  );
-                                  event.dataTransfer.setData(
-                                    "text/plain",
-                                    JSON.stringify({
-                                      kind: "tag",
-                                      value: item.tag,
-                                    }),
-                                  );
-                                  event.dataTransfer.effectAllowed = "copy";
-                                }}
-                                onDragEnd={() => setDraggingPalette(false)}
-                                onClick={() => {
-                                  if (selected?.operations.includes("insert"))
-                                    stageDroppedElement(selected, item.tag);
-                                  else setSelectionWarning(t("simpleDropError"));
-                                }}
-                                title={`${t(item.label)} · ${t("dragWritesDirectly")}`}
-                              >
-                                <span className="primitive-icon">
-                                  <Icon name={item.icon} size={17} />
-                                </span>
-                                <span>{t(item.label)}</span>
-                              </button>
-                            ))}
-                          </div>
-                          <p className="primitive-hint">
-                            {t("dragWritesDirectly")}
-                          </p>
-                        </div>
-                      )}
-                      {nav === "pages" && leftTab === "tree" && (
-                        <>
-                          <div className="list-section-label">
-                            {t("sourceTree")} <span>{report.files.length}</span>
-                          </div>
-                          {sourceExplorer}
-                        </>
-                      )}
-                    </>
-                  )}
-                </>
-              )}
+                  </Section>
+                  <InsertElement busy={busy} inside={!!selected?.operations.includes("insert")} beside={!!selected && takesNeighbour(selected)} tr={t} onInsert={(extra) => void stage("insert", extra)} />
+                </>}
+                {leftTab === "files" && <>
+                  <div className="ui-tree-tools">
+                    <input type="search" aria-label={t("sourceSearch")} placeholder={t("sourceSearch")} value={pageSearch} onChange={(event) => setPageSearch(event.target.value)} />
+                  </div>
+                  {sourceExplorer}
+                </>}
+              </div>}
             </aside>
-            <div
-              className="resize-handle"
-              role="separator"
-              tabIndex={0}
-              aria-label={t("resize")}
-              aria-orientation="vertical"
-              aria-valuenow={panelWidths.left}
-              onPointerDown={(event) => resizeStart(event, "left")}
-              onKeyDown={(event) => {
-                if (event.key === "ArrowRight") resizePanel("left", 10);
-                if (event.key === "ArrowLeft") resizePanel("left", -10);
-              }}
-            />
-            <section className="canvas-panel">
+            {panels.left && <PanelResizer side="left" label={t("resizeLeft")} width={leftWidth} onResize={resizeLeft} />}
+            <section className="ui-canvas canvas-panel">
               <div className="page-tabs" role="tablist" aria-label="Open pages">
                 {pageTabs.map((tab) => (
                   <div className={`page-tab ${tab.id === activeTabId ? "active" : ""}`} key={tab.id}>
@@ -4959,29 +4138,26 @@ export default function App() {
                       aria-label={`Close ${tab.name}`}
                       onClick={() => closeTab(tab.id)}
                     >
-                      ×
+                      <Icon name="close" size={14} />
                     </button>
                   </div>
                 ))}
               </div>
+              {mode === "design" && preview && !interacting && <ToolStrip word={t} tools={["select", "text", "hand"]} value={tool} onChange={setTool}
+                onColor={(color) => { rememberColor(color); applyColor(color); }} />}
               <div className="canvas-toolbar">
                 <div className="route-control">
-                  <Icon name={nav === "boards" ? "board" : "globe"} size={15} />
-                  {nav === "boards" ? (
-                    <span>{currentBoard?.name || t("boards")}</span>
-                  ) : (
-                    <select
-                      aria-label={t("selectRoute")}
-                      value={route}
-                      onChange={(e) => openTab(e.target.value)}
-                    >
-                      {[
-                        ...new Set(["/", ...report.routes.map((r) => r.path)]),
-                      ].map((path) => (
-                        <option key={path}>{path}</option>
-                      ))}
-                    </select>
-                  )}
+                  <select
+                    aria-label={t("selectRoute")}
+                    value={route}
+                    onChange={(e) => openTab(e.target.value)}
+                  >
+                    {[
+                      ...new Set(["/", ...report.routes.map((r) => r.path)]),
+                    ].map((path) => (
+                      <option key={path}>{path}</option>
+                    ))}
+                  </select>
                   <Badge tone={previewState === "ready" ? "green" : "neutral"}>
                     {!preview
                       ? t("staticInspection")
@@ -4992,86 +4168,7 @@ export default function App() {
                           : t("working")}
                   </Badge>
                 </div>
-                <div className="canvas-actions">
-                  <button
-                    className="icon-button"
-                    aria-label={language === "id" ? "Urungkan" : "Undo"}
-                    title="Undo (Ctrl/Cmd+Z)"
-                    disabled={busy || (draftOpen ? draftCount === 0 : !checkpoint)}
-                    onClick={() => requestUndo()}
-                  >
-                    ↶
-                  </button>
-                  <button
-                    className="icon-button"
-                    aria-label={language === "id" ? "Ulangi" : "Redo"}
-                    title="Redo (Ctrl/Cmd+Shift+Z)"
-                    disabled={busy || !draftRedo}
-                    onClick={() => void redoDraft()}
-                  >
-                    ↷
-                  </button>
-                  <button
-                    className="button accent small-button"
-                    disabled={busy || !draftOpen || draftCount === 0}
-                    onClick={() => void saveDraft()}
-                  >
-                    {t("save")}
-                  </button>
-                  <button
-                    className="button small-button"
-                    disabled={busy || buildStatus?.state === "running"}
-                    title={
-                      language === "id"
-                        ? "Simpan draft lalu jalankan npm run build pada project"
-                        : "Save the draft, then run the project's npm run build"
-                    }
-                    onClick={() => void saveAndBuild()}
-                  >
-                    {draftOpen && draftCount > 0 ? "Save & Build" : "Build"}
-                  </button>
-                  <details
-                    className="canvas-more"
-                    ref={canvasMore}
-                    onBlur={event => {
-                      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-                    }}
-                    onKeyDown={event => {
-                      if (event.key !== "Escape" || !event.currentTarget.open) return;
-                      event.preventDefault();
-                      event.stopPropagation();
-                      event.currentTarget.open = false;
-                      event.currentTarget.querySelector("summary")?.focus();
-                    }}
-                  >
-                    <summary aria-label={language === "id" ? "Aksi lain" : "More actions"}>⋯</summary>
-                    <div className="canvas-more-menu">
-                      <button
-                        disabled={busy || !draftOpen || !preview}
-                        onClick={() => { if (canvasMore.current) canvasMore.current.open = false; void refreshDraftPreview(); }}
-                      >
-                        {language === "id" ? "Tampilkan draft" : "Preview draft"}
-                      </button>
-                      <button disabled={busy || !draftOpen} onClick={() => { if (canvasMore.current) canvasMore.current.open = false; void discardDraft(); }}>
-                        {language === "id" ? "Buang draft" : "Discard Draft"}
-                      </button>
-                    </div>
-                  </details>
-                  {buildStatus && (
-                    <span role="status" className={`build-status ${buildStatus.state}`}>
-                      {buildStatus.message}
-                    </span>
-                  )}
-                  {designTarget && (
-                    <button className="button small-button" onClick={() => openTab("/")}>
-                      {t("appPreview")}
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="viewport-toolbar">
                 <div className="viewport-controls">
-                  <Icon name="desktop" size={14} />
                   <select
                     value={viewport}
                     aria-label={t("viewport")}
@@ -5082,13 +4179,12 @@ export default function App() {
                     <option value="mobile">{t("mobile")} · 390</option>
                     <option value="panel">{t("panelWidth")}</option>
                   </select>
-                  <span className="toolbar-line" />
                   <button
                     className="mini-button"
-                    onClick={() => setZoom(Math.max(20, Math.ceil(zoomPercent / 10) * 10 - 10))}
+                    onClick={() => zoomBy(-1)}
                     aria-label="Zoom out"
                   >
-                    −
+                    <Icon name="line" size={14} />
                   </button>
                   <button
                     className="zoom-label"
@@ -5101,30 +4197,42 @@ export default function App() {
                   </button>
                   <button
                     className="mini-button"
-                    onClick={() => setZoom(Math.min(150, Math.floor(zoomPercent / 10) * 10 + 10))}
+                    onClick={() => zoomBy(1)}
                     aria-label="Zoom in"
                   >
-                    +
+                    <Icon name="add" size={14} />
                   </button>
                 </div>
                 <div className="canvas-actions">
-                  {preview && (
-                    <button
-                      className="icon-button"
-                      title={t("refresh")}
-                      aria-label={t("refresh")}
-                      onClick={() => {
-                        if (frame.current) {
-                          setPreviewState("starting");
-                          frame.current.src = frame.current.src;
-                        }
-                      }}
-                    >
-                      <Icon name="refresh" size={14} />
+                  {designTarget && (
+                    <button className="ui-button" onClick={() => openTab("/")}>
+                      {t("appPreview")}
                     </button>
                   )}
+                  {preview && designTarget && (
+                    <button
+                      className="ui-button"
+                      aria-pressed={interacting}
+                      title={t("interactHint")}
+                      disabled={previewState !== "ready"}
+                      onClick={() => {
+                        if (!interacting) flash(t("interactHint"));
+                        setInteracting(!interacting);
+                      }}
+                    >
+                      {t("interact")}
+                    </button>
+                  )}
+                  {preview && (
+                    <IconButton icon="refresh" label={t("refresh")} onClick={() => {
+                      if (frame.current) {
+                        setPreviewState("starting");
+                        frame.current.src = frame.current.src;
+                      }
+                    }} />
+                  )}
                   <button
-                    className="text-button small"
+                    className="ui-button"
                     disabled={
                       tabSwitching || (!preview && report.readiness.state === "UNSUPPORTED")
                     }
@@ -5147,8 +4255,7 @@ export default function App() {
                       ? t("cancelPreview")
                       : report.readiness.state === "UNSUPPORTED"
                         ? t("unsupported")
-                        : t("startPreview")}{" "}
-                    ↗
+                        : t("startPreview")}
                   </button>
                 </div>
               </div>
@@ -5169,43 +4276,6 @@ export default function App() {
               {projectSwitched && <div className="conflict-banner" role="alert">{t("projectSwitched")}</div>}
               {watchingIncomplete && <div className="conflict-banner" role="status">{t("watchingIncomplete")}</div>}
               {preview && report.detected.styling.includes("tailwind") && <div className="conflict-banner" role="status">{t("previewStylingWarning")}</div>}
-              {nav === "boards" && isDemo && (
-                <div className="scenario-toolbar">
-                  <span>{t("scenario")}</span>
-                  <select
-                    aria-label={t("scenario")}
-                    value={currentBoard?.scenario || "default"}
-                    onChange={(e) =>
-                      setBoards(
-                        boards.map((b) =>
-                          b.id === boardId
-                            ? { ...b, scenario: e.target.value }
-                            : b,
-                        ),
-                      )
-                    }
-                  >
-                    {["default", "loading", "error"].map((value) => (
-                      <option key={value} value={value}>
-                        {t(value as Key)}
-                      </option>
-                    ))}
-                  </select>
-                  <Badge>{t("boardOnly")}</Badge>
-                  <button
-                    className="text-button"
-                    onClick={() =>
-                      setBoards(
-                        boards.map((b) =>
-                          b.id === boardId ? { ...b, scenario: "default" } : b,
-                        ),
-                      )
-                    }
-                  >
-                    {t("restore")}
-                  </button>
-                </div>
-              )}
               {boardKey && preview && mode === "design" && (
                 <ComponentBoards key={boardKey} storageKey={`uiux-component-boards:${boardKey}`}
                   stories={report.storyPresets?.filter(preset => preset.componentId === designTarget) ?? []}
@@ -5236,6 +4306,7 @@ export default function App() {
                   ready={!changingProvider && !tabSwitching && previewState === "ready"} tr={t}
                   onApply={props => {
                     lastBoardProps.current.set(boardKey, props);
+                    setSelectionWarning("");
                     sendBoardProps(props);
                   }} />
               )}
@@ -5247,7 +4318,7 @@ export default function App() {
                 className={`canvas-area ${mode === "code" ? "code-area" : ""}`}
               >
                 {mode === "code" ? (
-                  <div className="canvas-source" ref={codeViewport}>
+                  <div key="source" className="canvas-source" ref={codeViewport}>
                     <div className="source-file-label">
                       <Icon name="file" size={15} />
                       {codeFile || selected?.source.file || t("sourceReadOnly")}
@@ -5260,43 +4331,56 @@ export default function App() {
                         if (event.key === "Enter" && codeMatches.length) { event.preventDefault(); setCodeMatch((current) => (current + (event.shiftKey ? -1 : 1) + codeMatches.length) % codeMatches.length); }
                       }} />
                       <span aria-live="polite">{codeMatches.length ? `${codeMatch + 1}/${codeMatches.length}${codeMatches.length === 2000 ? "+" : ""}` : `0/0`}</span>
-                      <button className="button" aria-label={t("previousMatch")} disabled={!codeMatches.length} onClick={() => setCodeMatch((current) => (current - 1 + codeMatches.length) % codeMatches.length)}>↑</button>
-                      <button className="button" aria-label={t("nextMatch")} disabled={!codeMatches.length} onClick={() => setCodeMatch((current) => (current + 1) % codeMatches.length)}>↓</button>
-                      <button className="button" aria-label={t("closeSearch")} onClick={() => setCodeSearchOpen(false)}>×</button>
+                      <button className="button" aria-label={t("previousMatch")} disabled={!codeMatches.length} onClick={() => setCodeMatch((current) => (current - 1 + codeMatches.length) % codeMatches.length)}><Icon name="forward" size={15} /></button>
+                      <button className="button" aria-label={t("nextMatch")} disabled={!codeMatches.length} onClick={() => setCodeMatch((current) => (current + 1) % codeMatches.length)}><Icon name="backward" size={15} /></button>
+                      <button className="button" aria-label={t("closeSearch")} onClick={() => setCodeSearchOpen(false)}><Icon name="close" size={15} /></button>
                     </div>}
                     <p className="small muted">{codeAnchorStale ? t("sourceAnchorStale") : t("sourceEditHint")}</p>
                     <pre ref={codeSource}>{codeSearchOpen && codeMatches.length ? <>{codeMatches.map((start, index) => <span key={start}>{source.slice(index ? codeMatches[index - 1] + codeSearch.length : 0, start)}<mark data-current-match={index === codeMatch}>{source.slice(start, start + codeSearch.length)}</mark></span>)}{source.slice(codeMatches[codeMatches.length - 1] + codeSearch.length)}</> : activeCodeLine ? <>{source.slice(0, activeCodeLine.start)}<span className="source-anchor" data-source-anchor>{source.slice(activeCodeLine.start, activeCodeLine.end)}</span>{source.slice(activeCodeLine.end)}</> : source || t("selectHint")}</pre>
                   </div>
-                ) : preview && (nav !== "boards" || isDemo) ? (
+                ) : preview ? (
                   <div className="frame-stage" style={canvasSize.width ? { width: pageWidth * canvasScale, height: canvasSize.height } : undefined}>
                     {previewState === "starting" && <div className="canvas-loading" role="status">{t("working")}</div>}
                     {draggingPalette && (
                       <div
-                        className="canvas-drop-overlay"
+                        className={`canvas-drop-overlay ${dropsAtPointer ? "at-pointer" : ""}`}
                         onDragOver={(event) => {
                           event.preventDefault();
                           event.dataTransfer.dropEffect = "copy";
+                          if (dropsAtPointer) postToCanvas({ type: "uiux:drag-over", ...canvasPoint(event) });
                         }}
+                        onDragLeave={() => postToCanvas({ type: "uiux:drag-over" })}
                         onDrop={dropPaletteOnCanvas}
                       >
-                        <Icon name="plus" size={28} />
-                        <strong>{t("releaseToAdd")}</strong>
-                        <span>
-                          {selected?.tag
-                            ? `${t("addInside")} ${selected.tag}`
-                            : t("simpleDropError")}
-                        </span>
+                        {!dropsAtPointer && <>
+                          <Icon name="plus" size={28} />
+                          <strong>{t("releaseToAdd")}</strong>
+                          <span>
+                            {selected?.tag
+                              ? `${t("addInside")} ${selected.tag}`
+                              : t("simpleDropError")}
+                          </span>
+                        </>}
                       </div>
                     )}
                     <div
                       className={`frame-shell ${viewport}`}
                       aria-busy={previewState === "starting"}
+                      onPointerDown={(event) => {
+                        // Only while the canvas waits for an edit: its frame ignores the pointer, so choose from here.
+                        // The press, because Ctrl+click on macOS has no click event.
+                        if (event.button === 0 && previewState === "ready") postToCanvas({ type: "uiux:pick-at", ...canvasPoint(event), additive: event.ctrlKey || event.metaKey || event.shiftKey });
+                      }}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        if (previewState === "ready" && !isSelectionClick(event)) postToCanvas({ type: "uiux:pick-at", ...canvasPoint(event), menu: true });
+                      }}
                       style={canvasSize.width ? { width: pageWidth, height: pageHeight, transform: `scale(${canvasScale})` } : undefined}
                     >
                       <iframe
                         ref={frame}
                         src={frameSrc}
-                        style={{ visibility: tabSwitching || previewState === "starting" ? "hidden" : undefined, pointerEvents: draftOpen && draftPreviewStale ? "none" : undefined }}
+                        style={{ visibility: tabSwitching || previewState === "starting" ? "hidden" : undefined, pointerEvents: draftOpen && draftPreviewStale && !interacting ? "none" : undefined }}
                         title={t("preview")}
                         onLoad={sendMode}
                         sandbox="allow-scripts allow-forms allow-same-origin allow-modals allow-downloads"
@@ -5307,33 +4391,29 @@ export default function App() {
                   <div className="canvas-empty">
                     <div className="canvas-empty-icon">
                       <Icon
-                        name={nav === "boards" ? "board" : "layers"}
+                        name="layers"
                         size={32}
                       />
                     </div>
                     <h2>
-                      {nav === "boards" ? t("boards") : t("previewMissing")}
+                      {t("previewMissing")}
                     </h2>
                     <p>
-                      {nav === "boards"
-                        ? t("boardUnavailable")
-                        : report.readiness.state === "UNSUPPORTED"
+                      {report.readiness.state === "UNSUPPORTED"
                           ? t("previewUnavailable")
                           : t("previewHint")}
                     </p>
-                    {nav !== "boards" && (
-                      <button
-                        className="button accent"
-                        disabled={report.readiness.state === "UNSUPPORTED"}
-                        title={evidence(report.readiness.reason)}
-                        onClick={() => setModal("preview")}
-                      >
-                        <Icon name="play" size={15} />
-                        {report.readiness.state === "UNSUPPORTED"
-                          ? t("unsupported")
-                          : t("startPreview")}
-                      </button>
-                    )}
+                    <button
+                      className="button accent"
+                      disabled={report.readiness.state === "UNSUPPORTED"}
+                      title={evidence(report.readiness.reason)}
+                      onClick={() => setModal("preview")}
+                    >
+                      <Icon name="play" size={15} />
+                      {report.readiness.state === "UNSUPPORTED"
+                        ? t("unsupported")
+                        : t("startPreview")}
+                    </button>
                   </div>
                 )}
               </div>
@@ -5355,20 +4435,8 @@ export default function App() {
                 </span>
               </div>
             </section>
-            <div
-              className="resize-handle"
-              role="separator"
-              tabIndex={0}
-              aria-label={t("resize")}
-              aria-orientation="vertical"
-              aria-valuenow={panelWidths.right}
-              onPointerDown={(event) => resizeStart(event, "right")}
-              onKeyDown={(event) => {
-                if (event.key === "ArrowRight") resizePanel("right", -10);
-                if (event.key === "ArrowLeft") resizePanel("right", 10);
-              }}
-            />
-            {renderInspector()}
+            {panels.right && <PanelResizer side="right" label={t("resizeRight")} width={rightWidth} onResize={resizeRight} />}
+            {panels.right && renderInspector()}
           </div>
           <section className={`bottom-panel ${bottomOpen ? "expanded" : ""}`}>
             <div className="bottom-toolbar">
@@ -5421,7 +4489,7 @@ export default function App() {
                   aria-label={t(bottomOpen ? "collapse" : "expand")}
                   onClick={() => setBottomOpen(!bottomOpen)}
                 >
-                  <span className={bottomOpen ? "rotate-chevron" : ""}>⌃</span>
+                  <span className={`bottom-caret ${bottomOpen ? "open" : ""}`} aria-hidden="true" />
                 </button>
               </div>
             </div>
@@ -5480,10 +4548,12 @@ export default function App() {
             <span className="multi-select-hint" title={multiSelectHint}>
               {multiSelectHint} {t("multiSelect")}
             </span>
+            {lockedCount > 0 && <span className="locked-count" role="status"><Icon name="lock" size={12} /> {t("lockedByCode").replace("{count}", String(lockedCount))}</span>}
             <span className="statusbar-end">{t("noPush")}</span>
           </footer>
         </>
       )}
+      {menu && screen === "studio" && <ContextMenu menu={menu} label={t("canvasMenu")} onClose={() => setCanvasMenu(null)} />}
       {modal === "leave-project" && (
         <Modal
           closeLabel={t("close")}
@@ -5694,6 +4764,7 @@ export default function App() {
                   ))}
                 </ul>
               )}
+              {guideSteps[guideStep].shortcuts && <Shortcuts workspace="react" language={language} />}
               {guideStep === 0 ? (
                 <div className="guide-choices">
                   <button
@@ -5731,19 +4802,19 @@ export default function App() {
                       }
                       setScreen("studio");
                       if (action === "pages" || action === "tree") {
-                        setNav("pages");
-                        setLeftTab("tree");
+                        setLeftTab(action === "tree" ? "files" : "layers");
+                        panels.setLeft(true);
                       } else if (action === "preview") {
                         setModal("preview");
                       } else if (action === "components") {
-                        setNav("components");
-                        setLeftTab("components");
-                      } else if (action === "props" || action === "duplicate") {
+                        setLeftTab("add");
+                        panels.setLeft(true);
+                      } else if (action === "props" || action === "events") {
                         setInspectorTab("props");
-                      } else if (action === "events") {
-                        setInspectorTab("events");
-                      } else if (action === "layout") {
-                        setInspectorTab("layout");
+                        panels.setRight(true);
+                      } else if (action === "layout" || action === "duplicate") {
+                        setInspectorTab("design");
+                        panels.setRight(true);
                       } else if (action === "direct") {
                         setBottomOpen(true);
                         setBottomTab("problems");
@@ -5851,38 +4922,7 @@ export default function App() {
             </a>
           </div>
           <h3>{t("shortcuts")}</h3>
-          <dl className="detail-list">
-            <div>
-              <dt>{t("shortcutUndo")}</dt>
-              <dd>
-                <kbd>⌘/Ctrl</kbd> + <kbd>Z</kbd>
-              </dd>
-            </div>
-            <div>
-              <dt>{t("shortcutDelete")}</dt>
-              <dd>
-                <kbd>Delete</kbd> / <kbd>Backspace</kbd>
-              </dd>
-            </div>
-            <div>
-              <dt>{t("shortcutMulti")}</dt>
-              <dd>
-                <kbd>⌘/Ctrl</kbd> + <kbd>Click</kbd>
-              </dd>
-            </div>
-            <div>
-              <dt>{t("shortcutMove")}</dt>
-              <dd>
-                <kbd>Arrow</kbd> / <kbd>⌘/Ctrl</kbd> + <kbd>Arrow</kbd>
-              </dd>
-            </div>
-            <div>
-              <dt>{t("shortcutEscape")}</dt>
-              <dd>
-                <kbd>Esc</kbd>
-              </dd>
-            </div>
-          </dl>
+          <Shortcuts workspace="react" language={language} />
           <div className="guide-links">
             <button
               className="button accent"
@@ -5899,62 +4939,6 @@ export default function App() {
           <div className="modal-footer">
             <button className="button accent" onClick={() => setModal(null)}>
               {t("close")}
-            </button>
-          </div>
-        </Modal>
-      )}
-      {boardNaming && (
-        <Modal
-          closeLabel={t("close")}
-          title={t(
-            boardNaming === "new"
-              ? "newBoard"
-              : boardNaming === "variant"
-                ? "addVariant"
-                : "rename",
-          )}
-          onClose={() => setBoardNaming(null)}
-        >
-          <Field label={t("boardName")}>
-            <input
-              autoFocus
-              value={boardName}
-              onChange={(e) => setBoardName(e.target.value)}
-            />
-          </Field>
-          <p className="small muted">
-            {t("boardOnly")} · {t("boardHint")}
-          </p>
-          <div className="modal-footer">
-            <button className="button" onClick={() => setBoardNaming(null)}>
-              {t("cancel")}
-            </button>
-            <button
-              className="button accent"
-              disabled={!boardName.trim()}
-              onClick={() => {
-                if (boardNaming === "rename") {
-                  setBoards(
-                    boards.map((b) =>
-                      b.id === boardId ? { ...b, name: boardName } : b,
-                    ),
-                  );
-                } else {
-                  const newId = crypto.randomUUID();
-                  setBoards([
-                    ...boards,
-                    {
-                      id: newId,
-                      name: boardName,
-                      scenario: currentBoard?.scenario || "default",
-                    },
-                  ]);
-                  setBoardId(newId);
-                }
-                setBoardNaming(null);
-              }}
-            >
-              {t("save")}
             </button>
           </div>
         </Modal>
@@ -6012,3 +4996,5 @@ export default function App() {
     </div>
   );
 }
+
+const COLOR_STYLES = { text: "color", fill: "backgroundColor", border: "borderColor" } as const;

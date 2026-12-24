@@ -1,15 +1,17 @@
 import { chromium } from "@playwright/test";
 import { spawn } from "node:child_process";
-import { cp, mkdtemp, mkdir, realpath, rm } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { deliveryNote, drawBalloon, newsletter } from "./docs-samples.mjs";
 
+const { buildTemplate, serializeReport } = await import("../dist/reports/index.js");
 const projectRoot = process.cwd();
 const outputDir = path.join(projectRoot, "docs", "screenshots");
 const fixtureRoot = await mkdtemp(path.join(os.tmpdir(), "uiux-docs-fixture-"));
 // Keep the pictures out of the recent projects and report folder of whoever runs this.
 const homeRoot = await mkdtemp(path.join(os.tmpdir(), "uiux-docs-home-"));
-const reportsRoot = path.join(projectRoot, "fixtures", "reports", "synthetic");
+const reportsRoot = path.join(await realpath(homeRoot), "reports");
 const port = 41792;
 const baseUrl = `http://127.0.0.1:${port}`;
 const server = spawn(
@@ -67,10 +69,14 @@ try {
   await cp(path.join(projectRoot, "fixtures", "demo"), fixtureRoot, {
     recursive: true,
   });
+  // Color variables, so that the swatches have something to show.
+  const css = path.join(fixtureRoot, "src", "styles.css");
+  await writeFile(css, `:root { --brand: #6d5bd0; --brand-soft: #ece9fb; --ink: #1d2433; --success: #1f8a5b; --warning: #d97706; }\n${await readFile(css, "utf8")}`);
+  await cp(path.join(projectRoot, "fixtures", "reports", "synthetic"), reportsRoot, { recursive: true });
   const [fixtureReal, homeReal] = await Promise.all([realpath(fixtureRoot), realpath(homeRoot)]);
   await waitForServer();
   browser = await launchBrowser();
-  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.addInitScript(() => {
     localStorage.setItem("uiux-language", "en");
     localStorage.setItem("uiux-theme", "light");
@@ -88,6 +94,11 @@ try {
     }
   }, [[reportsRoot, "/path/to/reports"], [fixtureReal, "/path/to/react-project"], [homeReal, "/path/to/home"]]);
   await page.goto(baseUrl);
+
+  await writeFile(path.join(reportsRoot, "field-notes.report.json"), serializeReport(newsletter(buildTemplate("blank"), await page.evaluate(drawBalloon))));
+  await writeFile(path.join(reportsRoot, "invoice.report.json"), serializeReport(buildTemplate("invoice")));
+  const minimal = JSON.parse(await readFile(path.join(reportsRoot, "yrf", "minimal.yrf"), "utf8"));
+  await writeFile(path.join(reportsRoot, "delivery-note.yrf"), JSON.stringify(deliveryNote(minimal), null, 2));
 
   await page.addStyleTag({ content: ".recent-section { display: none !important; }" });
   await page.screenshot({
@@ -128,44 +139,39 @@ try {
   });
   console.log("Captured docs/screenshots/analysis.png");
   await page.getByRole("button", { name: "Start local preview" }).click();
+  // The right panel names the object once the click on the canvas has reached the Studio.
+  const selected = (tag) => page.locator(".ui-object-name").filter({ hasText: tag }).waitFor();
 
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await frame.getByRole("button", { name: "Create project" }).waitFor();
+  await page.locator('.frame-shell[aria-busy="false"]').waitFor();
   await frame.getByRole("button", { name: "Create project" }).click();
-  await page.getByRole("tab", { name: "Layout" }).click();
+  await selected("button");
   await page.screenshot({
     path: path.join(outputDir, "canvas-inspector.png"),
     fullPage: true,
   });
   console.log("Captured docs/screenshots/canvas-inspector.png");
 
-  await page
-    .locator(".icon-rail")
-    .getByRole("button", { name: "Pages" })
-    .click();
-  const explorer = page.locator(".source-explorer");
-  await explorer.getByRole("treeitem", { name: "src" }).click();
-  await explorer.getByRole("treeitem", { name: /App\.tsx/ }).click();
-  await explorer.locator(".component-row", { hasText: "App" }).click();
-  await explorer
-    .locator(".explorer-name", { hasText: /^div$/ })
-    .first()
-    .locator("..")
-    .click();
-  await explorer
-    .locator(".explorer-name", { hasText: /^main$/ })
-    .first()
-    .locator("..")
-    .click();
-  await explorer
-    .locator(".explorer-name", { hasText: /^section$/ })
-    .first()
-    .locator("..")
-    .click();
-  await page
-    .locator(".icon-rail")
-    .getByRole("button", { name: "Components" })
-    .click();
+  const palettes = page.getByRole("region", { name: "Palettes" });
+  await palettes.getByRole("button", { name: "Swatches", exact: true }).click();
+  await palettes.getByRole("button", { name: /--brand\b/ }).first().waitFor();
+  await page.screenshot({ path: path.join(outputDir, "color-swatches.png"), fullPage: true });
+  console.log("Captured docs/screenshots/color-swatches.png");
+  await palettes.getByRole("button", { name: "Swatches", exact: true }).click();
+
+  const cards = frame.locator(".stat-card");
+  await cards.nth(0).click({ position: { x: 6, y: 6 } });
+  await cards.nth(1).click({ position: { x: 6, y: 6 }, modifiers: ["Shift"] });
+  await page.getByText("2 objects selected", { exact: true }).waitFor();
+  await cards.nth(1).click({ position: { x: 6, y: 6 }, button: "right" });
+  await page.getByRole("menu", { name: "Object actions" }).waitFor();
+  await page.screenshot({ path: path.join(outputDir, "canvas-actions.png"), fullPage: true });
+  console.log("Captured docs/screenshots/canvas-actions.png");
+  await page.keyboard.press("Escape");
+
+  await frame.locator(".welcome-section").click({ position: { x: 300, y: 6 } });
+  await page.getByRole("tab", { name: "Add", exact: true }).click();
   await page.locator(".component-drop-target.ready").waitFor();
   await page.locator('.frame-shell[aria-busy="false"]').waitFor();
   await frame.getByRole("button", { name: "Create project" }).waitFor();
@@ -175,11 +181,9 @@ try {
   });
   console.log("Captured docs/screenshots/component-palette.png");
 
-  await page
-    .locator(".icon-rail")
-    .getByRole("button", { name: "Pages" })
-    .click();
+  await page.getByRole("tab", { name: "Layers", exact: true }).click();
   await frame.getByText("Website redesign").click();
+  await selected("strong");
   await page.screenshot({
     path: path.join(outputDir, "unsupported.png"),
     fullPage: true,
@@ -209,13 +213,33 @@ try {
   await page.screenshot({ path: path.join(outputDir, "report-start.png"), fullPage: true });
   console.log("Captured docs/screenshots/report-start.png");
   await page.getByRole("dialog").getByRole("button", { name: "Open existing report" }).click();
-  const reportEntry = page.locator(".rs-files button").filter({ hasText: "invoice.report.json" }).first();
-  await reportEntry.waitFor();
-  await reportEntry.click();
-  await page.locator(".rs-page").waitFor();
-  await hidePaths();
-  await page.screenshot({ path: path.join(outputDir, "report-studio.png"), fullPage: true });
-  console.log("Captured docs/screenshots/report-studio.png");
+  const openReport = async (name, ready) => {
+    await page.getByRole("tab", { name: "Files", exact: true }).click().catch(() => undefined);
+    await page.locator(".rs-files button").filter({ hasText: name }).first().click();
+    await page.locator(ready).first().waitFor();
+  };
+  const shot = async (name) => {
+    await hidePaths();
+    await page.screenshot({ path: path.join(outputDir, name), fullPage: true });
+    console.log(`Captured docs/screenshots/${name}`);
+  };
+  await openReport("invoice.report.json", ".rs-page");
+  await page.locator(".rs-el").filter({ hasText: /^INVOICE$/ }).first().click();
+  await shot("report-studio.png");
+
+  await openReport("field-notes.report.json", '.rs-el[data-id="balloon"]');
+  await page.locator('.rs-el[data-id="balloon"]').click();
+  await page.getByRole("button", { name: "Follow the image" }).click();
+  await page.getByRole("button", { name: "Edit outline" }).click();
+  await page.locator(".rs-outline-point").first().waitFor();
+  await page.getByRole("heading", { name: "Text around object" }).evaluate((node) => node.scrollIntoView({ block: "start" }));
+  await shot("report-text-wrap.png");
+  await page.locator(".rs-bar").getByRole("button", { name: "Save", exact: true }).click();
+  await page.locator(".rs-dirty").filter({ hasText: "Saved" }).waitFor();
+
+  await openReport("delivery-note.yrf", ".yrf-page");
+  await page.locator(".yrf-object").filter({ hasText: "Example Trading Ltd" }).first().click();
+  await shot("report-yrf.png");
 } finally {
   await browser?.close();
   if (server.exitCode === null) {

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import ReportDialog from "./ReportDialog";
 import ImageCrop from "./ImageCrop";
 import { revealJsonObject } from "./code-location";
@@ -6,11 +7,9 @@ import TabularImport, { type ImportSheet } from "./TabularImport";
 import SampleIssues from "./SampleIssues";
 import { sampleFieldRules, validateSampleData } from "../../../../src/reports/core/sample-validation";
 import DatasetRules from "./DatasetRules";
-import { MAX_LINKED_REPORTS, validLinkedReportArguments, validSubreportPath } from "../../../../src/reports/core/subreport";
+import { validLinkedReportArguments } from "../../../../src/reports/core/subreport";
 import { parseUniqueJson } from "../../../../src/reports/formats/yrf/patch";
 import type {
-  PageOrientation,
-  PageSizeName,
   ReportBand,
   ReportDocumentV1,
   ReportElement,
@@ -20,36 +19,49 @@ import "./report-studio.css";
 import YrfInspector from "./YrfInspector";
 import ReportHelp from "./ReportHelp";
 import CanvasRulers from "./CanvasRulers";
-import TableStructureEditor from "./TableStructureEditor";
-import TableRulesEditor from "./TableRulesEditor";
+import ReportLayers from "./ReportLayers";
+import ReportProperties, { PageProperties } from "./ReportProperties";
+import { LinkedReports, ReportParameters } from "./ReportData";
+import { STYLE_PRESETS } from "./style-presets";
+import { dragMarquee, rememberedZoom, rememberZoom, useCanvasTab, useCanvasView, useDrawing, type Drawn } from "../../ui/canvas";
+import { Icon } from "../../ui/icons";
+import { IconButton, PanelResizer, PanelTabs, Section, usePanels, usePanelWidth, useStoredChoice } from "../../ui/panel";
 import { tableHeaderGroups, tableHeaderMatrix, tableHeaderTextColor } from "../../../../src/reports/core/table";
 import { bandsInPrintOrder, pageNumberText } from "../../../../src/reports/core/print-layout";
 import { asRecord, csvToRecords, parseCsv } from "../../../../src/reports/core/data";
 import { imagePosition } from "../../../../src/reports/core/image-position";
 import { appendPdfPages, appendReportSections } from "./report-imports";
+import {
+  arrangeObjects, boxesFrom, canReceive, contentWidth, copiedObjects, COPY_OFFSET_MM, copyObjects, dropObjects, followTexts, movableIds, offsetObjects, orderObjects, pasteObjects,
+  resizeObjects, snapTargets, type CopiedObject,
+} from "./move-objects";
+import {
+  DRAG_START_PX, guidesFor, lockAxis, resizeFrame, smallestFrame, SNAP_PX, snapMove, snapResize, unionBox, type Box, type Guide, type Handle,
+} from "../../canvas/geometry";
+import { canvasAction, isTyping } from "../../ui/shortcuts";
+import { heldObjects, holdObjects } from "../../ui/clipboard";
+import { colorPalettes, PaletteDock, ToolStrip, useColorTarget, useToolEscape, type Tool } from "../../ui/palettes";
+import { SavedItems, StylePalette } from "./SavedItems";
+import { drawOrder, wrapMode, wrappedText } from "../../../../src/reports/core/text-wrap";
+import WrapControls, { defaultWrap } from "./WrapControls";
+import WrapPoints from "./WrapPoints";
+import type { Point } from "./wrap-outline";
+import { colorPatch, colorTargets, keepPieces, reportSwatches, savedPieces, savedStyles, styleOf, stylePatch, withStyles, withSwatch, type Piece } from "./saved-styles";
+import { ContextMenu, isSelectionClick, type MenuEntry } from "../../ui/context-menu";
+import { GuideLines, SelectionFrame } from "../../ui/canvas-overlay";
+import { rememberColor } from "../../ui/colors";
+import { ALIGN_TO, type AlignTo, type ArrangeAction } from "../../ui/arrange";
 
 const MM_TO_PX = 96 / 25.4;
 const MIN_ELEMENT_MM = 2;
-const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const;
-type ResizeHandle = (typeof HANDLES)[number];
 const PT_TO_PX = 96 / 72;
 const BarcodePreview = lazy(() => import("./BarcodePreview"));
+const LEFT_TABS = ["layers", "add", "files", "data"] as const;
+const TAB_NAMES: Record<(typeof LEFT_TABS)[number], [ReportKey, string]> = {
+  layers: ["tabLayers", "layers"], add: ["tabAdd", "add"], files: ["tabFiles", "folder"], data: ["tabData", "data"],
+};
 const PALETTE_TYPES = ["text", "rect", "line", "image", "field", "table", "form", "barcode"] as const;
 type PaletteType = typeof PALETTE_TYPES[number];
-
-const STYLE_PRESETS: Record<string, Record<string, unknown>> = {
-  body: { fontSize: 10, fontWeight: 400, italic: false, list: undefined, color: "#111827" },
-  heading1: { fontSize: 18, fontWeight: 700, italic: false },
-  heading2: { fontSize: 14, fontWeight: 600, italic: false },
-  list: { fontSize: 10, list: "bullet" },
-  caption: { fontSize: 8, fontWeight: 400, color: "#6B7280" },
-  muted: { color: "#6B7280" },
-  danger: { color: "#B91C1C" },
-  highlight: { background: "#FEF3C7" },
-  card: { background: "#F8FAFC", borderWidth: 0.3, borderColor: "#CBD5E1" },
-  tableHeader: { fontWeight: 600, background: "#F1F5F9" },
-};
-
 
 interface TemplateInfo {
   id: string;
@@ -143,6 +155,10 @@ function issues(list: Issue[] | undefined): string[] {
   return (list ?? []).map((issue) => `${issue.path ?? ""} ${issue.message}`.trim());
 }
 
+const TEXT_INPUTS = new Set(["text", "search", "url", "email", "password", "number", "tel", "date", "time", "datetime-local"]);
+const isTextEntry = (target: EventTarget | null) => target instanceof HTMLTextAreaElement ||
+  target instanceof HTMLInputElement && TEXT_INPUTS.has(target.type) || target instanceof HTMLElement && target.isContentEditable;
+
 type ReportExport = { file: string; mime: string; base64: string; warnings?: string[] };
 
 export default function ReportStudio({ token, language, onExit, context = "home" }: ReportStudioProps) {
@@ -157,9 +173,20 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   const [savedJson, setSavedJson] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  /** Double-clicking a group opens it, so its objects can be selected one by one. */
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
+  const [alignTo, setAlignTo] = useStoredChoice<AlignTo>("uiux-align-to", ALIGN_TO, "selection");
+  const [guides, setGuides] = useState<{ bandId: string; list: Guide[] } | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ bandId: string; refused: boolean; x: number; y: number } | null>(null);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number; ids: string[] } | null>(null);
+  const pasted = useRef({ value: null as unknown, count: 0 });
+  const [tool, setTool] = useState<Tool>("select");
+  useToolEscape(tool, setTool);
+  /** The object whose outline for text is being edited. */
+  const [outlineId, setOutlineId] = useState<string | null>(null);
+  const [pieces, setPieces] = useState(savedPieces);
+  const [scrollArea, setScrollArea] = useState<HTMLDivElement | null>(null);
   const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
-  const marqueeOrigin = useRef<{ x: number; y: number } | null>(null);
-  const marqueeBox = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
   const [selectedBand, setSelectedBand] = useState<string | null>(null);
   const [tab, setTab] = useState<"design" | "code" | "preview">("design");
   const [zoom, setZoom] = useState(1);
@@ -190,7 +217,6 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   const [sampleCheck, setSampleCheck] = useState<{ key: string; text: string; result: ReturnType<typeof validateSampleData> } | null>(null);
   const [importDataset, setImportDataset] = useState("");
   const [reviewImport, setReviewImport] = useState(false);
-  const [subreportPath, setSubreportPath] = useState("");
   const [linkArgumentEdit, setLinkArgumentEdit] = useState<{ link: string; text: string; invalid: boolean } | null>(null);
   const [cropSource, setCropSource] = useState<{ id: string; src: string; key: string } | null>(null);
   const [pendingImport, setPendingImport] = useState<{ key: string; dataset: string; sheets: ImportSheet[] } | null>(null);
@@ -200,7 +226,6 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   const subreportInput = useRef<HTMLInputElement>(null);
   const currentSampleKey = useRef("");
   const importGeneration = useRef(0);
-  const [totalPath, setTotalPath] = useState("");
   const [sampleError, setSampleError] = useState("");
   const [mode, setMode] = useState<"native" | "yrf">("native");
   const [yrfInitialPath, setYrfInitialPath] = useState<string>("");
@@ -217,7 +242,6 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   const [codeEdited, setCodeEdited] = useState(false);
   const [overflowCount, setOverflowCount] = useState(0);
   const [snapToGrid, setSnapToGrid] = useState(true);
-  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const imageDocumentRef = useRef(document);
   const imageReadGeneration = useRef(0);
   imageDocumentRef.current = document;
@@ -225,8 +249,6 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   const [sampleSchema, setSampleSchema] = useState<string>("");
   const [showFormats, setShowFormats] = useState(false);
   const [expandedBands, setExpandedBands] = useState<Set<string>>(new Set());
-  const [layerSearch, setLayerSearch] = useState("");
-  const [moveDestination, setMoveDestination] = useState("");
   useEffect(() => {
     if (!selectedId || !document) return;
     const band = document.bands.find((item) => item.elements.some((element) => element.id === selectedId));
@@ -235,85 +257,49 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   const [flow, setFlow] = useState<"landing" | "open" | "create">("landing");
   const [showStart, setShowStart] = useState(true);
   const [reportSearch, setReportSearch] = useState("");
-  const [showLeft, setShowLeft] = useState(
-    () => typeof window === "undefined" || window.innerWidth > 1100,
-  );
-  const [leftWidth, setLeftWidth] = useState(() => {
-    const saved = Number(localStorage.getItem("uiux-report-left-width"));
-    return saved >= 220 && saved <= 520 ? saved : 280;
-  });
-  const [rightWidth, setRightWidth] = useState(() => {
-    const saved = Number(localStorage.getItem("uiux-report-right-width"));
-    return saved >= 220 && saved <= 520 ? saved : 290;
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem("uiux-report-left-width", String(leftWidth));
-      localStorage.setItem("uiux-report-right-width", String(rightWidth));
-    } catch {
-      // Width preferences are best-effort.
-    }
-  }, [leftWidth, rightWidth]);
-  const startPanelResize = (side: "left" | "right", event: React.PointerEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = side === "left" ? leftWidth : rightWidth;
-    const move = (moveEvent: PointerEvent) => {
-      const delta = side === "left" ? moveEvent.clientX - startX : startX - moveEvent.clientX;
-      const next = Math.max(220, Math.min(520, startWidth + delta));
-      if (side === "left") setLeftWidth(next);
-      else setRightWidth(next);
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-  const [showRight, setShowRight] = useState(
-    () => typeof window === "undefined" || window.innerWidth > 1100,
-  );
-  useEffect(() => {
-    const media = window.matchMedia("(max-width: 1100px)");
-    const adjustPanels = (event: MediaQueryListEvent) => { if (event.matches) setShowRight(false); };
-    media.addEventListener("change", adjustPanels);
-    return () => media.removeEventListener("change", adjustPanels);
-  }, []);
-
+  const panels = usePanels();
+  const [leftWidth, setLeftWidth] = usePanelWidth("left", 280);
+  const [rightWidth, setRightWidth] = usePanelWidth("right", 290);
+  const [leftTab, setLeftTab] = useStoredChoice("uiux-tab-report", LEFT_TABS, "layers");
+  /** Without a report there is nothing to list or add, only files to open. */
+  const activeTab = document ? leftTab : "files";
+  const [creating, setCreating] = useState(false);
+  const canvasTab = useCanvasTab(panels.toggleAll);
   const revealReports = () => {
-    setShowLeft(true);
-    if (window.innerWidth <= 1100) setShowRight(false);
-  };
-  const revealCanvasOnNarrowScreen = () => {
-    if (window.innerWidth <= 1100) {
-      setShowLeft(false);
-      setShowRight(false);
-    }
+    if (document) setLeftTab("files");
+    panels.setLeft(true);
   };
   const resizeRef = useRef<{
     pointerId: number;
     target: Element;
     snapshot: ReportDocumentV1;
     next: ReportDocumentV1;
-    id: string;
-    handle: ResizeHandle;
+    ids: string[];
+    bandId: string;
+    handle: Handle;
     startX: number;
     startY: number;
-    box: ReportElement["box"];
+    /** The shared frame of the selection when the press started. */
+    frame: Box;
+    limits: { minWidth: number; minHeight: number };
+    targets: Box[];
   } | null>(null);
   const dragRef = useRef<{
     pointerId: number;
     target: Element;
     snapshot: ReportDocumentV1;
     next: ReportDocumentV1;
-    id: string;
     ids: string[];
-    boxes: Array<{ id: string; box: ReportElement["box"] }>;
     startX: number;
     startY: number;
-    box: ReportElement["box"];
+    dx: number;
+    dy: number;
+    bandId: string;
+    frame: Box;
+    targets: Box[];
   } | null>(null);
+  /** Pressing one of several selected objects may start a group drag. Only a plain click narrows the selection. */
+  const narrowOnRelease = useRef<string[] | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
 
   const dirty = (document ? JSON.stringify(document) !== savedJson : false) || codeEdited;
@@ -414,14 +400,15 @@ export default function ReportStudio({ token, language, onExit, context = "home"
       if (stored !== null) setSampleByReport(current => ({ ...current, [key]: current[key] ?? stored }));
     } catch { /* Session storage is optional. */ }
     setImportDataset("");
-    setSubreportPath("");
     setSampleError("");
     setWarnings(issues(result.warnings));
     selectIds([]);
     setSelectedBand(result.document.bands[0]?.id ?? null);
     setExpandedBands(result.document.bands[0] ? new Set([result.document.bands[0].id]) : new Set());
     setTab("design");
-    revealCanvasOnNarrowScreen();
+    setCreating(false);
+    setLeftTab((current) => current === "files" ? "layers" : current);
+    panels.revealCanvas();
   };
 
   const selectFolder = async (selection: { path: string } | { useDefault: true }) => {
@@ -462,8 +449,8 @@ export default function ReportStudio({ token, language, onExit, context = "home"
       reportFolderAvailable = false;
       setFolderError(tr("reportFolderPickerUnavailable"));
     } finally {
-      setPickingFolder(false);
-      setBusy(false);
+      // A field that is still disabled cannot take the focus below.
+      flushSync(() => { setPickingFolder(false); setBusy(false); });
       const focusTarget = reportFolderAvailable && focusReportList ? reportSearchInput : folderInput;
       requestAnimationFrame(() => {
         const focused = window.document.activeElement;
@@ -549,7 +536,6 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   };
 
   const createReport = () => guardUnsaved(() => void performCreate());
-  const openReport = (target: string) => guardUnsaved(() => void performOpen(target));
 
   const save = async (): Promise<boolean> => {
     if (!document) return false;
@@ -655,7 +641,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
       setPreviewHtml(result.html);
       setWarnings(issues(result.warnings));
       setTab("preview");
-      revealCanvasOnNarrowScreen();
+      panels.revealCanvas();
     } catch (error) {
       setErrors([(error as Error).message]);
     }
@@ -672,6 +658,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
 
   const commit = (next: ReportDocumentV1, fromCode = false) => {
     if (!document) return;
+    if (!fromCode) next = followTexts(document, next);
     if (!fromCode) {
       const locked = document.bands.flatMap(band => band.elements).filter(element => element.props.contentLocked === true);
       if (locked.length) {
@@ -698,7 +685,6 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   const selectIds = (ids: string[]) => {
     setSelectedIds(ids);
     setSelectedId(ids.length ? ids[ids.length - 1]! : null);
-    setMoveDestination("");
   };
 
   const selectedElements = useMemo(
@@ -708,6 +694,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
         : [],
     [document, selectedIds],
   );
+  const [colorTarget, setColorTarget] = useColorTarget(useMemo(() => colorTargets(selectedElements), [selectedElements]));
   const selectionSpansBands = !!document && document.bands.filter((band) =>
     band.elements.some((element) => selectedIds.includes(element.id)),
   ).length > 1;
@@ -723,18 +710,18 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     selectedIds.includes(element.id) || !!element.groupId && groupIds.has(element.groupId)) ?? [];
   const moveElementIds = new Set(moveElements.map(element => element.id));
   const hasLayoutLock = moveElements.some(element => element.props.layoutLocked === true);
+  const movable = useMemo(() => document ? movableIds(document, selectedIds) : [], [document, selectedIds]);
+  const fixedCount = selectedElements.length - movable.length;
+  const nothingMoves = selectedElements.length > 0 && movable.length === 0;
   const hasDeleteLock = selectedElements.some(element => element.props.deleteLocked === true);
-  const moveTop = moveElements.reduce((top, element) => Math.min(top, element.box.y), Infinity);
   const moveBottom = moveElements.reduce((bottom, element) => Math.max(bottom, element.box.y + element.box.height), 0);
-  const movingTables = moveElements.filter(element => element.type === "table").length;
   const moveTargets = document?.bands.filter(band =>
-    moveElements.length > 0 && !hasLayoutLock && moveBottom - moveTop <= band.height &&
-    band.elements.filter(element => element.type === "table" && !moveElementIds.has(element.id)).length + movingTables <= 1 &&
+    moveElements.length > 0 && !hasLayoutLock && canReceive(document, band, moveElements) &&
     moveElements.some(element => !band.elements.includes(element))
   ) ?? [];
 
-  const moveToSection = () => {
-    const target = moveTargets.find(band => band.id === moveDestination);
+  const moveToSection = (bandId: string) => {
+    const target = moveTargets.find(band => band.id === bandId);
     if (!document || !target) return;
     const offset = Math.min(0, target.height - moveBottom);
     const moved = moveElements.map(element => ({ ...element, box: { ...element.box, y: element.box.y + offset } }));
@@ -746,79 +733,35 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     selectIds(moved.map(element => element.id));
   };
 
-  const sectionMove = moveTargets.length > 0 && (
-    <div className="rs-section-move">
-      <label className="rs-field">
-        <span>{tr("moveToSection")}</span>
-        <select value={moveDestination} onChange={event => setMoveDestination(event.target.value)}>
-          <option value="">{tr("selectSection")}</option>
-          {moveTargets.map(band => <option key={band.id} value={band.id}>{band.label ?? band.kind} · {band.id}</option>)}
-        </select>
-      </label>
-      <button type="button" className="rs-ghost" disabled={!moveDestination} onClick={moveToSection}>{tr("moveObjects")}</button>
-    </div>
-  );
+  const arrange = (action: ArrangeAction) => {
+    if (!document) return;
+    // One object has nothing else in the selection to line up with.
+    const next = arrangeObjects(document, selectedIds, action, selectedElements.length < 2 && alignTo === "selection" ? "section" : alignTo);
+    if (next !== document) commit(next);
+  };
 
-  const alignSelection = (mode: "left" | "right" | "centerH" | "top" | "bottom" | "middleV") => {
-    if (!document || selectedElements.length < 2 || selectionSpansBands || hasLayoutLock) return;
-    const boxes = selectedElements.map((element) => element.box);
-    const minX = Math.min(...boxes.map((box) => box.x));
-    const maxRight = Math.max(...boxes.map((box) => box.x + box.width));
-    const minY = Math.min(...boxes.map((box) => box.y));
-    const maxBottom = Math.max(...boxes.map((box) => box.y + box.height));
-    const centerX = boxes.reduce((sum, box) => sum + box.x + box.width / 2, 0) / boxes.length;
-    const centerY = boxes.reduce((sum, box) => sum + box.y + box.height / 2, 0) / boxes.length;
+  /** Changes every selected object in one undo step. An `undefined` value removes the property. */
+  const patchSelection = (change: (element: ReportElement) => Partial<ReportElement>) => {
+    if (!document || !selectedIds.length) return;
     commit({
       ...document,
       bands: document.bands.map((band) => ({
         ...band,
-        elements: band.elements.map((element) => {
-          if (!selectedIds.includes(element.id)) return element;
-          const box = { ...element.box };
-          if (mode === "left") box.x = minX;
-          if (mode === "right") box.x = Math.max(0, maxRight - box.width);
-          if (mode === "centerH") box.x = Math.max(0, centerX - box.width / 2);
-          if (mode === "top") box.y = minY;
-          if (mode === "bottom") box.y = Math.max(0, maxBottom - box.height);
-          if (mode === "middleV") box.y = Math.max(0, centerY - box.height / 2);
-          return { ...element, box };
-        }),
+        elements: band.elements.map((element) =>
+          selectedIds.includes(element.id) ? { ...element, ...change(element) } : element,
+        ),
       })),
     });
   };
 
-  const applyPreset = (preset: string) => {
-    if (!selected) return;
-    const presetProps = STYLE_PRESETS[preset];
-    if (!presetProps) return;
-    const next = { ...selected.props };
-    for (const [key, value] of Object.entries(presetProps)) {
-      if (value === undefined) delete next[key];
-      else next[key] = value;
+  const patchSelectionProps = (patch: Record<string, unknown>) => patchSelection((element) => {
+    const props = { ...element.props };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) delete props[key];
+      else props[key] = value;
     }
-    patchElement({ props: next });
-  };
-
-  const applyPresetToSelection = (preset: string) => {
-    if (!document || selectedIds.length < 2) return;
-    const presetProps = STYLE_PRESETS[preset];
-    if (!presetProps) return;
-    commit({
-      ...document,
-      bands: document.bands.map((band) => ({
-        ...band,
-        elements: band.elements.map((element) => {
-          if (!selectedIds.includes(element.id)) return element;
-          const next = { ...element.props };
-          for (const [key, value] of Object.entries(presetProps)) {
-            if (value === undefined) delete next[key];
-            else next[key] = value;
-          }
-          return { ...element, props: next };
-        }),
-      })),
-    });
-  };
+    return { props };
+  });
 
   const moveBand = (bandId: string, direction: -1 | 1) => {
     if (!document) return;
@@ -846,16 +789,10 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     commit({ ...document, bands });
   };
 
-  const moveLayerToEdge = (bandId: string, elementId: string, front: boolean) => {
+  const orderSelection = (front: boolean, ids = selectedIds) => {
     if (!document) return;
-    const band = document.bands.find((item) => item.id === bandId);
-    if (!band) return;
-    const index = band.elements.findIndex((item) => item.id === elementId);
-    if (index < 0 || index === (front ? band.elements.length - 1 : 0)) return;
-    const elements = [...band.elements];
-    const [item] = elements.splice(index, 1);
-    if (front) elements.push(item!); else elements.unshift(item!);
-    commit({ ...document, bands: document.bands.map((entry) => entry.id === bandId ? { ...entry, elements } : entry) });
+    const next = orderObjects(document, ids, front);
+    if (next !== document) commit(next);
   };
 
   const groupSelection = () => {
@@ -931,19 +868,14 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     });
   };
 
-  const patchElementProps = (patch: Record<string, unknown>) => {
-    if (!selected) return;
-    patchElement({ props: { ...selected.props, ...patch } });
-  };
-
   const patchElementBox = (patch: Partial<ReportElement["box"]>) => {
-    if (!selected || selected.props.layoutLocked === true) return;
+    if (!selected || !movable.includes(selected.id)) return;
     patchElement({ box: { ...selected.box, ...patch } });
   };
 
   const addElement = (
     type: PaletteType,
-    position?: { x: number; y: number; bandId: string },
+    position?: { x: number; y: number; bandId: string; size?: { width: number; height: number } | null },
   ) => {
     if (!document) return;
     const bandId = position?.bandId ?? selectedBand ?? document.bands[0]?.id;
@@ -1021,6 +953,17 @@ export default function ReportStudio({ token, language, onExit, context = "home"
         }),
       ];
     }
+    if (type === "image" || type === "rect" || type === "barcode") created = created.map((element) => ({ ...element, props: { ...element.props, ...defaultWrap() } }));
+    if (position?.size && created.length === 1) {
+      const { width, height } = position.size;
+      const smallest = type === "line" ? 0.4 : MIN_ELEMENT_MM;
+      created = [{ ...created[0]!, box: { x, y, width: Math.max(MIN_ELEMENT_MM, Math.min(width, contentWidth(document))), height: type === "line" ? 0.4 : Math.max(smallest, Math.min(height, band.height)) } }];
+    }
+    if (position) {
+      const right = Math.max(...created.map(({ box }) => box.x + box.width)), bottom = Math.max(...created.map(({ box }) => box.y + box.height));
+      const dx = Math.max(-x, Math.min(0, contentWidth(document) - right)), dy = Math.max(-y, Math.min(0, band.height - bottom));
+      created = created.map((element) => ({ ...element, box: { ...element.box, x: element.box.x + dx, y: element.box.y + dy } }));
+    }
     commit({
       ...document,
       bands: document.bands.map((item) =>
@@ -1029,6 +972,36 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     });
     selectIds([created[0]!.id]);
     setSelectedBand(band.id);
+    return created[0]!.id;
+  };
+
+  const drawObject = ({ band, x, y, size }: Drawn) => {
+    const type = tool === "select" || tool === "hand" ? null : tool;
+    setTool("select");
+    canvasRef.current?.focus({ preventScroll: true });
+    if (!type) return;
+    const grid = (value: number) => snapToGrid ? Math.round(value) : Math.round(value * 10) / 10;
+    const id = addElement(type, { x: grid(x), y: grid(y), bandId: band, size: size && { width: grid(size.width), height: grid(size.height) } });
+    if (type === "text" && id) setEditingId(id);
+  };
+  const applyColor = (color: string) => { if (colorTarget && !colorTarget.disabled) patchSelectionProps(colorPatch(selectedElements, colorTarget.id, color)); };
+  const applyPreset = (preset: string) => { if (STYLE_PRESETS[preset]) patchSelectionProps(STYLE_PRESETS[preset]); };
+  const saveStyle = (name: string) => {
+    if (!document || !selected) return;
+    patchDocument({ styleTokens: withStyles(document, [...savedStyles(document).filter((style) => style.name !== name), { name, props: styleOf(selected) }]) });
+  };
+  const changePieces = (next: Piece[]) => {
+    if (!keepPieces(next)) { setMessage(tr("piecesFull")); keepPieces(pieces); return; }
+    setPieces(next);
+  };
+  const insertPiece = ({ objects }: Piece) => {
+    if (!document) return;
+    const result = pasteObjects(document, objects, Date.now().toString(36), document.bands.find((band) => band.id === selectedBand)?.id, 0);
+    if (result.refused) { setMessage(tr("sectionTooSmall")); return; }
+    commit(result.document);
+    setOpenGroup(null);
+    selectIds(result.ids);
+    setMessage("");
   };
 
   const removeElement = () => {
@@ -1048,51 +1021,65 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   };
 
   const duplicateSelected = () => {
-    if (!document || !selected || !selectedBand) return;
-    const copy: ReportElement = {
-      ...selected,
-      id: `${selected.id}-copy-${Date.now().toString(36)}`,
-      box: { ...selected.box, x: selected.box.x + 4, y: selected.box.y + 4 },
-      props: { ...selected.props },
-    };
-    commit({
-      ...document,
-      bands: document.bands.map((band) =>
-        band.id === selectedBand ? { ...band, elements: [...band.elements, copy] } : band,
-      ),
-    });
-    selectIds([copy.id]);
+    if (!document || !selectedElements.length) return;
+    const copies = copyObjects(document, selectedIds, Date.now().toString(36));
+    setMessage(copies.refused ? tr("sectionTooSmall") : "");
+    if (copies.refused) return;
+    commit(copies.document);
+    selectIds(copies.ids);
   };
 
-  const withBox = (doc: ReportDocumentV1, id: string, box: ReportElement["box"]): ReportDocumentV1 => ({
-    ...doc,
-    bands: doc.bands.map((band) => ({
-      ...band,
-      elements: band.elements.map((element) =>
-        element.id === id ? { ...element, box } : element,
-      ),
-    })),
-  });
+  const copySelected = (clipboard?: DataTransfer | null) => {
+    if (!document || !selectedIds.length) return false;
+    holdObjects("report", copiedObjects(document, selectedIds), clipboard);
+    return true;
+  };
+  const pasteSelected = (clipboard?: DataTransfer | null) => {
+    const copied = heldObjects<CopiedObject[]>("report", clipboard);
+    if (!document || !copied) return false;
+    // Repeated pastes step away from each other instead of piling up.
+    pasted.current = { value: copied, count: pasted.current.value === copied ? pasted.current.count + 1 : 1 };
+    const band = document.bands.find((item) => item.id === selectedBand);
+    const result = pasteObjects(document, copied, Date.now().toString(36), band?.id, COPY_OFFSET_MM * pasted.current.count);
+    if (result.refused) { setMessage(tr("sectionTooSmall")); return true; }
+    commit(result.document);
+    setOpenGroup(null);
+    selectIds(result.ids);
+    setMessage("");
+    return true;
+  };
+  /** First everything in the current section, then everything on the page. */
+  const selectAll = () => {
+    if (!document) return;
+    const owner = document.bands.find((band) => band.id === selectedBand && band.elements.length);
+    const inside = owner?.elements.map((element) => element.id) ?? [];
+    const complete = inside.length > 0 && inside.every((id) => selectedIds.includes(id));
+    setOpenGroup(null);
+    selectIds(owner && !complete ? inside : document.bands.flatMap((band) => band.elements.map((element) => element.id)));
+  };
+  const setLocked = (locked: boolean) => patchSelectionProps({ layoutLocked: locked || undefined });
 
   const beginDrag = (element: ReportElement, event: React.PointerEvent) => {
-    if (!document || editingId || !event.isPrimary || event.button !== 0 || element.props.layoutLocked === true) return;
+    if (!document || editingId || !event.isPrimary || event.button !== 0) return;
     event.stopPropagation();
     const additive = event.shiftKey || event.metaKey || event.ctrlKey;
-    const grouped = element.groupId
+    const grouped = element.groupId && element.groupId !== openGroup
       ? document.bands
           .flatMap((band) => band.elements)
           .filter((candidate) => candidate.groupId === element.groupId)
           .map((candidate) => candidate.id)
       : [element.id];
-    const ids = additive
+    const chosen = additive
       ? selectedIds.includes(element.id)
         ? selectedIds
-        : [...selectedIds, element.id]
+        : [...selectedIds, ...grouped]
       : selectedIds.includes(element.id)
         ? selectedIds
         : grouped;
-    const elements = document.bands.flatMap(band => band.elements);
-    if (elements.some(candidate => ids.includes(candidate.id) && candidate.props.layoutLocked === true)) return;
+    const ids = movableIds(document, chosen);
+    // A press on a locked object selects it, but does not pull the others along.
+    if (!ids.includes(element.id)) return;
+    const bandId = document.bands.find((band) => band.elements.includes(element))!.id;
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
     dragRef.current = {
@@ -1100,44 +1087,38 @@ export default function ReportStudio({ token, language, onExit, context = "home"
       target,
       snapshot: document,
       next: document,
-      id: element.id,
       ids,
       startX: event.clientX,
       startY: event.clientY,
-      box: { ...element.box },
-      boxes: ids.map((id) => {
-        const found = elements.find(candidate => candidate.id === id);
-        return { id, box: found ? { ...found.box } : { ...element.box } };
-      }),
+      dx: 0,
+      dy: 0,
+      bandId,
+      frame: unionBox(boxesFrom(document, ids, bandId)),
+      targets: snapTargets(document, ids, bandId),
     };
   };
 
-  const beginResize = (element: ReportElement, handle: ResizeHandle, event: React.PointerEvent) => {
-    if (!document || editingId || !event.isPrimary || event.button !== 0 || element.props.layoutLocked === true) return;
+  const beginResize = (bandId: string, handle: Handle, event: React.PointerEvent) => {
+    if (!document || editingId || !event.isPrimary || event.button !== 0 || !movable.length) return;
     event.stopPropagation();
     event.preventDefault();
-    selectIds([element.id]);
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
+    const boxes = boxesFrom(document, movable, bandId), frame = unionBox(boxes);
     resizeRef.current = {
       pointerId: event.pointerId,
       target,
       snapshot: document,
       next: document,
-      id: element.id,
+      ids: movable,
+      bandId,
       handle,
       startX: event.clientX,
       startY: event.clientY,
-      box: { ...element.box },
+      frame,
+      limits: smallestFrame(boxes, frame, MIN_ELEMENT_MM),
+      targets: snapTargets(document, movable, bandId),
     };
-  };
-
-  const setOptionalProp = (key: string, value: string) => {
-    if (!selected) return;
-    const props = { ...selected.props };
-    if (value) props[key] = value;
-    else delete props[key];
-    patchElement({ props });
   };
 
   const importImage = (file: File | undefined, preserveAlt = false) => {
@@ -1280,6 +1261,15 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   };
 
   const onCanvasKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    // The text editor on the page handles its own keys.
+    if (isTyping(event.target)) return;
+    if (event.key === "Escape" && !dragRef.current && !resizeRef.current && !marquee) {
+      const group = openGroup;
+      setOpenGroup(null);
+      // One level at a time: from an object to its group, then to nothing.
+      selectIds(group ? document?.bands.flatMap((band) => band.elements).filter((element) => element.groupId === group).map((element) => element.id) ?? [] : []);
+      return;
+    }
     if (!selected) return;
     const step = event.shiftKey ? 5 : 1;
     if (event.key === "Delete" || event.key === "Backspace") {
@@ -1294,7 +1284,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
       ArrowDown: [0, step],
     };
     const move = moves[event.key];
-    if (!move || hasLayoutLock) return;
+    if (!move || nothingMoves) return;
     event.preventDefault();
     if (event.altKey) {
       const delta: Record<string, Partial<ReportElement["box"]>> = {
@@ -1307,31 +1297,8 @@ export default function ReportStudio({ token, language, onExit, context = "home"
       if (patch) patchElementBox(patch);
       return;
     }
-    if (selectedIds.length > 1) {
-      commit({
-        ...document!,
-        bands: document!.bands.map((band) => ({
-          ...band,
-          elements: band.elements.map((element) =>
-            selectedIds.includes(element.id)
-              ? {
-                  ...element,
-                  box: {
-                    ...element.box,
-                    x: Math.max(0, element.box.x + move[0]),
-                    y: Math.max(0, element.box.y + move[1]),
-                  },
-                }
-              : element,
-          ),
-        })),
-      });
-      return;
-    }
-    patchElementBox({
-      x: Math.max(0, selected.box.x + move[0]),
-      y: Math.max(0, selected.box.y + move[1]),
-    });
+    const next = offsetObjects(document!, movable, move[0], move[1]);
+    if (next !== document) commit(next);
   };
 
   useEffect(() => {
@@ -1345,7 +1312,8 @@ export default function ReportStudio({ token, language, onExit, context = "home"
       let count = 0;
       node.querySelectorAll(".rs-el").forEach((element) => {
         const box = element as HTMLElement;
-        if (box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1) {
+        // Lines around an object never get wider than their room, so only their height counts.
+        if (box.scrollHeight > box.clientHeight + 1 || !box.querySelector(".rs-line") && box.scrollWidth > box.clientWidth + 1) {
           count += 1;
         }
       });
@@ -1354,66 +1322,110 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     return () => cancelAnimationFrame(frame);
   }, [document, tab, zoom]);
 
+  // A newly opened report shows its full width until its zoom is changed. Zoom keeps the toolbar's 10% steps and never enlarges.
+  const openedKey = document ? JSON.stringify([openedRoot, file]) : "";
+  useLayoutEffect(() => {
+    const remembered = openedKey ? rememberedZoom(openedKey) : undefined;
+    if (typeof remembered === "number") { setZoom(remembered); return; }
+    const canvas = canvasRef.current;
+    if (!openedKey || !document || !canvas) return;
+    const style = getComputedStyle(canvas);
+    const available = canvas.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    if (available > 0) setZoom(Math.min(1, Math.max(0.5, Math.floor((available / (document.page.width * MM_TO_PX)) * 10 + 1e-6) / 10)));
+  }, [openedKey]);
+  const changeZoom = (value: number) => {
+    const next = Math.max(0.5, Math.min(1.6, Math.round(value * 10) / 10));
+    setZoom(next);
+    if (openedKey) rememberZoom(openedKey, next);
+  };
+
+  /** The largest 10% step that shows the whole page. */
+  const fitPage = () => {
+    const canvas = canvasRef.current;
+    if (!canvas || !scrollArea || !document) return;
+    const style = getComputedStyle(canvas);
+    const width = scrollArea.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const height = scrollArea.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    changeZoom(Math.floor(Math.min(width / (document.page.width * MM_TO_PX), height / (document.page.height * MM_TO_PX)) * 10 + 1e-6) / 10);
+  };
+  useCanvasView(scrollArea, ".rs-page", (direction) => changeZoom(zoom + direction / 10), tool === "hand");
+  useDrawing(scrollArea, tool !== "select" && tool !== "hand", {
+    page: () => canvasRef.current, bandSelector: ".rs-band", bandKey: "bandId", scale: MM_TO_PX * zoom, show: setMarquee, done: drawObject,
+  });
+
   useEffect(() => {
+    const finishGesture = () => { setGuides(null); setDropTarget(null); };
+    const sectionAt = (event: PointerEvent) => {
+      const sections = [...(canvasRef.current?.querySelectorAll<HTMLElement>(".rs-band") ?? [])].map((node) => ({ id: node.dataset.bandId!, rect: node.getBoundingClientRect() }));
+      return { sections, over: sections.find(({ rect }) => event.clientY >= rect.top && event.clientY < rect.bottom && event.clientX >= rect.left && event.clientX <= rect.right) };
+    };
     const move = (event: PointerEvent) => {
       const drag = dragRef.current;
       if (!drag || drag.pointerId !== event.pointerId) return;
       const factor = MM_TO_PX * zoom;
-      const dx = (event.clientX - drag.startX) / factor;
-      const dy = (event.clientY - drag.startY) / factor;
-      if (Math.abs(dx) < 0.2 && Math.abs(dy) < 0.2 && drag.next === drag.snapshot) return;
-      const snap = (value: number) =>
-        event.altKey || !snapToGrid ? Math.round(value * 10) / 10 : Math.round(value);
-      const deltaX = snap(dx);
-      const deltaY = snap(dy);
-      let next = drag.snapshot;
-      for (const entry of drag.boxes) {
-        const x = Math.min(
-          Math.max(0, entry.box.x + deltaX),
-          Math.max(0, next.page.width - entry.box.width),
-        );
-        const y = Math.max(0, entry.box.y + deltaY);
-        if (x !== entry.box.x || y !== entry.box.y) next = withBox(next, entry.id, { ...entry.box, x, y });
-      }
-      drag.next = next;
-      setDocument(next);
+      if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < DRAG_START_PX && drag.next === drag.snapshot) return;
+      const { dx, dy } = lockAxis((event.clientX - drag.startX) / factor, (event.clientY - drag.startY) / factor, event.shiftKey);
+      const free = event.altKey || !snapToGrid;
+      const axes: Array<"x" | "y"> = !event.shiftKey ? ["x", "y"] : dy ? ["y"] : ["x"];
+      const line = free ? { dx, dy, snapped: [] } : snapMove(drag.frame, dx, dy, drag.targets, SNAP_PX / factor, axes);
+      const snap = (value: number) => free ? Math.round(value * 10) / 10 : Math.round(value);
+      drag.dx = line.snapped.includes("x") ? Math.round(line.dx * 1000) / 1000 : snap(dx);
+      drag.dy = line.snapped.includes("y") ? Math.round(line.dy * 1000) / 1000 : snap(dy);
+      // The objects may leave their section while dragging; the drop decides which one owns them.
+      drag.next = followTexts(drag.snapshot, offsetObjects(drag.snapshot, drag.ids, drag.dx, drag.dy, true));
+      setDocument(drag.next);
+      setGuides({ bandId: drag.bandId, list: guidesFor(unionBox(boxesFrom(drag.next, drag.ids, drag.bandId)), drag.targets, line.snapped) });
+      const { over } = sectionAt(event);
+      const owners = drag.snapshot.bands.filter((band) => band.elements.some((element) => drag.ids.includes(element.id)));
+      const target = drag.snapshot.bands.find((band) => band.id === over?.id);
+      setDropTarget(target && owners.length === 1 && owners[0] !== target ? {
+        bandId: target.id, x: event.clientX, y: event.clientY,
+        refused: !canReceive(drag.snapshot, target, owners[0]!.elements.filter((element) => drag.ids.includes(element.id))),
+      } : null);
     };
     const resize = (event: PointerEvent) => {
       const state = resizeRef.current;
       if (!state || state.pointerId !== event.pointerId) return;
       const factor = MM_TO_PX * zoom;
-      const dx = (event.clientX - state.startX) / factor;
-      const dy = (event.clientY - state.startY) / factor;
-      const snap = (value: number) =>
-        event.altKey || !snapToGrid ? Math.round(value * 10) / 10 : Math.round(value);
-      const { box, handle } = state;
-      let { x, y, width, height } = box;
-      if (handle.includes("e")) width = Math.max(MIN_ELEMENT_MM, snap(box.width + dx));
-      if (handle.includes("s")) height = Math.max(MIN_ELEMENT_MM, snap(box.height + dy));
-      if (handle.includes("w")) {
-        x = Math.max(0, Math.min(snap(box.x + dx), box.x + box.width - MIN_ELEMENT_MM));
-        width = box.x + box.width - x;
-      }
-      if (handle.includes("n")) {
-        y = Math.max(0, Math.min(snap(box.y + dy), box.y + box.height - MIN_ELEMENT_MM));
-        height = box.y + box.height - y;
-      }
-      if (x + width > state.snapshot.page.width) {
-        width = Math.max(MIN_ELEMENT_MM, state.snapshot.page.width - x);
-      }
-      state.next = x === box.x && y === box.y && width === box.width && height === box.height
-        ? state.snapshot : withBox(state.snapshot, state.id, { x, y, width, height });
+      if (Math.hypot(event.clientX - state.startX, event.clientY - state.startY) < 2 && state.next === state.snapshot) return;
+      const { frame, handle } = state;
+      const free = event.altKey || !snapToGrid;
+      const dx = (event.clientX - state.startX) / factor, dy = (event.clientY - state.startY) / factor;
+      const line = free ? { dx, dy, snapped: [] } : snapResize(frame, handle, dx, dy, state.targets, SNAP_PX / factor);
+      const snap = (value: number) => free ? Math.round(value * 10) / 10 : Math.round(value);
+      const resized = resizeFrame(frame, handle, line.snapped.includes("x") ? line.dx : snap(dx), line.snapped.includes("y") ? line.dy : snap(dy),
+        { ...state.limits, left: 0, top: 0, right: contentWidth(state.snapshot) });
+      state.next = resizeObjects(state.snapshot, state.ids, frame, resized);
+      setGuides({ bandId: state.bandId, list: guidesFor(resized, state.targets, line.snapped) });
       setDocument(state.next);
     };
     const up = (event: PointerEvent) => {
+      finishGesture();
       const drag = dragRef.current;
       if (drag?.pointerId === event.pointerId) {
         dragRef.current = null;
         if (drag.next !== drag.snapshot) {
-          setPast((entries) => [...entries.slice(-49), drag.snapshot]);
-          setFuture([]);
+          narrowOnRelease.current = null;
+          const { sections, over } = sectionAt(event);
+          const owner = drag.snapshot.bands.find((band) => band.elements.some((element) => drag.ids.includes(element.id)));
+          const from = sections.find(({ id }) => id === owner?.id);
+          const dropped = dropObjects(drag.snapshot, drag.ids, drag.dx, drag.dy,
+            over && from ? { bandId: over.id, offsetY: Math.round((from.rect.top - over.rect.top) / (MM_TO_PX * zoom) * 10) / 10 } : undefined);
+          dropped.document = followTexts(drag.snapshot, dropped.document);
+          setDocument(dropped.document);
+          setMessage(dropped.refused ? tr("sectionTooSmall") : "");
+          if (dropped.bandId) {
+            setSelectedBand(dropped.bandId);
+            setExpandedBands(new Set([dropped.bandId]));
+          }
+          if (dropped.document !== drag.snapshot) {
+            setPast((entries) => [...entries.slice(-49), drag.snapshot]);
+            setFuture([]);
+          }
         }
       }
+      if (narrowOnRelease.current) selectIds(narrowOnRelease.current);
+      narrowOnRelease.current = null;
       const state = resizeRef.current;
       if (state?.pointerId === event.pointerId) {
         resizeRef.current = null;
@@ -1425,6 +1437,8 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     };
     const cancel = (event: KeyboardEvent | PointerEvent) => {
       if ("key" in event && event.key !== "Escape") return;
+      narrowOnRelease.current = null;
+      finishGesture();
       const drag = dragRef.current;
       if (drag && (!("pointerId" in event) || drag.pointerId === event.pointerId)) {
         dragRef.current = null;
@@ -1452,42 +1466,82 @@ export default function ReportStudio({ token, language, onExit, context = "home"
       window.removeEventListener("lostpointercapture", cancel);
       window.removeEventListener("keydown", cancel);
     };
-  }, [zoom, snapToGrid]);
+  }, [zoom, snapToGrid, language]);
 
   useEffect(() => {
+    if (mode !== "native") return;
+    const blocked = (event: Event) => isTyping(event.target) || tab !== "design" || !document || !!window.document.querySelector("dialog[open]");
     const handler = (event: KeyboardEvent) => {
-      const meta = event.metaKey || event.ctrlKey;
-      if (!meta) return;
-      const key = event.key.toLowerCase();
-      if (key === "z") {
-        event.preventDefault();
-        if (event.shiftKey) redo();
-        else undo();
-        return;
-      }
-      if (key === "y") {
-        event.preventDefault();
-        redo();
-        return;
-      }
-      if (key === "s") {
-        event.preventDefault();
-        if (dirty) void save();
-        return;
-      }
-      if (key === "d") {
-        event.preventDefault();
-        duplicateSelected();
-        return;
-      }
-      if (key === "e") {
-        event.preventDefault();
-        if (selected && selected.props.contentLocked !== true) setEditingId(selected.id);
-      }
+      const action = canvasAction(event);
+      // A text field keeps its own undo and editing shortcuts; Save works everywhere.
+      if (!action || action !== "save" && isTextEntry(event.target)) return;
+      if (action === "save") { event.preventDefault(); if (dirty) void save(); return; }
+      if (action === "undo" || action === "redo") { event.preventDefault(); if (action === "undo") undo(); else redo(); return; }
+      if (blocked(event) || dragRef.current || resizeRef.current) return;
+      event.preventDefault();
+      if (action === "selectAll") selectAll();
+      else if (action === "duplicate") duplicateSelected();
+      else if (action === "group") groupSelection();
+      else if (action === "ungroup") ungroupSelection();
+      else if (action === "front" || action === "back") orderSelection(action === "front");
+      else if (action === "fit") fitPage();
+      else if (action === "actual") changeZoom(1);
+      else if (selected?.type === "text" && selected.props.contentLocked !== true) setEditingId(selected.id);
     };
+    const copy = (event: ClipboardEvent) => {
+      // Text that is selected elsewhere in the window is what the user wants to copy.
+      if (blocked(event) || window.getSelection()?.toString()) return;
+      if (copySelected(event.clipboardData)) event.preventDefault();
+    };
+    const paste = (event: ClipboardEvent) => {
+      if (event.defaultPrevented || blocked(event)) return;
+      if (pasteSelected(event.clipboardData)) event.preventDefault();
+    };
+    window.addEventListener("copy", copy);
+    window.addEventListener("paste", paste);
     window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
+    return () => {
+      window.removeEventListener("keydown", handler);
+      window.removeEventListener("copy", copy);
+      window.removeEventListener("paste", paste);
+    };
   });
+
+  const objectMenu = (ids: string[]): MenuEntry[] => {
+    const chosen = document?.bands.flatMap((band) => band.elements).filter((element) => ids.includes(element.id)) ?? [];
+    const only = chosen.length === 1 ? chosen[0] : undefined;
+    const locked = chosen.length > 0 && chosen.every((element) => element.props.layoutLocked === true);
+    const paste: MenuEntry = { label: tr("menuPaste"), keys: "Ctrl+V", disabled: !heldObjects("report"), run: () => { pasteSelected(); } };
+    const all: MenuEntry = { label: tr("menuSelectAll"), keys: "Ctrl+A", run: selectAll };
+    if (!chosen.length) return [paste, all, "-", { label: tr("menuFitPage"), keys: "Shift+1", run: fitPage }, { label: "100%", keys: "Shift+0", run: () => changeZoom(1) }];
+    return [
+      ...(only?.type === "text" ? [{ label: tr("menuEditText"), keys: "Ctrl+E", disabled: only.props.contentLocked === true, reason: tr("contentLocked"), run: () => setEditingId(only.id) }, "-" as const] : []),
+      { label: tr("menuCopy"), keys: "Ctrl+C", run: () => { copySelected(); } },
+      paste,
+      { label: tr("menuDuplicate"), keys: "Ctrl+D", run: duplicateSelected },
+      "-",
+      { label: tr("bringFront"), keys: "Ctrl+]", run: () => orderSelection(true) },
+      { label: tr("sendBack"), keys: "Ctrl+[", run: () => orderSelection(false) },
+      ...(chosen.length > 1 || only?.groupId ? ["-" as const,
+        { label: tr("group"), keys: "Ctrl+G", disabled: chosen.length < 2 || selectionIsGroup, run: groupSelection },
+        { label: tr("ungroup"), keys: "Ctrl+Shift+G", disabled: !chosen.some((element) => element.groupId), run: ungroupSelection }] : []),
+      "-",
+      { label: tr(locked ? "menuUnlock" : "menuLock"), run: () => setLocked(!locked) },
+      { label: tr("menuDelete"), keys: "Delete", danger: true, disabled: hasDeleteLock, reason: tr("deletionLocked"), run: removeElement },
+    ];
+  };
+  /** Opens the menu after the click has selected its object, so every entry acts on what is shown as selected. */
+  const openMenu = (event: React.MouseEvent, id?: string, bandId?: string) => {
+    if (!document || editingId) return;
+    event.preventDefault();
+    if (isSelectionClick(event)) return;
+    const element = id ? document.bands.flatMap((band) => band.elements).find((item) => item.id === id) : undefined;
+    const ids = !element ? [] : selectedIds.includes(element.id) ? selectedIds
+      : element.groupId && element.groupId !== openGroup ? document.bands.flatMap((band) => band.elements).filter((item) => item.groupId === element.groupId).map((item) => item.id) : [element.id];
+    selectIds(ids);
+    if (bandId) setSelectedBand(bandId);
+    setMenuAt({ x: event.clientX, y: event.clientY, ids });
+  };
 
   if (mode === "yrf") {
     return (
@@ -1509,14 +1563,35 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     return <div className="rs rs-loading">{tr("loading")}</div>;
   }
 
+  const sampleFields = Object.entries(canvasData ?? {}).flatMap(([name, raw]) => {
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    return value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value).map((key) => `${name}.${key}`) : [];
+  });
+  const addNarrative = () => {
+    if (!document) return;
+    const suffix = Date.now().toString(36);
+    const bandId = `band-narrative-${suffix}`;
+    const elementId = `el-narrative-${suffix}`;
+    const targetIndex = document.bands.findIndex((band) => band.id === selectedBand);
+    const band: ReportBand = { id: bandId, kind: "detail", height: 30, elements: [{ id: elementId, type: "text", box: { x: 0, y: 0, width: Math.max(10, contentWidth(document)), height: 30 }, props: { text: language === "id" ? "Tulis narasi di sini." : "Write your narrative here.", fontSize: 9, flowText: true } }] };
+    const insertAt = targetIndex >= 0 ? targetIndex + 1 : document.bands.length;
+    commit({ ...document, bands: [...document.bands.slice(0, insertAt), band, ...document.bands.slice(insertAt)] });
+    setSelectedBand(bandId);
+    setExpandedBands((current) => new Set([...current, bandId]));
+    selectIds([elementId]);
+  };
   const page = document?.page;
+  /** One frame for the whole selection. Objects in several sections have no shared height to resize. */
+  const frameBand = document?.bands.filter((band) => band.elements.some((element) => movable.includes(element.id))) ?? [];
+  const frame = document && !editingId && frameBand.length === 1 ? { bandId: frameBand[0]!.id, box: unionBox(boxesFrom(document, movable, frameBand[0]!.id)) } : null;
   const scale = page ? MM_TO_PX * zoom : MM_TO_PX;
   const folderPathChanged = folder !== (state.root ?? "");
   const folderControlsBusy = busy || pickingFolder;
   const openStartFlow = async (choice: "open" | "create") => {
     setFlow(choice);
     setShowStart(false);
-    revealReports();
+    if (choice === "create") setCreating(true);
+    else revealReports();
     if (choice === "open") setPickingFolder(true);
     let activeFolder = state.root;
     const browseProject = choice === "open" && context === "project" && Boolean(state.context);
@@ -1530,8 +1605,97 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     requestAnimationFrame(() => folderPickerButton.current?.focus());
   };
 
+  const folderFields = <>
+            {state.context && state.context !== state.root && (
+              <p className="rs-hint">
+                {tr("projectContext")}: {state.context}
+              </p>
+            )}
+            <div className="rs-folder-actions">
+              <input
+                value={folder}
+                title={folder || undefined}
+                aria-label={tr("folder")}
+                ref={folderInput}
+                disabled={folderControlsBusy}
+                placeholder="/path/to/reports"
+                onChange={(event) => setFolder(event.target.value)}
+              />
+              <button className="rs-ghost" disabled={!folder.trim() || !folderPathChanged || folderControlsBusy} onClick={() => void useFolder()}>
+                {tr("useFolder")}
+              </button>
+              <button
+                className="rs-ghost"
+                ref={folderPickerButton}
+                disabled={folderControlsBusy}
+                onClick={() => void chooseFolder(flow === "open" && !document, state.root ?? state.context)}
+              >
+                {tr("openFolder")}
+              </button>
+              {browse?.suggestions.map((suggestion) => (
+                <button
+                  key={suggestion.path}
+                  className="rs-ghost"
+                  disabled={folderControlsBusy || !state.context}
+                  onClick={() => void selectFolder({ path: `${state.context}/${suggestion.path}` })}
+                >
+                  {tr("useSuggestion")}: {suggestion.path}
+                </button>
+              ))}
+            </div>
+            {pickingFolder && <p className="rs-hint" role="status">{tr("folderPickerWaiting")}</p>}
+            {folderError && <p className="rs-hint rs-error" role="alert">{folderError}</p>}
+  </>;
+
   return (
     <div className="rs">
+      {creating && (
+        <ReportDialog label={tr("newReportDialog")} className="rs-new-report" onCancel={() => { if (!busy) setCreating(false); }}>
+          <h3>{tr("newReportDialog")}</h3>
+          <h4 className="ui-subhead">{tr("reportFolder")}</h4>
+          {folderFields}
+          <h4 className="ui-subhead">{tr("templates")}</h4>
+          <p className="rs-hint">{tr("templateHint")}</p>
+              <div className="rs-templates">
+                {state.templates.map((template) => (
+                  <button
+                    key={template.id}
+                    className={`rs-template ${templateId === template.id ? "on" : ""}`}
+                    onClick={() => {
+                      setTemplateId(template.id);
+                      setStyleFamily(template.styleFamily);
+                      setFilename(`${template.id}.report.json`);
+                    }}
+                  >
+                    <strong>{template.name[language]}</strong>
+                    <span>{template.description[language]}</span>
+                  </button>
+                ))}
+              </div>
+              <label className="rs-field">
+                <span>{tr("styleFamily")}</span>
+                <select value={styleFamily} onChange={(event) => setStyleFamily(event.target.value)}>
+                  <option value="corporateNavy">Corporate Navy</option>
+                  <option value="neutralFinance">Neutral Finance</option>
+                  <option value="minimalMono">Minimal Monochrome</option>
+                </select>
+              </label>
+              <label className="rs-field">
+                <span>{tr("fileName")}</span>
+                <input value={filename} onChange={(event) => setFilename(event.target.value)} />
+              </label>
+              {errors.map((entry) => <p className="rs-hint rs-error" role="alert" key={entry}>{entry}</p>)}
+              <div className="rs-modal-actions">
+                <button className="rs-ghost" disabled={busy} onClick={() => setCreating(false)}>{tr("cancel")}</button>
+              <button className="rs-primary" disabled={!state.root || folderPathChanged || folderControlsBusy} onClick={() => void createReport()}>
+                {tr("create")}
+              </button>
+              <button className="rs-ghost" disabled={!state.root || folderPathChanged || folderControlsBusy} onClick={() => guardUnsaved(() => { setCreating(false); setMode("yrf"); })}>
+                {tr("createYrf")}
+              </button>
+              </div>
+        </ReportDialog>
+      )}
       {showStart && !document && (
         <ReportDialog label={tr("howToStart")} className="rs-start" onCancel={onExit}>
             <div className="rs-start-mark" aria-hidden="true">▤</div>
@@ -1583,22 +1747,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
         <button className="rs-ghost" onClick={() => guardUnsaved(onExit)}>
           ← {tr(context === "project" ? "backToProject" : "back")}
         </button>
-        <button
-          className="rs-exit"
-          aria-label={tr("exit")}
-          title={tr("exit")}
-          onClick={() => guardUnsaved(onExit)}
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
-            <path d="M6 3H3.5A1.5 1.5 0 0 0 2 4.5v7A1.5 1.5 0 0 0 3.5 13H6" />
-            <path d="M10 11l3-3-3-3M13 8H6" />
-          </svg>
-          {tr("exit")}
-        </button>
-        <div className="rs-brand">
-          <strong>{tr("workspace")}</strong>
-          <span>{tr("tagline")}</span>
-        </div>
+        <strong className="rs-brand">{tr("workspace")}</strong>
         <ReportHelp language={language} />
         {document && (
           <input
@@ -1609,11 +1758,13 @@ export default function ReportStudio({ token, language, onExit, context = "home"
           />
         )}
         <div className="rs-bar-actions">
+          <IconButton icon="panel-left" label={tr("toggleLeftPanel")} pressed={panels.left} onClick={() => panels.setLeft(!panels.left)} />
+          <IconButton icon="panel-right" label={tr("toggleRightPanel")} pressed={panels.right} onClick={() => panels.setRight(!panels.right)} />
           {document && <span className={`rs-dirty ${dirty ? "on" : ""}`}>{dirty ? tr("unsaved") : tr("saved")}</span>}
-          <button className="rs-ghost rs-icon" aria-label={tr("undo")} title={`${tr("undo")} (Cmd/Ctrl+Z)`} disabled={!past.length || busy} onClick={undo}>↶</button>
-          <button className="rs-ghost rs-icon" aria-label={tr("redo")} title={`${tr("redo")} (Cmd/Ctrl+Shift+Z)`} disabled={!future.length || busy} onClick={redo}>↷</button>
+          <IconButton icon="undo" label={tr("undo")} title={`${tr("undo")} (Cmd/Ctrl+Z)`} disabled={!past.length || busy} onClick={undo} />
+          <IconButton icon="redo" label={tr("redo")} title={`${tr("redo")} (Cmd/Ctrl+Shift+Z)`} disabled={!future.length || busy} onClick={redo} />
           <div className="rs-tabs">
-            <button className={tab === "design" ? "on" : ""} onClick={() => { setTab("design"); revealCanvasOnNarrowScreen(); }}>
+            <button className={tab === "design" ? "on" : ""} onClick={() => { setTab("design"); panels.revealCanvas(); }}>
               {tr("design")}
             </button>
             <button
@@ -1625,7 +1776,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                 setCodeErrors([]);
                 setCodeTarget(selectedId ? { id: selectedId } : null);
                 setTab("code");
-                revealCanvasOnNarrowScreen();
+                panels.revealCanvas();
               }}
             >
               {tr("code")}
@@ -1656,133 +1807,20 @@ export default function ReportStudio({ token, language, onExit, context = "home"
         </div>
       </header>
 
-      <div className="rs-panel-controls">
-        <button
-          type="button"
-          className="rs-ghost rs-edge-toggle"
-          aria-label={tr("toggleLeftPanel")}
-          aria-pressed={showLeft}
-          aria-expanded={showLeft}
-          onClick={() => { if (showLeft) setShowLeft(false); else revealReports(); }}
-        >
-          {tr("reports")}
-        </button>
-        <button
-          type="button"
-          className="rs-ghost rs-edge-toggle"
-          aria-label={tr("toggleRightPanel")}
-          aria-pressed={showRight}
-          aria-expanded={showRight}
-          onClick={() => {
-            if (!showRight && window.innerWidth <= 1100) setShowLeft(false);
-            setShowRight(!showRight);
-          }}
-        >
-          {tr("toggleRightPanel")}
-        </button>
-      </div>
       <div
-        className={`rs-body ${showLeft ? "left-open" : ""} ${showRight ? "right-open" : ""}`}
-        style={{
-          ["--rs-left-width" as string]: `${leftWidth}px`,
-          ["--rs-right-width" as string]: `${rightWidth}px`,
-        }}
+        className={`ui-frame ${panels.left ? "left-open" : ""}`}
+        style={{ ["--ui-left" as string]: `${leftWidth}px`, ["--ui-right" as string]: `${rightWidth}px` }}
       >
-        <aside className="rs-left">
-          <section>
-            <h3>{tr("reportFolder")}</h3>
-            {state.context && state.context !== state.root && (
-              <p className="rs-hint">
-                {tr("projectContext")}: {state.context}
-              </p>
-            )}
-            <div className="rs-folder-actions">
-              <input
-                value={folder}
-                title={folder || undefined}
-                aria-label={tr("folder")}
-                ref={folderInput}
-                disabled={folderControlsBusy}
-                placeholder="/path/to/reports"
-                onChange={(event) => setFolder(event.target.value)}
-              />
-              <button className="rs-ghost" disabled={!folder.trim() || !folderPathChanged || folderControlsBusy} onClick={() => void useFolder()}>
-                {tr("useFolder")}
-              </button>
-              <button
-                className="rs-ghost"
-                ref={folderPickerButton}
-                disabled={folderControlsBusy}
-                onClick={() => void chooseFolder(flow === "open" && !document, state.root ?? state.context)}
-              >
-                {tr("openFolder")}
-              </button>
-              {browse?.suggestions.map((suggestion) => (
-                <button
-                  key={suggestion.path}
-                  className="rs-ghost"
-                  disabled={folderControlsBusy || !state.context}
-                  onClick={() => void selectFolder({ path: `${state.context}/${suggestion.path}` })}
-                >
-                  {tr("useSuggestion")}: {suggestion.path}
-                </button>
-              ))}
-            </div>
-            {pickingFolder && <p className="rs-hint" role="status">{tr("folderPickerWaiting")}</p>}
-            {folderError && <p className="rs-hint rs-error" role="alert">{folderError}</p>}
-          </section>
-
-          {(flow === "create" || document) && (
-          <section>
-              <h3>{tr("templates")}</h3>
-              {!document && <p className="rs-hint">{tr("templateHint")}</p>}
-              <div className="rs-templates">
-                {state.templates.map((template) => (
-                  <button
-                    key={template.id}
-                    className={`rs-template ${templateId === template.id ? "on" : ""}`}
-                    onClick={() => {
-                      setTemplateId(template.id);
-                      setStyleFamily(template.styleFamily);
-                      setFilename(`${template.id}.report.json`);
-                    }}
-                  >
-                    <strong>{template.name[language]}</strong>
-                    <span>{template.description[language]}</span>
-                  </button>
-                ))}
-              </div>
-              <label className="rs-field">
-                <span>{tr("styleFamily")}</span>
-                <select value={styleFamily} onChange={(event) => setStyleFamily(event.target.value)}>
-                  <option value="corporateNavy">Corporate Navy</option>
-                  <option value="neutralFinance">Neutral Finance</option>
-                  <option value="minimalMono">Minimal Monochrome</option>
-                </select>
-              </label>
-              <label className="rs-field">
-                <span>{tr("fileName")}</span>
-                <input value={filename} onChange={(event) => setFilename(event.target.value)} />
-              </label>
-              <div className="rs-create-actions">
-              <button className="rs-primary wide" disabled={!state.root || folderPathChanged || folderControlsBusy} onClick={() => void createReport()}>
-                {tr("create")}
-              </button>
-              <button className="rs-ghost wide" disabled={!state.root || folderPathChanged || folderControlsBusy} onClick={() => guardUnsaved(() => setMode("yrf"))}>
-                {tr("createYrf")}
-              </button>
-              </div>
-            </section>
-
-            )}
-
-          <section>
-            <div className="rs-section-head">
-              <h3>{tr("reports")}</h3>
-              <button className="rs-ghost" disabled={busy || (!state.root && !state.context)} onClick={() => void loadBrowse(!state.root)}>
-                {tr("refresh")}
-              </button>
-            </div>
+        <aside className={`ui-panel left rs-left ${panels.left ? "" : "folded"}`}>
+          <PanelTabs label={tr("toolsPanel")} folded={!panels.left} value={activeTab}
+            tabs={LEFT_TABS.filter((id) => document || id === "files").map((id) => ({ id, label: tr(TAB_NAMES[id][0]), icon: TAB_NAMES[id][1] }))}
+            onChange={(id) => { setLeftTab(id); panels.setLeft(true); }} />
+          {panels.left && <div className="ui-panel-body" role="tabpanel" aria-label={tr(TAB_NAMES[activeTab][0])}>
+          {activeTab === "files" && <>
+          {!creating && <Section id="report-folder" title={tr("reportFolder")}>{folderFields}</Section>}
+          <Section id="report-files" title={tr("reports")} actions={
+            <IconButton icon="refresh" label={tr("refresh")} disabled={busy || (!state.root && !state.context)} onClick={() => void loadBrowse(!state.root)} />}>
+            <button type="button" className="ui-button" onClick={() => { setErrors([]); setCreating(true); }}>{tr("newReportDialog")}</button>
             <input
               className="rs-search"
               ref={reportSearchInput}
@@ -1805,37 +1843,25 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                   <p className="rs-hint">
                     {tr("resultsCount").replace("{count}", String(entries.length))}
                   </p>
-                  <ul className="rs-files">
+                  <ul className="ui-tree rs-files">
                     {entries.map((entry) => (
-                      <li key={entry.absolute}>
-                        <button
-                          className={file === entry.path ? "on" : ""}
-                          disabled={pickingFolder}
-                          onClick={() =>
-                            guardUnsaved(() => {
-                              void openEntry(entry);
-                            })
-                          }
-                        >
-                          <span className={`rs-badge kind-${entry.kind}`}>
-                            {entry.kind === "yrf" ? "YRF" : "NATIVE"}
-                          </span>
-                          <span className="rs-report-name">{entry.name}</span>
-                          {entry.path !== entry.name && (
-                            <small className="rs-report-path">{entry.path}</small>
-                          )}
+                      <li key={entry.absolute}><div className="ui-tree-row">
+                        <button type="button" className="ui-tree-name" title={entry.path} aria-current={file === entry.path || undefined} disabled={pickingFolder}
+                          onClick={() => guardUnsaved(() => { void openEntry(entry); })}>
+                          <Icon name="file" size={15} /><span>{entry.path}</span><small>{entry.kind === "yrf" ? "YRF" : "JSON"}</small>
                         </button>
-                      </li>
+                      </div></li>
                     ))}
                   </ul>
                 </>
               );
             })()}
             {browse?.truncated && <p className="rs-hint">{tr("truncated")}</p>}
-          </section>
+          </Section>
+          </>}
 
-          <section>
-            <h3>{tr("sampleData")}</h3>
+          {activeTab === "data" && document && <>
+          <Section id="report-sample" title={tr("sampleData")}>
             <p className="rs-hint">{tr("sampleHint")}</p>
             <textarea
               aria-label={tr("sampleData")}
@@ -1900,90 +1926,17 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                 {tr("schemaPreview")}: {sampleSchema}
               </p>
             )}
-          </section>
+          </Section>
+          <Section id="report-parameters" title={tr("parameters")}>
+            <ReportParameters document={document} tr={tr} onChange={patchDocument} />
+          </Section>
+          <Section id="report-links" title={tr("linkedReports")} open={false}>
+            <LinkedReports document={document} tr={tr} onChange={patchDocument}
+              onArguments={(link) => setLinkArgumentEdit({ link, text: JSON.stringify(document.linkedReportArguments?.[link] ?? {}, null, 2), invalid: false })} />
+          </Section>
+          </>}
 
-          {document && (
-            <section>
-              <h3>{tr("insertSections")}</h3>
-              <details className="rs-dataset-rules">
-                <summary>{tr("linkedReports")}</summary>
-                <p className="rs-hint">{tr("linkedReportsHint")}</p>
-                <label className="rs-field">
-                  <span>{tr("linkedReportPath")}</span>
-                  <input value={subreportPath} maxLength={240} onChange={event => setSubreportPath(event.target.value)} />
-                </label>
-                <button type="button" className="rs-ghost" disabled={!validSubreportPath(subreportPath.trim()) ||
-                  document.linkedReports?.includes(subreportPath.trim()) || (document.linkedReports?.length ?? 0) >= MAX_LINKED_REPORTS}
-                  onClick={() => {
-                    commit({ ...document, linkedReports: [...document.linkedReports ?? [], subreportPath.trim()] });
-                    setSubreportPath("");
-                  }}>{tr("linkReport")}</button>
-                <ul>{document.linkedReports?.map(link => <li key={link}>
-                  <span>{link}</span>{" "}
-                  <button type="button" className="rs-ghost" aria-label={`${tr("linkedArguments")} ${link}`}
-                    onClick={() => setLinkArgumentEdit({ link,
-                      text: JSON.stringify(document.linkedReportArguments?.[link] ?? {}, null, 2), invalid: false })}>
-                    {tr("linkedArguments")}
-                  </button>{" "}
-                  <button type="button" className="rs-ghost" aria-label={`${tr("unlinkReport")} ${link}`}
-                    onClick={() => {
-                      const next = { ...document.linkedReportArguments };
-                      delete next[link];
-                      commit({ ...document, linkedReports: document.linkedReports!.filter(path => path !== link),
-                        linkedReportArguments: Object.keys(next).length ? next : undefined });
-                    }}>
-                    {tr("unlinkReport")}
-                  </button>
-                </li>)}</ul>
-              </details>
-              <p className="rs-hint">{tr("insertSectionsHint")}</p>
-              <div className="rs-row-actions">
-                <button className="rs-ghost" disabled={busy} onClick={() => pdfInput.current?.click()}>{tr("importPdf")}</button>
-                <button className="rs-ghost" disabled={busy} onClick={() => pdfTextInput.current?.click()}>{tr("importPdfText")}</button>
-                <button className="rs-ghost" disabled={busy} onClick={() => subreportInput.current?.click()}>{tr("importSubreport")}</button>
-              </div>
-              <input ref={pdfInput} type="file" accept=".pdf" hidden onChange={event => void importReportSections(event.currentTarget, "pdf")} />
-              <input ref={pdfTextInput} type="file" accept=".pdf,application/pdf" hidden onChange={event => void importReportSections(event.currentTarget, "pdf-text")} />
-              <input ref={subreportInput} type="file" accept=".report.json" hidden onChange={event => void importReportSections(event.currentTarget, "native")} />
-            </section>
-          )}
-
-          {document && selectedBand && (() => {
-            const band = document.bands.find((item) => item.id === selectedBand);
-            if (!band) return null;
-            const filtered = band.elements.map((element, index) => ({ element, index })).reverse().filter(({ element }) => `${element.type} ${element.id}`.toLowerCase().includes(layerSearch.trim().toLowerCase()));
-            return <section className="rs-layers"><h3>{tr("layers")}</h3><p className="rs-hint">{tr("layersHint")}</p><label className="rs-field"><span>{tr("searchLayers")}</span><input value={layerSearch} onChange={(event) => setLayerSearch(event.target.value)} /></label><ul className="rs-layer-list">{filtered.map(({ element, index }) => <li key={element.id}><button type="button" aria-pressed={selectedIds.includes(element.id)} className={selectedIds.includes(element.id) ? "on" : ""} onClick={(event) => { const additive = event.shiftKey || event.metaKey || event.ctrlKey; selectIds(additive ? selectedIds.includes(element.id) ? selectedIds.filter((id) => id !== element.id) : [...selectedIds, element.id] : [element.id]); }}><span>{element.type} · {element.id}</span></button><span className="rs-band-controls"><button type="button" aria-label={`${tr("moveLayerUp")}: ${element.id}`} disabled={index === band.elements.length - 1} onClick={() => moveLayer(band.id, element.id, 1)}>↑</button><button type="button" aria-label={`${tr("moveLayerDown")}: ${element.id}`} disabled={index === 0} onClick={() => moveLayer(band.id, element.id, -1)}>↓</button><button type="button" aria-label={`${tr("bringFront")}: ${element.id}`} disabled={index === band.elements.length - 1} onClick={() => moveLayerToEdge(band.id, element.id, true)}>⇈</button><button type="button" aria-label={`${tr("sendBack")}: ${element.id}`} disabled={index === 0} onClick={() => moveLayerToEdge(band.id, element.id, false)}>⇊</button></span></li>)}</ul></section>;
-          })()}
-          {document && (
-            <section>
-              <h3>{tr("palette")}</h3>
-              <details className="rs-palette-group" open>
-                <summary>{tr("stylesGroup")}</summary>
-                <div className="rs-style-chips">
-                  {(
-                    [
-                      ["heading1", "presetHeading1"],
-                      ["heading2", "presetHeading2"],
-                      ["body", "presetBody"],
-                      ["caption", "presetCaption"],
-                      ["muted", "styleMuted"],
-                      ["danger", "styleDanger"],
-                      ["highlight", "styleHighlight"],
-                      ["card", "styleCard"],
-                      ["tableHeader", "styleTableHeader"],
-                    ] as const
-                  ).map(([preset, label]) => (
-                    <button
-                      key={preset}
-                      disabled={!selected}
-                      title={selected ? undefined : tr("selectElement")}
-                      onClick={() => applyPreset(preset)}
-                    >
-                      {tr(label)}
-                    </button>
-                  ))}
-                </div>
-              </details>
+          {activeTab === "add" && document && <>
               {(
                 [
                   [
@@ -2005,9 +1958,8 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                   ["paletteData", [["table", "addTable", "table"], ["barcode", "addBarcode", "field"]]],
                 ] as const
               ).map(([group, items]) => (
-                <details className="rs-palette-group" key={group} open>
-                  <summary>{tr(group)}</summary>
-                  <div className="rs-palette">
+                <Section id={`add-${group}`} title={tr(group)} key={group}>
+                  <div className="ui-palette rs-palette">
                     {items.map(([type, label, icon]) => (
                       <button
                         key={type}
@@ -2023,176 +1975,46 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                       </button>
                     ))}
                   </div>
-                </details>
+                </Section>
               ))}
-              <p className="rs-hint">{tr("paletteHint")}</p>
-            </section>
-          )}
+              <p className="ui-hint rs-palette-note">{tr("paletteHint")}</p>
+            <Section id="add-pieces" title={tr("pieces")}>
+              <SavedItems tr={tr} label={tr("pieces")} empty={tr("piecesEmpty")} useLabel="pieceUse" names={pieces.map((piece) => piece.name)}
+                disabled={false} saveDisabled={!selectedIds.length} onUse={(index) => insertPiece(pieces[index]!)}
+                onSave={(name) => changePieces([...pieces.filter((piece) => piece.name !== name), { name, objects: copiedObjects(document, selectedIds) }])}
+                onRemove={(index) => changePieces(pieces.filter((_, at) => at !== index))} />
+            </Section>
+            <Section id="add-sections" title={tr("insertSections")}>
+              <button type="button" className="ui-button" title={tr("narrativeHint")} onClick={addNarrative}>{tr("addNarrative")}</button>
+              <p className="rs-hint">{tr("insertSectionsHint")}</p>
+              <div className="rs-row-actions">
+                <button className="rs-ghost" disabled={busy} onClick={() => pdfInput.current?.click()}>{tr("importPdf")}</button>
+                <button className="rs-ghost" disabled={busy} onClick={() => pdfTextInput.current?.click()}>{tr("importPdfText")}</button>
+                <button className="rs-ghost" disabled={busy} onClick={() => subreportInput.current?.click()}>{tr("importSubreport")}</button>
+              </div>
+              <input ref={pdfInput} type="file" accept=".pdf" hidden onChange={event => void importReportSections(event.currentTarget, "pdf")} />
+              <input ref={pdfTextInput} type="file" accept=".pdf,application/pdf" hidden onChange={event => void importReportSections(event.currentTarget, "pdf-text")} />
+              <input ref={subreportInput} type="file" accept=".report.json" hidden onChange={event => void importReportSections(event.currentTarget, "native")} />
+            </Section>
+          </>}
 
-          {document && (
-            <section>
-              <h3>{tr("parameters")}</h3>
-              <ul className="rs-params">
-                {document.parameters.map((parameter, parameterIndex) => (
-                  <li key={parameterIndex}>
-                    <label className="rs-field"><span>{language === "id" ? "Nama parameter" : "Parameter name"}</span><input aria-label={`${language === "id" ? "Nama parameter" : "Parameter name"} ${parameter.id}`} value={parameter.id} onChange={(event) => patchDocument({ parameters: document.parameters.map((item) => item === parameter ? { ...item, id: event.target.value } : item) })} /></label>
-                    <label className="rs-field"><span>{language === "id" ? "Tipe parameter" : "Parameter type"}</span><select aria-label={`${language === "id" ? "Tipe parameter" : "Parameter type"} ${parameter.id}`} value={parameter.type} onChange={(event) => patchDocument({ parameters: document.parameters.map((item) => item === parameter ? { id: item.id, required: item.required, type: event.target.value as typeof item.type } : item) })}><option value="string">Text</option><option value="number">Number</option><option value="boolean">Boolean</option><option value="date">Date</option></select></label>
-                    <label className="rs-check"><input type="checkbox" checked={parameter.required} onChange={(event) => patchDocument({ parameters: document.parameters.map((item) => item === parameter ? { ...item, required: event.target.checked } : item) })} /><span>{language === "id" ? "Wajib" : "Required"}</span></label>
-                    <label className="rs-field"><span>{language === "id" ? "Nilai bawaan" : "Default value"}</span>{parameter.type === "boolean" ? <select aria-label={`${language === "id" ? "Nilai bawaan" : "Default value"} ${parameter.id}`} value={parameter.defaultValue === undefined ? "" : String(parameter.defaultValue)} onChange={(event) => { const value = event.target.value; patchDocument({ parameters: document.parameters.map((item) => item === parameter ? { ...item, defaultValue: value === "" ? undefined : value === "true" } : item) }); }}><option value="">—</option><option value="true">true</option><option value="false">false</option></select> : <input aria-label={`${language === "id" ? "Nilai bawaan" : "Default value"} ${parameter.id}`} type={parameter.type === "date" ? "date" : "text"} value={String(parameter.defaultValue ?? "")} onChange={(event) => { const value = event.target.value; patchDocument({ parameters: document.parameters.map((item) => item === parameter ? { ...item, defaultValue: value === "" ? undefined : value } : item) }); }} />}</label>
-                    <button
-                      aria-label={`${tr("remove")} ${parameter.id}`}
-                      onClick={() =>
-                        patchDocument({
-                          parameters: document.parameters.filter((item) => item.id !== parameter.id),
-                        })
-                      }
-                    >
-                      ×
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              <button
-                className="rs-ghost"
-                onClick={() =>
-                  (() => {
-                    const used = new Set(document.parameters.map((item) => item.id));
-                    let index = 1;
-                    while (used.has(`parameter-${index}`)) index += 1;
-                    patchDocument({
-                      parameters: [
-                        ...document.parameters,
-                        { id: `parameter-${index}`, type: "string", required: false },
-                      ],
-                    });
-                  })()
-                }
-              >
-                {tr("addParameter")}
-              </button>
-              <p className="rs-hint">{language === "id" ? 'Gunakan parameters.nama pada binding atau ekspresi. Isi {"parameters":{"nama":"nilai"}} dalam Sample data untuk mengganti nilai bawaan. Nilai wajib atau tipe yang salah menghasilkan warning saat Preview dan ekspor.' : 'Use parameters.name in a binding or expression. Supply {"parameters":{"name":"value"}} in Sample data to override the default. Missing required values or incorrect types produce a warning in Preview and export.'}</p>
-            </section>
-          )}
-
-          {document && (
-            <section>
-              <h3>{tr("structure")}</h3>
-              <button type="button" className="rs-ghost" onClick={() => {
-                if (!document) return;
-                const suffix = Date.now().toString(36);
-                const bandId = `band-narrative-${suffix}`;
-                const elementId = `el-narrative-${suffix}`;
-                const targetIndex = document.bands.findIndex((band) => band.id === selectedBand);
-                const band: ReportBand = { id: bandId, kind: "detail", height: 30, elements: [{ id: elementId, type: "text", box: { x: 0, y: 0, width: Math.max(10, document.page.width - document.page.margins.left - document.page.margins.right), height: 30 }, props: { text: language === "id" ? "Tulis narasi di sini." : "Write your narrative here.", fontSize: 9, flowText: true } }] };
-                const insertAt = targetIndex >= 0 ? targetIndex + 1 : document.bands.length;
-                commit({ ...document, bands: [...document.bands.slice(0, insertAt), band, ...document.bands.slice(insertAt)] });
-                setSelectedBand(bandId); setExpandedBands((current) => new Set([...current, bandId])); selectIds([elementId]);
-              }}>{tr("addNarrative")}</button>
-              <p className="rs-hint">{tr("narrativeHint")}</p>
-              <ul className="rs-tree">
-                {document.bands.map((band) => (
-                  <li key={band.id}>
-                    <button
-                      className={selectedBand === band.id ? "on" : ""}
-                      aria-expanded={expandedBands.has(band.id)}
-                      onClick={() => {
-                        setSelectedBand(band.id);
-                        setExpandedBands((current) => {
-                          const next = new Set(current);
-                          if (next.has(band.id)) next.delete(band.id);
-                          else next.add(band.id);
-                          return next;
-                        });
-                      }}
-                    >
-                      <span aria-hidden="true">
-                        {expandedBands.has(band.id) ? "▾" : "▸"}
-                      </span>{" "}
-                      {band.label || band.kind} · {band.height}mm
-                    </button>
-                    <span className="rs-band-controls">
-                      <button
-                        aria-label={`${tr("moveBandUp")}: ${band.kind}`}
-                        disabled={document.bands[0]?.id === band.id}
-                        onClick={() => moveBand(band.id, -1)}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        aria-label={`${tr("moveBandDown")}: ${band.kind}`}
-                        disabled={document.bands[document.bands.length - 1]?.id === band.id}
-                        onClick={() => moveBand(band.id, 1)}
-                      >
-                        ↓
-                      </button>
-                    </span>
-                    <ul
-                      hidden={
-                        !expandedBands.has(band.id)
-                      }
-                    >
-                      <li><label className="rs-field"><span>{tr("sectionName")}</span><input aria-label={`${tr("sectionName")}: ${band.id}`} value={band.label ?? ""} onChange={(event) => { const label = event.target.value; if (label.trim()) patchBand(band.id, { label }); else { const { label: _label, ...rest } = band; if (document) commit({ ...document, bands: document.bands.map((item) => item.id === band.id ? rest : item) }); } }} /></label></li>
-                      <li>
-                        <label className="rs-check">
-                          <input
-                            type="checkbox"
-                            checked={band.pageBreakBefore === true}
-                            onChange={(event) => patchBand(band.id, { pageBreakBefore: event.target.checked })}
-                          />
-                          <span>{tr("pageBreakBefore")}</span>
-                        </label>
-                        {((band.kind !== "pageHeader" && band.kind !== "pageFooter") || band.repeat === false) &&
-                          !band.elements.some(element => element.type === "table" || element.props.flowText === true) && (
-                            <label className="rs-check">
-                              <input type="checkbox"
-                                checked={band.keepWithNext === true}
-                                onChange={event => patchBand(band.id, { keepWithNext: event.target.checked })} />
-                              <span>{tr("keepWithNext")}</span>
-                            </label>
-                          )}
-                      </li>
-                      {(band.kind === "pageHeader" || band.kind === "pageFooter") && <li>
-                        <label className="rs-check">
-                          <input type="checkbox" checked={band.repeat !== false} onChange={(event) => patchBand(band.id, { repeat: event.target.checked })} />
-                          <span>{tr("repeat")}</span>
-                        </label>
-                      </li>}
-                      {band.elements.map((element, elementIndex) => (
-                        <li key={element.id}>
-                          <button
-                            className={selectedId === element.id ? "on" : ""}
-                            onClick={() => {
-                              selectIds([element.id]);
-                              setSelectedBand(band.id);
-                            }}
-                          >
-                            {element.id}
-                          </button>
-                          <span className="rs-band-controls"><button type="button" aria-label={`${tr("moveLayerDown")}: ${element.id}`} disabled={elementIndex === 0} onClick={() => moveLayer(band.id, element.id, -1)}>↓</button><button type="button" aria-label={`${tr("moveLayerUp")}: ${element.id}`} disabled={elementIndex === band.elements.length - 1} onClick={() => moveLayer(band.id, element.id, 1)}>↑</button></span>
-                        </li>
-                      ))}
-                    </ul>
-                  </li>
-                ))}
-              </ul>
-
-            </section>
-          )}
+          {activeTab === "layers" && document && <ReportLayers document={document} tr={tr} selectedIds={selectedIds} selectedBand={selectedBand}
+            expanded={expandedBands}
+            onExpand={(bandId, open) => setExpandedBands((current) => {
+              const next = new Set(current);
+              if (open) next.add(bandId);
+              else next.delete(bandId);
+              return next;
+            })}
+            onSelect={(ids, bandId) => { selectIds(ids); setSelectedBand(bandId); }}
+            onSelectBand={(bandId) => { selectIds([]); setSelectedBand(bandId); setExpandedBands((current) => new Set([...current, bandId])); }}
+            onMoveBand={moveBand} onMoveLayer={moveLayer} onMoveToEdge={(_bandId, id, front) => orderSelection(front, [id])}
+              onMenu={(event, id, bandId) => openMenu(event, id, bandId)} />}
+          </div>}
         </aside>
-        <div
-          className="rs-resizer rs-resizer-left"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={tr("resizeLeftPanel")}
-          tabIndex={0}
-          onPointerDown={(event) => startPanelResize("left", event)}
-          onKeyDown={(event) => {
-            if (event.key === "ArrowLeft") setLeftWidth((value) => Math.max(220, value - 16));
-            if (event.key === "ArrowRight") setLeftWidth((value) => Math.min(520, value + 16));
-          }}
-        />
+        {panels.left && <PanelResizer side="left" label={tr("resizeLeftPanel")} width={leftWidth} onResize={setLeftWidth} />}
 
-        <main className="rs-canvas-wrap">
+        <main className="ui-canvas rs-canvas-wrap">
           {!document ? (
             showStart ? null : (
               <div className="rs-empty">
@@ -2240,6 +2062,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
             </div>
           ) : (
             <>
+              <ToolStrip word={tr} tools={["select", "text", "rect", "line", "image", "hand"]} value={tool} onChange={setTool} onColor={(color) => { rememberColor(color); applyColor(color); }} />
               <div className="rs-toolbar">
                 <button
                   className={`rs-ghost ${snapToGrid ? "on" : ""}`}
@@ -2249,7 +2072,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                 >
                   {tr("snap")}
                 </button>
-                <button type="button" className="rs-ghost" aria-label={tr("zoomOut")} disabled={zoom <= 0.5} onClick={() => setZoom((value) => Math.max(0.5, Math.round((value - 0.1) * 10) / 10))}>−</button>
+                <button type="button" className="rs-ghost" aria-label={tr("zoomOut")} disabled={zoom <= 0.5} onClick={() => changeZoom(zoom - 0.1)}>−</button>
                 <label>
                   {tr("zoom")}
                   <input
@@ -2258,20 +2081,22 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                     max={1.6}
                     step={0.1}
                     value={zoom}
-                    onChange={(event) => setZoom(Number(event.target.value))}
+                    onChange={(event) => changeZoom(Number(event.target.value))}
                   />
                   <span>{Math.round(zoom * 100)}%</span>
                 </label>
-                <button type="button" className="rs-ghost" aria-label={tr("zoomIn")} disabled={zoom >= 1.6} onClick={() => setZoom((value) => Math.min(1.6, Math.round((value + 0.1) * 10) / 10))}>+</button>
+                <button type="button" className="rs-ghost" aria-label={tr("zoomIn")} disabled={zoom >= 1.6} onClick={() => changeZoom(zoom + 0.1)}>+</button>
                 <button type="button" className={`rs-ghost ${showGrid ? "on" : ""}`} aria-pressed={showGrid} onClick={() => setShowGrid((value) => !value)}>{tr("showGrid")}</button>
                 <button type="button" className={`rs-ghost ${showRuler ? "on" : ""}`} aria-pressed={showRuler} onClick={() => setShowRuler((value) => !value)}>{tr("showRuler")}</button>
                 {page && <span className="rs-hint">{page.size} · {page.width} × {page.height} {document.units}</span>}
                 <span className="rs-hint">{file}</span>
               </div>
+              <div className="rs-canvas-scroll" ref={setScrollArea}>
               <div
                 className="rs-canvas"
                 ref={canvasRef}
                 tabIndex={0}
+                {...canvasTab}
                 onKeyDown={onCanvasKeyDown}
                 onPaste={(event) => {
                   if (selected?.type !== "image" || selected.props.contentLocked === true ||
@@ -2281,51 +2106,26 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                   event.preventDefault();
                   importImage(image, true);
                 }}
+                onContextMenu={(event) => openMenu(event, undefined, (event.target as HTMLElement).closest<HTMLElement>(".rs-band")?.dataset.bandId)}
                 onMouseDown={(event) => {
                   const target = event.target as HTMLElement;
-                  if (target.closest(".rs-el, .rs-handle")) return;
+                  if (event.button !== 0 || target.closest(".rs-el, .rs-handle")) return;
+                  const pressedBand = target.closest<HTMLElement>(".rs-band")?.dataset.bandId;
+                  if (pressedBand) setSelectedBand(pressedBand);
+                  setOpenGroup(null);
                   const canvas = canvasRef.current;
                   if (!canvas) return;
-                  const rect = canvas.getBoundingClientRect();
-                  const origin = { x: event.clientX, y: event.clientY };
                   const additive = event.shiftKey || event.metaKey || event.ctrlKey;
                   if (!additive) selectIds([]);
-                  const boxFor = (x: number, y: number) => ({
-                    x: Math.min(origin.x, x) - rect.left,
-                    y: Math.min(origin.y, y) - rect.top,
-                    width: Math.abs(x - origin.x),
-                    height: Math.abs(y - origin.y),
+                  dragMarquee(event, canvas, ".rs-el", setMarquee, (touched) => {
+                    const ids = touched.flatMap((element) => element.dataset.id ?? []);
+                    if (ids.length) selectIds(additive ? [...new Set([...selectedIds, ...ids])] : ids);
                   });
-                  setMarquee(boxFor(event.clientX, event.clientY));
-                  const move = (moveEvent: MouseEvent) => {
-                    setMarquee(boxFor(moveEvent.clientX, moveEvent.clientY));
-                  };
-                  const up = (upEvent: MouseEvent) => {
-                    window.removeEventListener("mousemove", move);
-                    window.removeEventListener("mouseup", up);
-                    setMarquee(null);
-                    const left = Math.min(origin.x, upEvent.clientX);
-                    const top = Math.min(origin.y, upEvent.clientY);
-                    const right = Math.max(origin.x, upEvent.clientX);
-                    const bottom = Math.max(origin.y, upEvent.clientY);
-                    if (right - left < 4 || bottom - top < 4) return;
-                    const ids = Array.from(canvas.querySelectorAll<HTMLElement>(".rs-el"))
-                      .filter((element) => {
-                        const bounds = element.getBoundingClientRect();
-                        return bounds.left < right && bounds.right > left && bounds.top < bottom && bounds.bottom > top;
-                      })
-                      .map((element) => element.dataset.id)
-                      .filter((id): id is string => Boolean(id));
-                    if (ids.length === 0) return;
-                    selectIds(additive ? [...new Set([...selectedIds, ...ids])] : ids);
-                  };
-                  window.addEventListener("mousemove", move);
-                  window.addEventListener("mouseup", up);
                 }}
               >
                 {marquee && (
                   <div
-                    className="rs-marquee"
+                    className="ui-marquee"
                     style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }}
                   />
                 )}
@@ -2335,6 +2135,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                     style={{
                       width: page.width * scale,
                       minHeight: page.height * scale,
+                      ["--rs-zoom" as string]: zoom,
                       padding: `${page.margins.top * scale}px ${page.margins.right * scale}px ${page.margins.bottom * scale}px ${page.margins.left * scale}px`,
                       backgroundImage: showGrid ? "linear-gradient(to right, #94a3b855 1px, transparent 1px), linear-gradient(to bottom, #94a3b855 1px, transparent 1px)" : undefined,
                       backgroundSize: showGrid ? `${10 * scale}px ${10 * scale}px` : undefined,
@@ -2347,17 +2148,29 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                         band={band}
                         locale={document.locale}
                         scale={scale}
-                        selectedId={selectedId}
                         selectedIds={selectedIds}
+                        movable={movable}
+                        frame={frame?.bandId === band.id ? frame.box : null}
+                        outline={outlineId && selectedIds.length === 1 && selectedIds[0] === outlineId ? { id: outlineId, tr, onChange: (wrapPoints) => patchSelectionProps({ wrapPoints }) } : null}
+                        guides={guides?.bandId === band.id ? guides.list : []}
+                        drop={dropTarget?.bandId === band.id ? dropTarget.refused ? "refused" : "true" : undefined}
+                        unit={document.units}
+                        onMenu={(id, event) => openMenu(event, id, band.id)}
                         editingId={editingId}
                         onSelect={(id, additive) => {
                           const clicked = band.elements.find((element) => element.id === id);
-                          const groupIds = clicked?.groupId
+                          if (openGroup && clicked?.groupId !== openGroup) setOpenGroup(null);
+                          const groupIds = clicked?.groupId && clicked.groupId !== openGroup
                             ? document.bands.flatMap((item) => item.elements)
                                 .filter((element) => element.groupId === clicked.groupId)
                                 .map((element) => element.id)
                             : [id];
                           let next: string[];
+                          narrowOnRelease.current = null;
+                          if (!additive && selectedIds.includes(id) && groupIds.length < selectedIds.length) {
+                            narrowOnRelease.current = groupIds;
+                            return;
+                          }
                           if (additive) {
                             const already = groupIds.every((entry) => selectedIds.includes(entry));
                             next = already
@@ -2369,7 +2182,14 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                           selectIds(next);
                           setSelectedBand(band.id);
                         }}
-                        onBeginEdit={(id) => {
+                        onOpen={(id) => {
+                          const clicked = band.elements.find((element) => element.id === id);
+                          if (clicked?.groupId && clicked.groupId !== openGroup) {
+                            setOpenGroup(clicked.groupId);
+                            selectIds([id]);
+                            return;
+                          }
+                          if (clicked?.type !== "text") return;
                           if (!band.elements.some(element => element.id === id && element.props.contentLocked === true)) setEditingId(id);
                         }}
                         onCommitText={(id, value) => {
@@ -2388,7 +2208,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                           });
                         }}
                         onBeginDrag={beginDrag}
-                        onResizeStart={beginResize}
+                        onResizeStart={(handle, event) => beginResize(band.id, handle, event)}
                         onDropElement={(type, x, y, bandId) =>
                           addElement(type, { x, y, bandId })
                         }
@@ -2399,639 +2219,49 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                   </div>
                 )}
               </div>
+              </div>
             </>
           )}
         </main>
-        <div
-          className="rs-resizer rs-resizer-right"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={tr("resizeRightPanel")}
-          tabIndex={0}
-          onPointerDown={(event) => startPanelResize("right", event)}
-          onKeyDown={(event) => {
-            if (event.key === "ArrowLeft") setRightWidth((value) => Math.min(520, value + 16));
-            if (event.key === "ArrowRight") setRightWidth((value) => Math.max(220, value - 16));
-          }}
-        />
-
-        <aside className="rs-right">
-
-          {selectedIds.length > 1 ? (
-            <section>
-              <h3>{tr("multipleSelection").replace("{count}", String(selectedIds.length))}</h3>
-              {selectionSpansBands && <p className="rs-hint">{tr("sameBandRequired")}</p>}
-              <div className="rs-align-grid">
-                {(
-                  [
-                    ["left", "alignLeft"],
-                    ["centerH", "alignCenterH"],
-                    ["right", "alignRight"],
-                    ["top", "alignTop"],
-                    ["middleV", "alignMiddleV"],
-                    ["bottom", "alignBottom"],
-                  ] as const
-                ).map(([mode, label]) => (
-                  <button key={mode} disabled={selectionSpansBands || hasLayoutLock} onClick={() => alignSelection(mode)}>
-                    {tr(label)}
-                  </button>
-                ))}
-              </div>
-              <p className="rs-hint">{tr("styleSelectionHint")}</p>
-              <div className="rs-style-chips">
-                {(
-                  [
-                    ["heading1", "presetHeading1"],
-                    ["heading2", "presetHeading2"],
-                    ["body", "presetBody"],
-                    ["caption", "presetCaption"],
-                    ["muted", "styleMuted"],
-                    ["danger", "styleDanger"],
-                    ["highlight", "styleHighlight"],
-                    ["card", "styleCard"],
-                  ] as const
-                ).map(([preset, label]) => (
-                  <button key={preset} onClick={() => applyPresetToSelection(preset)}>
-                    {tr(label)}
-                  </button>
-                ))}
-              </div>
-              {selectionIsGroup ? (
-                <button className="rs-ghost" onClick={ungroupSelection}>
-                  {tr("ungroup")}
-                </button>
-              ) : (
-                <button className="rs-ghost" onClick={groupSelection}>
-                  {tr("group")}
-                </button>
-              )}
-              <button className="rs-ghost danger" onClick={removeElement} disabled={hasDeleteLock} title={hasDeleteLock ? tr("deletionLocked") : undefined}>
-                {tr("remove")}
-              </button>
-              {sectionMove}
-            </section>
-          ) : selected ? (
-            <section>
-              <h3>{tr("properties")}</h3>
-              <p className="rs-hint">
-                {selected.type} · {selected.id}
-              </p>
-              <label className="rs-check">
-                <input type="checkbox" checked={selected.props.layoutLocked === true}
-                  onChange={event => patchElementProps({ layoutLocked: event.target.checked })} />
-                {tr("lockPosition")}
-              </label>
-              <label className="rs-check">
-                <input type="checkbox" checked={selected.props.deleteLocked === true}
-                  onChange={event => patchElementProps({ deleteLocked: event.target.checked })} />
-                {tr("lockDeletion")}
-              </label>
-              <label className="rs-check">
-                <input type="checkbox" checked={selected.props.contentLocked === true}
-                  onChange={event => patchElementProps({ contentLocked: event.target.checked })} />
-                {tr("lockContents")}
-              </label>
-              <label className="rs-check">
-                <input type="checkbox" checked={selected.props.outputHidden === true}
-                  onChange={event => patchElementProps({ outputHidden: event.target.checked })} />
-                {tr("hideOutput")}
-              </label>
-              {sectionMove}
-              <div className="rs-format-bar">
-                <select
-                  aria-label={tr("stylePreset")}
-                  defaultValue=""
-                  onChange={(event) => {
-                    applyPreset(event.target.value);
-                    event.currentTarget.value = "";
-                  }}
-                >
-                  <option value="">{tr("stylePreset")}</option>
-                  <option value="body">{tr("presetBody")}</option>
-                  <option value="heading1">{tr("presetHeading1")}</option>
-                  <option value="heading2">{tr("presetHeading2")}</option>
-                  <option value="list">{tr("presetList")}</option>
-                  <option value="caption">{tr("presetCaption")}</option>
-                </select>
-                <div className="rs-format-row">
-                  {(
-                    [
-                      ["bold", "B", { fontWeight: Number(selected.props.fontWeight ?? 400) >= 600 }],
-                      ["italic", "I", { italic: selected.props.italic === true }],
-                      ["underline", "U", { underline: selected.props.underline === true }],
-                      ["strike", "S", { strike: selected.props.strike === true }],
-                    ] as const
-                  ).map(([key, label, active]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      aria-label={tr(key)}
-                      aria-pressed={
-                        key === "bold" ? active.fontWeight : (active as Record<string, boolean>)[key]
-                      }
-                      className={
-                        (key === "bold"
-                          ? active.fontWeight
-                          : (active as Record<string, boolean>)[key])
-                          ? "on"
-                          : ""
-                      }
-                      onClick={() => {
-                        if (key === "bold") {
-                          patchElementProps({
-                            fontWeight: Number(selected.props.fontWeight ?? 400) >= 600 ? 400 : 700,
-                          });
-                        } else if (key === "italic") {
-                          patchElementProps({ italic: selected.props.italic !== true });
-                        } else if (key === "underline") {
-                          patchElementProps({ underline: selected.props.underline !== true });
-                        } else {
-                          patchElementProps({ strike: selected.props.strike !== true });
-                        }
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    aria-label={tr("bulletList")}
-                    aria-pressed={selected.props.list === "bullet"}
-                    onClick={() => {
-                      const props = { ...selected.props };
-                      if (props.list === "bullet") delete props.list;
-                      else props.list = "bullet";
-                      patchElement({ props });
-                    }}
-                  >
-                    •
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={tr("numberList")}
-                    aria-pressed={selected.props.list === "number"}
-                    onClick={() => {
-                      const props = { ...selected.props };
-                      if (props.list === "number") delete props.list;
-                      else props.list = "number";
-                      patchElement({ props });
-                    }}
-                  >
-                    1.
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={tr("alignJustify")}
-                    aria-pressed={selected.props.align === "justify"}
-                    onClick={() => patchElementProps({ align: "justify" })}
-                  >
-                    ≡
-                  </button>
-                </div>
-                {selected.groupId && (
-                  <button className="rs-ghost" onClick={ungroupSelection}>
-                    {tr("ungroup")}
-                  </button>
-                )}
-              </div>
-              {"text" in selected.props && (
-                <label className="rs-field">
-                  <span>{tr("content")}</span>
-                  <textarea
-                    rows={3}
-                    value={String(selected.props.text ?? "")}
-                    onChange={(event) => patchElementProps({ text: event.target.value })}
-                  />
-                </label>
-              )}
-              {"label" in selected.props && (
-                <label className="rs-field">
-                  <span>{tr("label")}</span>
-                  <input
-                    value={String(selected.props.label ?? "")}
-                    onChange={(event) => patchElementProps({ label: event.target.value })}
-                  />
-                </label>
-              )}
-              {selected.type === "field" && (
-                <label className="rs-field">
-                  <span>{tr("expression")}</span>
-                  <input
-                    placeholder="SUM(group.principal)"
-                    value={String(selected.props.expression ?? "")}
-                    onChange={(event) => patchElementProps({ expression: event.target.value })}
-                  />
-                </label>
-              )}
-              {selected.type === "field" && canvasData && (() => {
-                const paths = Object.entries(canvasData).flatMap(([name, raw]) => {
-                  const value = Array.isArray(raw) ? raw[0] : raw;
-                  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
-                  return Object.keys(value).map((key) => `${name}.${key}`);
-                });
-                return paths.length ? <label className="rs-field"><span>{tr("chooseSampleField")}</span><select value={paths.includes(String(selected.bindings?.path ?? "")) ? String(selected.bindings?.path) : ""} onChange={(event) => { if (event.target.value) patchElement({ bindings: { ...selected.bindings, path: event.target.value } }); }}><option value="">{tr("chooseSampleField")}</option>{paths.map((path) => <option key={path} value={path}>{path}</option>)}</select></label> : null;
-              })()}
-              {selected.type === "field" && <section className="rs-total-builder"><h3>{tr("totalBuilder")}</h3><p className="rs-hint">{tr("totalHint")}</p><label className="rs-field"><span>{tr("totalPath")}</span><input value={totalPath} onChange={(event) => setTotalPath(event.target.value)} placeholder="lines.amount" /></label><button className="rs-ghost" type="button" disabled={!/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(totalPath)} onClick={() => patchElementProps({ expression: `FORMAT_NUMBER(SUM(${totalPath}), 2)` })}>{tr("totalApply")}</button>{totalPath && !/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(totalPath) && <p className="rs-hint rs-error">{tr("totalInvalid")}</p>}</section>}
-              <div className="rs-grid2">
-                <label className="rs-field">
-                  <span>{tr("x")}</span>
-                  <input
-                    type="number"
-                    step={0.5}
-                    value={selected.box.x}
-                    disabled={selected.props.layoutLocked === true}
-                    onChange={(event) => patchElementBox({ x: Number(event.target.value) })}
-                  />
-                </label>
-                <label className="rs-field">
-                  <span>{tr("y")}</span>
-                  <input
-                    type="number"
-                    step={0.5}
-                    value={selected.box.y}
-                    disabled={selected.props.layoutLocked === true}
-                    onChange={(event) => patchElementBox({ y: Number(event.target.value) })}
-                  />
-                </label>
-                <label className="rs-field">
-                  <span>{tr("width")}</span>
-                  <input
-                    type="number"
-                    step={0.5}
-                    value={selected.box.width}
-                    disabled={selected.props.layoutLocked === true}
-                    onChange={(event) => patchElementBox({ width: Number(event.target.value) })}
-                  />
-                </label>
-                <label className="rs-field">
-                  <span>{tr("height")}</span>
-                  <input
-                    type="number"
-                    step={0.5}
-                    value={selected.box.height}
-                    disabled={selected.props.layoutLocked === true}
-                    onChange={(event) => patchElementBox({ height: Number(event.target.value) })}
-                  />
-                </label>
-                <label className="rs-field">
-                  <span>{tr("fontSize")}</span>
-                  <input
-                    type="number"
-                    step={0.5}
-                    value={Number(selected.props.fontSize ?? 9)}
-                    onChange={(event) => patchElementProps({ fontSize: Number(event.target.value) })}
-                  />
-                </label>
-                <label className="rs-field">
-                  <span>{tr("color")}</span>
-                  <input
-                    type="color"
-                    value={typeof selected.props.color === "string" ? selected.props.color : "#111827"}
-                    onChange={(event) => patchElementProps({ color: event.target.value })}
-                  />
-                </label>
-              </div>
-              <label className="rs-field">
-                <span>{tr("align")}</span>
-                <select
-                  value={String(selected.props.align ?? "left")}
-                  onChange={(event) => patchElementProps({ align: event.target.value })}
-                >
-                  <option value="left">{tr("left")}</option>
-                  <option value="center">{tr("center")}</option>
-                  <option value="right">{tr("right")}</option>
-                  <option value="justify">{tr("alignJustify")}</option>
-                </select>
-              </label>
-              <div className="rs-grid2">
-                <label className="rs-field">
-                  <span>{tr("lineHeight")}</span>
-                  <input
-                    type="number"
-                    step={0.1}
-                    value={Number(selected.props.lineHeight ?? 1.3)}
-                    onChange={(event) => patchElementProps({ lineHeight: Number(event.target.value) })}
-                  />
-                </label>
-                <label className="rs-field">
-                  <span>{tr("letterSpacing")}</span>
-                  <input
-                    type="number"
-                    step={0.1}
-                    value={Number(selected.props.letterSpacing ?? 0)}
-                    onChange={(event) => patchElementProps({ letterSpacing: Number(event.target.value) })}
-                  />
-                </label>
-                <label className="rs-field">
-                  <span>{tr("borderWidth")}</span>
-                  <input
-                    type="number"
-                    step={0.1}
-                    min={0}
-                    value={Number(selected.props.borderWidth ?? 0)}
-                    onChange={(event) => patchElementProps({ borderWidth: Number(event.target.value) })}
-                  />
-                </label>
-                <label className="rs-field">
-                  <span>{tr("borderColor")}</span>
-                  <input
-                    type="color"
-                    value={
-                      typeof selected.props.borderColor === "string" &&
-                      /^#[0-9A-Fa-f]{6}$/.test(selected.props.borderColor)
-                        ? selected.props.borderColor
-                        : "#cbd5e1"
-                    }
-                    onChange={(event) => patchElementProps({ borderColor: event.target.value, borderWidth: Number(selected.props.borderWidth ?? selected.props.strokeWidth ?? 0) || 0.3 })}
-                  />
-                </label>
-                <label className="rs-field">
-                  <span>{tr("rotation")}</span>
-                  <input
-                    type="number"
-                    step={1}
-                    value={Number(selected.props.rotation ?? 0)}
-                    onChange={(event) => patchElementProps({ rotation: Number(event.target.value) })}
-                  />
-                </label>
-                <label className="rs-check">
-                  <input
-                    type="checkbox"
-                    checked={selected.props.wrap !== false}
-                    onChange={(event) => patchElementProps({ wrap: event.target.checked })}
-                  />
-                  <span>{tr("wrapText")}</span>
-                </label>
-              </div>
-              <label className="rs-field">
-                <span>{tr("fontFamily")}</span>
-                <input
-                  value={String(selected.props.font ?? "")}
-                  placeholder="Helvetica, Arial, sans-serif"
-                  onChange={(event) => setOptionalProp("font", event.target.value)}
-                />
-              </label>
-              <div className="rs-grid2">
-                <label className="rs-field">
-                  <span>{tr("fontWeight")}</span>
-                  <select
-                    value={String(selected.props.fontWeight ?? "400")}
-                    onChange={(event) => patchElementProps({ fontWeight: Number(event.target.value) })}
-                  >
-                    <option value="300">300</option>
-                    <option value="400">400</option>
-                    <option value="600">600</option>
-                    <option value="700">700</option>
-                  </select>
-                </label>
-                <label className="rs-field">
-                  <span>{tr("background")}</span>
-                  <input
-                    type="color"
-                    value={
-                      typeof selected.props.background === "string" &&
-                      /^#[0-9A-Fa-f]{6}$/.test(selected.props.background)
-                        ? selected.props.background
-                        : "#ffffff"
-                    }
-                    onChange={(event) => patchElementProps({ background: event.target.value })}
-                  />
-                </label>
-              </div>
-              <label className="rs-check">
-                <input
-                  type="checkbox"
-                  checked={selected.props.italic === true}
-                  onChange={(event) => patchElementProps({ italic: event.target.checked })}
-                />
-                <span>{tr("italic")}</span>
-              </label>
-              {selected.type === "field" && (
-                <label className="rs-field">
-                  <span>{tr("bindingPath")}</span>
-                  <input
-                    value={String(selected.bindings?.path ?? "")}
-                    onChange={(event) =>
-                      patchElement({ bindings: { ...selected.bindings, path: event.target.value } })
-                    }
-                  />
-                </label>
-              )}
-              {selected.type === "table" && document && document.datasets.length > 0 && (
-                <label className="rs-field">
-                  <span>{tr("dataset")}</span>
-                  <select
-                    value={String(selected.bindings?.path ?? "").split(".")[0] ?? ""}
-                    onChange={(event) =>
-                      patchElement({ bindings: { ...selected.bindings, path: event.target.value } })
-                    }
-                  >
-                    {document.datasets.map((dataset) => (
-                      <option key={dataset.id} value={dataset.id}>
-                        {dataset.id}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {selected.type === "table" && (() => {
-                const columns = Array.isArray(selected.props.columns) ? selected.props.columns as Array<Record<string, unknown>> : [];
-                const setColumn = (index: number, patch: Record<string, unknown>) => patchElementProps({ columns: columns.map((column, i) => i === index ? { ...column, ...patch } : column) });
-                return <section className="rs-table-columns"><h3>{tr("tableColumns")}</h3>
-                  <label className="rs-field"><span>{tr("bindingPath")}</span><input value={String(selected.bindings?.path ?? "")} onChange={(event) => patchElement({ bindings: { ...selected.bindings, path: event.target.value } })} /></label>
-                  <label className="rs-field"><span>{tr("rowHeight")}</span><input type="number" min="2" value={Number(selected.props.rowHeight ?? 7)} onChange={(event) => patchElementProps({ rowHeight: Math.max(2, Number(event.target.value) || 2) })} /></label>
-                  <label className="rs-check"><input type="checkbox" checked={selected.props.headerRepeat !== false} onChange={(event) => patchElementProps({ headerRepeat: event.target.checked })} /><span>{tr("repeatTableHeader")}</span></label>
-                  <label className="rs-field"><span>{tr("tableHeaderColor")}</span><input type="color" value={/^#[0-9a-f]{6}$/i.test(String(selected.props.tableHeaderColor ?? "")) ? String(selected.props.tableHeaderColor) : "#f1f4f8"} onChange={(event) => patchElementProps({ tableHeaderColor: event.target.value })} /></label>
-                  <label className="rs-field"><span>{tr("tableBorderColor")}</span><input type="color" value={/^#[0-9a-f]{6}$/i.test(String(selected.props.tableBorderColor ?? "")) ? String(selected.props.tableBorderColor) : "#bfc9d6"} onChange={(event) => patchElementProps({ tableBorderColor: event.target.value })} /></label>
-                  <label className="rs-field"><span>{tr("tableBorderWidth")}</span><input type="number" min="0" max="3" step="0.1" value={Number(selected.props.tableBorderWidth ?? 0.2)} onChange={(event) => patchElementProps({ tableBorderWidth: Math.max(0, Math.min(3, Number(event.target.value) || 0)) })} /></label>
-                  {columns.map((column, index) => <fieldset key={index} className="rs-column-settings"><legend>{tr("tableColumns")} {index + 1}</legend>
-                    <label className="rs-field"><span>{tr("columnKey")}</span><input aria-label={`${tr("columnKey")} ${index + 1}`} value={String(column.key ?? "")} onChange={(event) => setColumn(index, { key: event.target.value })} /></label>
-                    <label className="rs-field"><span>{tr("columnLabel")}</span><input aria-label={`${tr("columnLabel")} ${index + 1}`} value={String(column.label ?? "")} onChange={(event) => setColumn(index, { label: event.target.value })} /></label>
-                    <label className="rs-field"><span>{tr("columnGroup")}</span><input aria-label={`${tr("columnGroup")} ${index + 1}`} disabled={Array.isArray(selected.props.headerRows)} value={String(column.headerGroup ?? "")} onChange={(event) => setColumn(index, { headerGroup: event.target.value })} /></label>
-                    <label className="rs-field"><span>{tr("columnWidth")}</span><input aria-label={`${tr("columnWidth")} ${index + 1}`} type="number" min="1" value={Number(column.width ?? 1)} onChange={(event) => setColumn(index, { width: Math.max(1, Number(event.target.value) || 1) })} /></label>
-                    <label className="rs-field"><span>{tr("columnAlign")}</span><select aria-label={`${tr("columnAlign")} ${index + 1}`} value={String(column.align ?? "left")} onChange={(event) => setColumn(index, { align: event.target.value })}><option value="left">{tr("left")}</option><option value="center">{tr("center")}</option><option value="right">{tr("right")}</option></select></label>
-                    <label className="rs-field"><span>{tr("columnFormat")}</span><select aria-label={`${tr("columnFormat")} ${index + 1}`} value={String(column.format ?? (column.currency === true ? "currency" : "text"))} onChange={(event) => setColumn(index, { format: event.target.value, currency: false })}><option value="text">{tr("textFormat")}</option><option value="decimal">{tr("decimalFormat")}</option><option value="currency">{tr("currencyFormat")}</option><option value="percent">{tr("percentFormat")}</option></select></label>
-                    <label className="rs-field"><span>{tr("columnDecimals")}</span><input aria-label={`${tr("columnDecimals")} ${index + 1}`} type="number" min="0" max="6" value={Number(column.decimals ?? 2)} onChange={(event) => setColumn(index, { decimals: Math.max(0, Math.min(6, Number(event.target.value) || 0)) })} /></label>
-                    <button type="button" className="rs-danger" onClick={() => patchElementProps({ columns: columns.filter((_, i) => i !== index) })}>{tr("removeColumn")} {index + 1}</button>
-                  </fieldset>)}
-                  <button type="button" className="rs-ghost" onClick={() => { const used = new Set(columns.map((column) => String(column.key ?? ""))); let next = 1; while (used.has(`column${next}`)) next++; patchElementProps({ columns: [...columns, { key: `column${next}`, label: `Column ${next}`, width: 40, align: "left" }] }); }}>{tr("addColumn")}</button>
-                  <TableStructureEditor props={selected.props} columns={columns} language={language} onChange={(patch, remove = []) => { const props = { ...selected.props, ...patch }; for (const key of remove) delete props[key]; patchElement({ props }); }} />
-                  <TableRulesEditor props={selected.props} language={language} onChange={patchElementProps} />
-                  <h3>{tr("staticRows")}</h3>
-                  {(Array.isArray(selected.props.staticRows) ? selected.props.staticRows as Array<Record<string, unknown>> : []).map((row, rowIndex, rows) => <fieldset className="rs-column-settings" key={rowIndex}><legend>{tr("addRow")} {rowIndex + 1}</legend>
-                    {columns.map((column, columnIndex) => <label className="rs-field" key={columnIndex}><span>{String(column.label || column.key || columnIndex + 1)}</span><input aria-label={`${tr("staticRows")} ${rowIndex + 1} ${String(column.key ?? columnIndex)}`} value={String(row[String(column.key ?? "")] ?? "")} onChange={(event) => patchElementProps({ staticRows: rows.map((item, i) => i === rowIndex ? { ...item, [String(column.key ?? "")]: event.target.value } : item) })} /></label>)}
-                    <button type="button" className="rs-danger" onClick={() => patchElementProps({ staticRows: rows.filter((_, i) => i !== rowIndex) })}>{tr("removeRow")} {rowIndex + 1}</button>
-                  </fieldset>)}
-                  <button type="button" className="rs-ghost" onClick={() => patchElementProps({ staticRows: [...(Array.isArray(selected.props.staticRows) ? selected.props.staticRows : []), {}] })}>{tr("addRow")}</button>
-
-                </section>;
-              })()}
-              {(selected.type === "text" || selected.type === "field") && (() => {
-                const rules = Array.isArray(selected.conditions) ? selected.conditions : [];
-                const first = rules[0] && typeof rules[0] === "object" && !Array.isArray(rules[0]) ? rules[0] as Record<string, unknown> : {};
-                const update = (patch: Record<string, unknown>) => patchElement({ conditions: [{ ...first, ...patch }, ...rules.slice(1)] });
-                return <section className="rs-conditional"><h3>{tr("conditionalStyle")}</h3><p className="rs-hint">{language === "id" ? "Contoh: invoice.total > 1000000. Berlaku pada Preview dan PDF." : "Example: invoice.total > 1000000. Applies to Preview and PDF."}</p>
-                  <label className="rs-field"><span>{tr("conditionalWhen")}</span><input value={String(first.when ?? "")} onChange={(event) => update({ when: event.target.value })} placeholder="invoice.total > 1000000" /></label>
-                  <label className="rs-field"><span>{tr("conditionalColor")}</span><input type="color" value={/^#[0-9a-f]{6}$/i.test(String(first.color ?? "")) ? String(first.color) : "#111827"} onChange={(event) => update({ color: event.target.value })} /></label>
-                  <label className="rs-field"><span>{tr("conditionalFill")}</span><input type="color" value={/^#[0-9a-f]{6}$/i.test(String(first.background ?? "")) ? String(first.background) : "#ffffff"} onChange={(event) => update({ background: event.target.value })} /></label>
-                  {rules.length > 0 && <button type="button" className="rs-ghost danger" onClick={() => patchElement({ conditions: rules.slice(1) })}>{tr("conditionalRemove")}</button>}
-                </section>;
-              })()}
-              {selected.type === "barcode" && <>
-                <label className="rs-field"><span>{tr("barcodeKind")}</span>
-                  <select value={String(selected.props.barcodeKind)} onChange={event => patchElementProps({ barcodeKind: event.target.value })}>
-                    <option value="code128">Code 128</option>
-                    <option value="qrcode">QR Code</option>
-                  </select>
-                </label>
-                <label className="rs-field"><span>{tr("barcodeValue")}</span>
-                  <input maxLength={256} value={String(selected.props.barcodeValue ?? "")} onChange={event => patchElementProps({ barcodeValue: event.target.value })} />
-                </label>
-                <label className="rs-field"><span>{tr("barcodeBinding")}</span>
-                  <input placeholder="invoice.number" value={String(selected.bindings?.path ?? "")}
-                    onChange={event => patchElement({ bindings: { path: event.target.value } })} />
-                </label>
-              </>}
-              {selected.type === "image" && (
-                <>
-                  <label className="rs-field">
-                    <span>{tr("imageAlt")}</span>
-                    <input
-                      value={String(selected.props.alt ?? "")}
-                      onChange={(event) => patchElementProps({ alt: event.target.value })}
-                    />
-                  </label>
-                  <label className="rs-field">
-                    <span>{tr("imageFit")}</span>
-                    <select
-                      value={String(selected.props.fit ?? "contain")}
-                      onChange={(event) => patchElementProps({ fit: event.target.value })}
-                    >
-                      <option value="contain">contain</option>
-                      <option value="cover">cover</option>
-                    </select>
-                  </label>
-                  <div className="rs-grid2">
-                    {([ ["positionX", "imagePositionX"], ["positionY", "imagePositionY"] ] as const).map(([key, label]) => <label className="rs-field" key={key}><span>{tr(label)}</span><input aria-label={tr(label)} type="number" min="0" max="100" value={imagePosition(selected.props[key])} onChange={(event) => patchElementProps({ [key]: imagePosition(event.target.valueAsNumber) })} /></label>)}
-                  </div>
-                  <input
-                    ref={imageInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    hidden
-                    onChange={(event) => { importImage(event.target.files?.[0]); event.currentTarget.value = ""; }}
-                  />
-                  <span className="rs-hint">{tr("imagePasteHint")}</span>
-                  <button className="rs-ghost" onClick={() => imageInputRef.current?.click()}>
-                    {tr("chooseImage")}
-                  </button>
-                  <p className="rs-hint">{tr("imageImportHint")}</p>
-                  {typeof selected.props.src === "string" &&
-                    selected.props.src.startsWith("data:image") && (
-                      <div className="rs-image-actions">
-                        <img className="rs-image-thumb" src={selected.props.src} alt="" />
-                        <button type="button" className="rs-ghost" disabled={selected.props.contentLocked === true}
-                          onClick={() => setCropSource({ id: selected.id, src: String(selected.props.src), key: sampleKey })}>
-                          {tr("cropImage")}
-                        </button>
-                      </div>
-                    )}
-                </>
-              )}
-              <button className="rs-ghost danger" onClick={removeElement} disabled={hasDeleteLock} title={hasDeleteLock ? tr("deletionLocked") : undefined}>
-                {tr("remove")}
-              </button>
-            </section>
-          ) : (
-            <section>
-              <h3>{tr("page")}</h3>
-              {document && page ? (
-                <>
-                  <label className="rs-field">
-                    <span>{tr("pageSize")}</span>
-                    <select
-                      value={page.size}
-                      onChange={(event) => {
-                        const size = event.target.value as PageSizeName;
-                        const presets: Record<string, [number, number]> = {
-                          A4: [210, 297],
-                          A5: [148, 210],
-                          Letter: [215.9, 279.4],
-                          Legal: [215.9, 355.6],
-                        };
-                        const preset = presets[size] ?? [210, 297];
-                        const [short, long] = preset;
-                        patchDocument({
-                          page: {
-                            ...page,
-                            size,
-                            width: page.orientation === "landscape" ? long : short,
-                            height: page.orientation === "landscape" ? short : long,
-                          },
-                        });
-                      }}
-                    >
-                      {["A4", "A5", "Letter", "Legal"].map((size) => (
-                        <option key={size} value={size}>
-                          {size}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="rs-field">
-                    <span>{tr("orientation")}</span>
-                    <select
-                      value={page.orientation}
-                      onChange={(event) => {
-                        const orientation = event.target.value as PageOrientation;
-                        patchDocument({
-                          page: {
-                            ...page,
-                            orientation,
-                            width: page.height,
-                            height: page.width,
-                          },
-                        });
-                      }}
-                    >
-                      <option value="portrait">{tr("portrait")}</option>
-                      <option value="landscape">{tr("landscape")}</option>
-                    </select>
-                  </label>
-                  <div className="rs-grid2">
-                    {(["top", "right", "bottom", "left"] as const).map((side) => (
-                      <label className="rs-field" key={side}>
-                        <span>{side}</span>
-                        <input
-                          type="number"
-                          step={1}
-                          value={page.margins[side]}
-                          onChange={(event) =>
-                            patchDocument({
-                              page: {
-                                ...page,
-                                margins: { ...page.margins, [side]: Number(event.target.value) },
-                              },
-                            })
-                          }
-                        />
-                      </label>
-                    ))}
-                  </div>
-                  <p className="rs-hint">{tr("selectElement")}</p>
-                </>
-              ) : (
-                <p className="rs-hint">{tr("emptyDoc")}</p>
-              )}
-            </section>
-          )}
-        </aside>
+        {panels.right && <PanelResizer side="right" label={tr("resizeRightPanel")} width={rightWidth} onResize={setRightWidth} />}
+        {panels.right && <aside className="ui-panel right rs-right" aria-label={tr("properties")}>
+          <div className="ui-panel-body">
+            {document && (selectedElements.length
+              ? <ReportProperties key={selectedIds.join("|")} tr={tr} language={language} elements={selectedElements} spansBands={selectionSpansBands}
+                  layoutLocked={nothingMoves} deleteLocked={hasDeleteLock} isGroup={selectionIsGroup} moveTargets={moveTargets}
+                  sampleFields={sampleFields} datasets={document.datasets.map((dataset) => dataset.id)}
+                  wrap={<WrapControls tr={tr} elements={selectedElements} onProps={patchSelectionProps} onMessage={setMessage}
+                    editing={outlineId === selectedId} onEditing={(on) => setOutlineId(on ? selectedId : null)}
+                    texts={selectionSpansBands ? [] : document.bands.find((band) => band.elements.includes(selectedElements[0]!))?.elements.filter((element) => element.type === "text") ?? []} />}
+                  onProps={patchSelectionProps} onElement={(patch) => patchSelection(() => patch)}
+                  onBox={(change) => { if (!nothingMoves) patchSelection((element) => movable.includes(element.id) ? { box: { ...element.box, ...change(element) } } : {}); }}
+                  onPreset={applyPreset}
+                  onArrange={arrange} alignTo={alignTo} onAlignTo={setAlignTo} onGroup={groupSelection} onUngroup={ungroupSelection} onDuplicate={duplicateSelected}
+                  onRemove={removeElement} onMoveToSection={moveToSection} onImage={importImage}
+                  onCrop={() => { if (selected) setCropSource({ id: selected.id, src: String(selected.props.src), key: sampleKey }); }} />
+              : <PageProperties document={document} tr={tr} band={document.bands.find((band) => band.id === selectedBand)}
+                  onDocument={patchDocument} onBand={(patch) => { if (selectedBand) patchBand(selectedBand, patch); }} />)}
+            {!document && <p className="ui-hint rs-panel-empty">{tr("emptyDoc")}</p>}
+          </div>
+          {document && <PaletteDock word={tr} palettes={[
+            ...colorPalettes({
+              word: tr, targets: colorTargets(selectedElements), target: colorTarget, onTarget: setColorTarget, onColor: applyColor,
+              swatches: reportSwatches(document), swatchHint: tr("swatchCopied"),
+              onAddSwatch: (color) => patchDocument({ styleTokens: withSwatch(document, color) }),
+            }),
+            { id: "styles", label: tr("paletteStyles"), content: <StylePalette tr={tr} disabled={!selectedElements.length} names={savedStyles(document).map((style) => style.name)}
+              onPreset={applyPreset} onSave={saveStyle}
+              onUse={(index) => patchSelectionProps(stylePatch(savedStyles(document)[index]!.props))}
+              onRemove={(index) => patchDocument({ styleTokens: withStyles(document, savedStyles(document).filter((_, at) => at !== index)) })} /> },
+          ]} />}
+        </aside>}
       </div>
 
       <footer className="rs-status">
         {!!state.formats?.length && <button className="rs-ghost" onClick={() => setShowFormats(true)}>{tr("formats")}</button>}
         {message && <span className="ok">{message}</span>}
-        {errors.map((entry) => (
+        {fixedCount > 0 && <span className="rs-locked-count" role="status"><Icon name="lock" size={12} /> {tr("lockedStay").replace("{count}", String(fixedCount))}</span>}
+        {!creating && errors.map((entry) => (
           <span className="bad" key={entry}>
             {tr("errors")}: {entry}
           </span>
@@ -3050,6 +2280,8 @@ export default function ReportStudio({ token, language, onExit, context = "home"
           <span className="rs-hint">{tr("selectFolderFirst")}</span>
         )}
       </footer>
+      {menuAt && <ContextMenu label={tr("objectMenu")} menu={{ ...menuAt, entries: objectMenu(menuAt.ids) }} onClose={() => setMenuAt(null)} />}
+      {dropTarget?.refused && <div className="ui-drop-note" role="status" style={{ left: dropTarget.x + 14, top: dropTarget.y + 14 }}>{tr("dropRefused")}</div>}
       {pendingImport?.key === sampleKey && (
         <TabularImport sheets={pendingImport.sheets} dataset={pendingImport.dataset} tr={tr}
           schema={document?.datasets.find(dataset => dataset.id === pendingImport.dataset)}
@@ -3270,11 +2502,17 @@ function BandView({
   band,
   locale,
   scale,
-  selectedId,
   selectedIds,
+  movable,
+  frame,
+  outline,
+  guides,
+  drop,
+  unit,
   editingId,
   onSelect,
-  onBeginEdit,
+  onMenu,
+  onOpen,
   onCommitText,
   onBeginDrag,
   onResizeStart,
@@ -3285,14 +2523,21 @@ function BandView({
   band: ReportBand;
   locale: string;
   scale: number;
-  selectedId: string | null;
   selectedIds: string[];
+  movable: string[];
+  frame: Box | null;
+  outline: { id: string; tr: (key: ReportKey) => string; onChange: (points: Point[]) => void } | null;
+  guides: Guide[];
+  drop?: "true" | "refused";
+  unit: string;
   editingId: string | null;
   onSelect: (id: string, additive: boolean) => void;
-  onBeginEdit: (id: string) => void;
+  onMenu: (id: string, event: React.MouseEvent) => void;
+  /** A double-click: into a group first, then into the text. */
+  onOpen: (id: string) => void;
   onCommitText: (id: string, value: string) => void;
   onBeginDrag: (element: ReportElement, event: React.PointerEvent) => void;
-  onResizeStart: (element: ReportElement, handle: ResizeHandle, event: React.PointerEvent) => void;
+  onResizeStart: (handle: Handle, event: React.PointerEvent) => void;
   onDropElement: (
     type: PaletteType,
     x: number,
@@ -3305,6 +2550,8 @@ function BandView({
   return (
     <div
       className={`rs-band rs-band-${band.kind}`}
+      data-band-id={band.id}
+      data-drop={drop}
       style={{ height: band.height * scale }}
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes("text/rs-element")) event.preventDefault();
@@ -3322,11 +2569,11 @@ function BandView({
         );
       }}
     >
-      {band.elements.map((element) => (
+      {drawOrder(band.elements).map((element) => ({ element, lines: wrappedText(element, band.elements) })).map(({ element, lines }) => (
         <div
           key={element.id}
           data-id={element.id}
-          className={`rs-el rs-el-${element.type} ${element.props.outputHidden === true ? "rs-output-hidden" : ""} ${selectedIds.includes(element.id) ? "on" : ""} ${selectedIds.includes(element.id) && !editingId && element.props.layoutLocked !== true ? "movable" : ""}`}
+          className={`rs-el rs-el-${element.type} ${element.props.outputHidden === true ? "rs-output-hidden" : ""} ${selectedIds.includes(element.id) ? "on" : ""} ${movable.includes(element.id) && !editingId ? "movable" : ""} ${element.props.layoutLocked === true ? "locked" : ""}`}
           style={{
             left: element.box.x * scale,
             top: element.box.y * scale,
@@ -3337,7 +2584,7 @@ function BandView({
             background:
               typeof element.props.background === "string" ? element.props.background : undefined,
             fontSize: Number(element.props.fontSize ?? 9) * PT_TO_PX * (scale / MM_TO_PX),
-            fontFamily: typeof element.props.font === "string" ? element.props.font : undefined,
+            fontFamily: typeof element.props.font === "string" ? element.props.font : lines ? "Helvetica, Arial, sans-serif" : undefined,
             fontWeight: typeof element.props.fontWeight === "number" ? element.props.fontWeight : undefined,
             fontStyle: element.props.italic === true ? "italic" : undefined,
             lineHeight: typeof element.props.lineHeight === "number" ? element.props.lineHeight : undefined,
@@ -3372,23 +2619,27 @@ function BandView({
                 : undefined,
             whiteSpace: element.props.wrap === false ? "pre" : "pre-wrap",
           }}
+          // The browser would start its own drag from selected text or an image and cancel this one.
+          onDragStart={(event) => event.preventDefault()}
           onPointerDown={(event) => {
             event.stopPropagation();
             if (!event.isPrimary || event.button !== 0) return;
             onSelect(element.id, event.shiftKey || event.metaKey || event.ctrlKey);
-            if (element.type === "text" && event.detail === 2) return;
+            if ((element.type === "text" || element.groupId) && event.detail === 2) return;
             onBeginDrag(element, event);
           }}
           onDoubleClick={(event) => {
             event.stopPropagation();
-            if (element.type === "text") onBeginEdit(element.id);
+            onOpen(element.id);
           }}
+          onContextMenu={(event) => { event.stopPropagation(); onMenu(element.id, event); }}
         >
           {editingId === element.id && element.type === "text" ? (
             <textarea
               className="rs-inline-edit"
               defaultValue={String(element.props.text ?? "")}
               autoFocus
+              onFocus={(event) => event.target.select()}
               onBlur={(event) => onCommitText(element.id, event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Escape" || (event.key === "Enter" && !event.shiftKey)) {
@@ -3399,7 +2650,13 @@ function BandView({
             />
           ) : (
             <>
-          {element.type === "text" &&
+          {lines?.lines.map((line, index) => {
+            // Lines are placed inside the border. Without one, the canvas keeps a transparent border of 1px.
+            const border = (Number(element.props.borderWidth) || 0) > 0 ? Number(element.props.borderWidth) * scale : 1, { align } = element.props;
+            return <span key={index} className="rs-line" style={{ left: line.left * scale - border, top: line.top * scale - border, width: line.width * scale,
+              lineHeight: `${lines.lineHeight * scale}px`, textAlign: align === "right" || align === "center" ? align : "left" }}>{line.text}</span>;
+          })}
+          {element.type === "text" && !lines &&
             (element.props.list === "bullet" || element.props.list === "number"
               ? String(element.props.text ?? "")
                   .split("\n")
@@ -3476,29 +2733,12 @@ function BandView({
           )}
         </div>
       ))}
-      {band.elements
-        .filter((element) => selectedIds.length === 1 && element.id === selectedId && element.props.layoutLocked !== true)
-        .map((element) => (
-          <div
-            key={`handles-${element.id}`}
-            className="rs-handles"
-            style={{
-              left: element.box.x * scale,
-              top: element.box.y * scale,
-              width: element.box.width * scale,
-              height: element.box.height * scale,
-            }}
-          >
-            {HANDLES.map((handle) => (
-              <span
-                key={handle}
-                className={`rs-handle ${handle}`}
-                data-handle={handle}
-                onPointerDown={(event) => onResizeStart(element, handle, event)}
-              />
-            ))}
-          </div>
-        ))}
+      {band.elements.filter((element) => element.props.layoutLocked === true && selectedIds.includes(element.id)).map((element) =>
+        <span key={`lock-${element.id}`} className="ui-lock-mark" style={{ left: element.box.x * scale, top: element.box.y * scale }}><Icon name="lock" size={12} /></span>)}
+      {outline && band.elements.filter((element) => element.id === outline.id && ["tight", "through"].includes(wrapMode(element))).map((element) =>
+        <WrapPoints key={element.id} element={element} scale={scale} tr={outline.tr} onChange={outline.onChange} />)}
+      {frame && !outline && <SelectionFrame box={frame} scale={scale} prefix="rs" dataName="data-handle" shared={movable.length > 1} onResize={onResizeStart} />}
+      <GuideLines guides={guides} scale={scale} unit={unit} />
     </div>
   );
 }

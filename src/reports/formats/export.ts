@@ -8,6 +8,7 @@ import { exportDocx } from "./docx.js";
 import { parameterWarnings, withParameterDefaults } from "../core/parameters.js";
 import { reportBarcode } from "../core/barcode.js";
 import { outputDocument } from "../core/visibility.js";
+import { overflowingTexts } from "../core/text-wrap.js";
 
 export type ExportFormat = "html" | "csv" | "pdf" | "xlsx" | "docx";
 
@@ -106,6 +107,10 @@ export function exportReport(
     }
   } else if (barcodes.length && format === "xlsx") {
     warnings.push("XLSX: barcode graphics are omitted");
+  }
+  if (format === "pdf" || format === "html") {
+    const texts = overflowingTexts(doc, format);
+    if (texts.length) warnings.push(`${format.toUpperCase()}: ${texts.length} text object(s) need more height than their box has (${texts.slice(0, 5).join(", ")})`);
   }
   const base = slug(doc.title);
   if (format === "html") {

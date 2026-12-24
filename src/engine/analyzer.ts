@@ -397,22 +397,38 @@ function behaviors(text: string, client: boolean, next: boolean): string[] {
     list.push(client ? "client-component" : "server-component-candidate");
   return list.length ? list : ["stateless"];
 }
-function dynamicContext(node: ts.Node): string[] {
+const CONDITIONAL_JSX =
+  "This content appears only under a condition in code. Its text and simple properties can be edited; the condition, position and structure stay in code.";
+/** JSX a parent element renders through `{…}`. Conditional JSX without a call, callback, list or prop in between is still one place in the source. */
+function dynamicContext(node: ts.Node): { reasons: string[]; conditional: boolean } {
   const reasons: string[] = [];
+  let child = node;
   let p = node.parent;
+  let unresolved = false;
+  let onlyConditions = true;
   const boundary = owner(node);
   while (p && p !== boundary && !ts.isSourceFile(p)) {
-    if (ts.isJsxExpression(p))
+    if (ts.isJsxExpression(p)) {
       reasons.push(
         "JSX is rendered inside an expression; per-instance editing is unresolved.",
       );
+      if (!onlyConditions || !(ts.isJsxElement(p.parent) || ts.isJsxFragment(p.parent))) unresolved = true;
+    } else if (ts.isJsxElement(p) || ts.isJsxFragment(p)) onlyConditions = true;
+    else if (
+      !ts.isParenthesizedExpression(p) &&
+      !ts.isBinaryExpression(p) &&
+      !(ts.isConditionalExpression(p) && child !== p.condition)
+    )
+      onlyConditions = false;
     if (
       ts.isCallExpression(p) &&
       /\.(map|flatMap)\s*$/.test(p.expression.getText())
-    )
+    ) {
       reasons.push(
         "Repeated JSX shares one source; editing an individual rendered row is unsupported.",
       );
+      unresolved = true;
+    }
     if (
       ts.isConditionalExpression(p) ||
       (ts.isBinaryExpression(p) &&
@@ -423,9 +439,12 @@ function dynamicContext(node: ts.Node): string[] {
         ].includes(p.operatorToken.kind))
     )
       reasons.push("Conditional JSX is code-controlled.");
+    child = p;
     p = p.parent;
   }
-  return [...new Set(reasons)];
+  return reasons.length && !unresolved
+    ? { reasons: [CONDITIONAL_JSX], conditional: true }
+    : { reasons: [...new Set(reasons)], conditional: false };
 }
 function literal(expr: ts.Expression | undefined): {
   value: string | number | boolean | null;
@@ -686,6 +705,17 @@ async function readCompilerAliases(
   for (const configFile of configFiles) await visit(configFile, 0);
   return result;
 }
+/** Every edit analyzes the project again; files that did not change keep their syntax tree while memory allows. */
+const parsedSources = new Map<string, WeakRef<ts.SourceFile>>();
+function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const group = groups.get(key(item));
+    if (group) group.push(item);
+    else groups.set(key(item), [item]);
+  }
+  return groups;
+}
 export async function analyzeProject(
   inputRoot: string,
   options: {
@@ -862,12 +892,24 @@ export async function analyzeProject(
   } catch {}
   const sources = new Map<string, ts.SourceFile>();
   let processed = 0;
-  for (const file of paths) {
+  const elementsById = new Map<string, JsxElement>();
+  // Read ahead a few files at a time; one after another is slow in projects with many files.
+  const reads: Promise<{ text: string } | { error: unknown }>[] = [];
+  const readAhead = (index: number) => {
+    const file = paths[index];
+    if (file !== undefined && !reads[index])
+      reads[index] = readProjectFile(root, file).then((text) => ({ text }), (error: unknown) => ({ error }));
+  };
+  for (const [index, file] of paths.entries()) {
+    for (let next = index; next < index + 16; next++) readAhead(next);
     if (options.signal?.aborted) throw new Error("Analysis cancelled.");
     options.onProgress?.(++processed, file);
     let text: string;
     try {
-      text = await readProjectFile(root, file);
+      const read = await reads[index]!;
+      delete reads[index];
+      if ("error" in read) throw read.error;
+      text = read.text;
     } catch (error) {
       if (error instanceof InvalidUtf8Error) {
         const warning = `${file}: source is not valid UTF-8; excluded from analysis and editing.`;
@@ -921,7 +963,9 @@ export async function analyzeProject(
       }
       continue;
     }
-    const sf = parseSource(file, text);
+    const parsed = parsedSources.get(`${root}/${file}`)?.deref();
+    const sf = parsed?.text === text ? parsed : parseSource(file, text);
+    if (sf !== parsed) parsedSources.set(`${root}/${file}`, new WeakRef(sf));
     sources.set(file, sf);
     const imports: AnalysisReport["files"][number]["imports"] = [];
     for (const s of sf.statements)
@@ -1075,10 +1119,12 @@ export async function analyzeProject(
         const loc = location(sf, n, file);
         const id = `${file}:${loc.start}`;
         const tag = open.tagName.getText(sf);
-        const dyn = dynamicContext(n);
+        const { reasons: dyn, conditional: underCondition } = dynamicContext(n);
         const spread = open.attributes.properties.some(ts.isJsxSpreadAttribute);
         if (spread) dyn.push("Spread props have unresolved ownership.");
         if (parseErrors(sf).length) dyn.push("Source contains syntax errors.");
+        const conditional = underCondition && dyn.length === 1;
+        const locked = dyn.length > 0 && !conditional;
         const props: PropInfo[] = [];
         const events: JsxElement["events"] = [];
         const styleOrigins: JsxElement["styleOrigins"] = [];
@@ -1136,7 +1182,7 @@ export async function analyzeProject(
             name,
             ...lit,
             editable:
-              !dyn.length &&
+              !locked &&
               lit.kind !== "expression" &&
               known &&
               !["value", "checked"].includes(name),
@@ -1180,7 +1226,7 @@ export async function analyzeProject(
           editability: dyn.length ? "READ_ONLY" : "LIMITED",
           reasons: dyn,
           operations: dyn.length
-            ? []
+            ? conditional ? ["prop", ...(textChildren !== null ? ["text" as const] : [])] : []
             : [
                 "prop",
                 "event",
@@ -1192,6 +1238,7 @@ export async function analyzeProject(
                 "remove",
               ],
           dynamic: !!dyn.length,
+          ...(conditional ? { conditional: true as const } : {}),
           ownerComponent: own ? `${file}#${nameOf(own)}` : undefined,
           styleOrigins,
           behavior: behaviors(n.getText(sf), client, framework === "nextjs"),
@@ -1199,8 +1246,9 @@ export async function analyzeProject(
           references: { knownCount: 0, analysisComplete: false },
         };
         report.elements.push(el);
+        elementsById.set(id, el);
         if (parentId)
-          report.elements.find((e) => e.id === parentId)?.children.push(id);
+          elementsById.get(parentId)?.children.push(id);
         nextParent = id;
       }
       ts.forEachChild(n, (c) => findElements(c, nextParent));
@@ -1273,19 +1321,21 @@ export async function analyzeProject(
         if (imp.resolved) break;
       }
     }
+  const filesByPath = new Map(report.files.map((file) => [file.file, file]));
+  const componentsById = new Map([...report.components].reverse().map((component) => [component.id, component]));
+  const componentsByName = groupBy(report.components, (component) => component.name);
+  const componentsByFile = groupBy(report.components, (component) => component.source.file);
   for (const el of report.elements) {
-    const file = report.files.find((f) => f.file === el.source.file)!;
-    const local = report.components.find(
-      (c) => c.name === el.tag && c.source.file === el.source.file,
+    const file = filesByPath.get(el.source.file)!;
+    const local = componentsByName.get(el.tag)?.find(
+      (c) => c.source.file === el.source.file,
     );
     const imp = file.imports.find((i) => i.name === el.tag);
-    const sameName = report.components.filter(
-      (component) => component.name === el.tag && component.exported,
-    );
+    const sameName = (componentsByName.get(el.tag) ?? []).filter((component) => component.exported);
     const definition =
       local ??
-      report.components.find(
-        (c) => c.source.file === imp?.resolved && (c.name === el.tag || (imp?.kind === "lazy-default" && c.defaultExported)),
+      componentsByFile.get(imp?.resolved ?? "")?.find(
+        (c) => (c.name === el.tag || (imp?.kind === "lazy-default" && c.defaultExported)),
       ) ??
       (sameName.length === 1 ? sameName[0] : undefined);
     if (definition) {
@@ -1314,7 +1364,7 @@ export async function analyzeProject(
           shape &&
           prop.kind !== "expression" &&
           prop.kind !== "style" &&
-          !el.dynamic &&
+          (!el.dynamic || el.conditional) &&
           !/^on[A-Z]/.test(prop.name)
         ) {
           prop.editable =
@@ -1334,11 +1384,11 @@ export async function analyzeProject(
       for (const p of el.props) p.editable = false;
       el.operations = el.dynamic ? [] : ["insert", "duplicate"];
     }
-    if (!el.dynamic && el.editability !== "UNRESOLVED") {
+    if ((!el.dynamic || el.conditional) && el.editability !== "UNRESOLVED") {
       const editable = el.props.some((p) => p.editable) || el.text !== null;
-      el.editability = editable ? "EDITABLE" : "LIMITED";
+      el.editability = editable ? "EDITABLE" : el.dynamic ? "READ_ONLY" : "LIMITED";
     }
-    const own = report.components.find((c) => c.id === el.ownerComponent);
+    const own = componentsById.get(el.ownerComponent ?? "");
     if (own) {
       el.references = {
         knownCount: own.references.length,
@@ -1348,21 +1398,20 @@ export async function analyzeProject(
     }
   }
   for (const el of report.elements) {
-    const own = report.components.find((c) => c.id === el.ownerComponent);
+    const own = componentsById.get(el.ownerComponent ?? "");
     if (own) el.references.knownCount = own.references.length;
   }
+  const withEditable = new Set(report.elements.filter((e) => e.editability === "EDITABLE").map((e) => e.ownerComponent));
   for (const c of report.components) {
-    c.editability = report.elements.some(
-      (e) => e.ownerComponent === c.id && e.editability === "EDITABLE",
-    )
+    c.editability = withEditable.has(c.id)
       ? "LIMITED"
       : "READ_ONLY";
   }
+  // Token names start with "--", so a file without that text cannot use one.
+  const tokenFiles = report.files.filter((f) => sources.get(f.file)?.text.includes("--"));
   for (const token of report.styleTokens)
-    for (const f of report.files) {
-      const sf = sources.get(f.file);
-      if (sf?.text.includes(token.name)) token.consumers.push(f.file);
-    }
+    for (const f of tokenFiles)
+      if (sources.get(f.file)!.text.includes(token.name)) token.consumers.push(f.file);
   if (framework === "vite-react")
     report.routes.push({
       path: "/",

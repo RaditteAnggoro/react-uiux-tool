@@ -91,20 +91,34 @@ export function appendReportSections(parent: ReportDocumentV1, source: ReportDoc
     }
     return [...existing.values()];
   };
+  // Kept swatches and styles are only copied into objects, so two reports may keep different ones.
+  const kept = Object.fromEntries((["swatches", "styles"] as const).flatMap(key => {
+    const lists = [parent.styleTokens[key], source.styleTokens[key]].filter(Array.isArray) as unknown[][];
+    if (!lists.length) return [];
+    const known = new Set<string>();
+    return [[key, lists.flat().filter(entry => {
+      const mark = key === "styles" && entry && typeof entry === "object" ? String((entry as { name?: unknown }).name) : comparable(entry);
+      return !known.has(mark) && !!known.add(mark);
+    })]];
+  }));
   for (const [key, value] of Object.entries(source.styleTokens)) {
-    if (Object.hasOwn(parent.styleTokens, key) && comparable(parent.styleTokens[key]) !== comparable(value)) {
+    if (key !== "swatches" && key !== "styles" && Object.hasOwn(parent.styleTokens, key) && comparable(parent.styleTokens[key]) !== comparable(value)) {
       throw new Error(`Conflicting style token: ${key}`);
     }
   }
   const groups = new Map<string, string>();
   return { ...parent, datasets: merge(parent.datasets, source.datasets, "dataset"),
     parameters: merge(parent.parameters, source.parameters, "parameter"),
-    styleTokens: { ...source.styleTokens, ...parent.styleTokens },
+    styleTokens: { ...source.styleTokens, ...parent.styleTokens, ...kept },
     bands: [...parent.bands, ...source.bands.map((band, index) => ({
       ...band, id: `${prefix}-${index}`,
       kind: band.kind === "pageHeader" || band.kind === "pageFooter" ? "detail" as const : band.kind,
       elements: band.elements.map((element, offset) => {
         const next = { ...element, id: `${prefix}-${index}-${offset}` };
+        if (element.props.wrapAnchor !== undefined) {
+          const anchor = band.elements.findIndex(item => item.id === element.props.wrapAnchor);
+          next.props = { ...element.props, wrapAnchor: anchor < 0 ? undefined : `${prefix}-${index}-${anchor}` };
+        }
         if (element.groupId) {
           const group = groups.get(element.groupId) ?? `${prefix}-g${groups.size}`;
           groups.set(element.groupId, group);

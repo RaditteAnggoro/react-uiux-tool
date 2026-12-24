@@ -57,7 +57,9 @@ must not be represented as complete compatibility with arbitrary React/Next.js.
   in-scope function. Contracts are inferred only from grounded TS declarations, JS
   destructuring defaults, and static JSX usage. Hooks, new handler logic, imperative
   methods, backend actions, permissions, controlled bindings, spreads,
-  conditional/repeated JSX, and uncertain ownership are not rewritten speculatively.
+  repeated JSX, and uncertain ownership are not rewritten speculatively. In conditional JSX
+  only literal text and simple literal props change. Labels kept in data, such as an array
+  of tabs, are changed in the source.
 - A declared JavaScript prop with unresolved type accepts an explicitly chosen literal
   string, number or boolean. Its runtime type and business meaning are not verified;
   undeclared custom props and complex values still require source review.
@@ -130,10 +132,23 @@ it on LN02 requires an anonymized React checkout and the original steps.
   App preview can trigger real application requests when it loads.
 - Viewport presets change canvas width; they do not emulate every device API.
   This is a desktop editor, with limited inspection at narrow widths.
-- Supported React editor shortcuts include Esc, Command/Ctrl+Z to undo,
-  Command/Ctrl+Shift+Z or Command/Ctrl+Y to redo, Delete/Backspace, arrow movement,
-  Command/Ctrl+Arrow movement, and Command/Ctrl+Click or Shift+Click multi-selection.
-  Command palette and Command/Ctrl+S are not shipped there; Report Studio has Command/Ctrl+S.
+- React swatches list CSS variables whose value on `:root` is a color, or leads to one. Variables that
+  hold only channels, such as `0 0% 100%`, are left out. Swatches of native reports and `.yrf` copy
+  the color into the object, because those files have no reference to a named color.
+- React text wrapping writes inline CSS. Text only goes around an element when both are in the same
+  normal block; flex, grid and absolute layouts are refused with a reason. **Tight** needs one image
+  whose `src` is plain text and that the browser may read (same origin or CORS). An outline of your
+  own is typed as `polygon(...)`; it has no points to drag. `.yrf` offers only in front and behind.
+- Reusable report pieces stay in the browser where they were added and are lost when its site data is cleared.
+- The three editors share one shortcut table (user guide, section 11). Command+[ and Command+]
+  are also browser history keys on macOS; the takeover has not been checked in Safari.
+  A command palette is not shipped.
+- Moving, resizing, copying or deleting several React objects at once requires that they are in the
+  same source file. Copies stay within one component, several copied objects may not carry an `id`,
+  `name`, `key` or spread, and React objects cannot be grouped or dragged into another container.
+- A React object moves through its margins and resizes through `width` and `height`. A layout that
+  fixes either one (flex or grid sizing, `max-width`, inline text) returns it with a reason.
+  Alignment lines consider the neighbours in the same container and the container itself.
 - Code mode links to the saved source in desktop VS Code. An extension that
   embeds Studio and synchronizes selection remains open. Screenshot comparison
   requires a separate check.
@@ -176,8 +191,14 @@ External processes may still edit source or build inputs.
   repeated headers/footers, grouped sections, table row splitting, page X of Y.
   Design shows sections in the same order, but not page breaks or repeated rows.
   The PDF writer reports crosstabs that exceed the frame and table cells that
-  may be clipped. Text objects in fixed sections do not wrap in PDF: a line wider
-  than its box runs past the frame without a warning. Justified text is left-aligned.
+  may be clipped. Justified text is left-aligned in PDF. A single word that is wider than its box
+  still runs past it, and a long field value can run below its box without a warning.
+- Text goes around objects in the same section only. Tables, fields, text that continues on the next
+  page, text on one line and rotated objects do not take part. Lines are measured with the widths of
+  Helvetica, the PDF font: with a wider font in Design and HTML a line can come close to the object
+  or touch it. Justified text beside an object is left-aligned. An object cannot sit inside a line of
+  text or keep its place on the page while its section moves. Earlier versions of Studio ignore the
+  setting and draw the text behind the object.
 - The expression evaluator is available as a library and covered by unit tests, but
   the canvas inspector does not expose expression editing yet.
 - The design canvas renders bands in a single column; preview and exports use
@@ -223,7 +244,8 @@ External processes may still edit source or build inputs.
 - `.yrf` style edits change the vendor `style` declaration string only; the approximate
   canvas applies a small CSS subset (weight/style/decoration/size/colour/align) and the
   result is still not a vendor-rendered preview. Multi-select alignment stages raw-unit
-  geometry patches.
+  geometry patches. `.yrf` objects without a known layout, and protected ones, cannot be moved,
+  copied or deleted; `.yrf` has no groups.
 - `.yrf` scalar patches refuse duplicated JSON keys, preserve BOM/CRLF/Unicode and unknown
   vendor properties, and reject parent-directory symlinks. Save and Save copy apply the
   same validation for scripts and format-specific fields outside the local allowlist.
@@ -246,11 +268,11 @@ External processes may still edit source or build inputs.
   remains available. The native picker and manual path are available for changing
   folders. On Windows, the Explorer-style picker requires an interactive desktop
   session. Opening a React project never selects its root as the report folder by itself.
-- Basic formatting palette supports style presets, bold/italic/underline/strike, lists,
+- The Text and Appearance sections of native reports support style presets, bold/italic/underline/strike, lists,
   justify, line height, letter spacing, borders, wrap and rotation, plus multi-select,
-  six alignment modes, group/ungroup and group move. PDF simplifies these rich styles and
-  emits a warning. Font effects, arbitrary body-cell merges, real group resize and picture
-  effects are not implemented.
+  six alignment modes, group/ungroup, group move and one frame to resize several objects. PDF
+  simplifies these rich styles and emits a warning. Font effects, arbitrary body-cell merges and
+  picture effects are not implemented.
 - Canvas supports pointer move, eight resize handles, 1 mm snapping (toggle + Alt bypass),
   palette click and drag-to-band, Alt+Arrow keyboard resize, numeric X/Y/W/H and undo/redo.
   A Design object can lock its content or be hidden from preview and exports. Code can
@@ -268,11 +290,12 @@ External processes may still edit source or build inputs.
   of clipped, and the status bar reports an overflow count. There is no automatic
   fit-to-box or silent resize.
 
-- React's formatting palette applies individual supported CSS properties to editable
-  JSX styles. Report-specific presets, automatic list creation, and identical toolbar
-  behavior across React, native reports and `.yrf` are not implemented. Native
+- The Style tab of the React editor writes inline styles. It shows the values that an object's
+  own `style` sets; a value from a class or stylesheet reads **From CSS** and is not shown.
+  Only the CSS properties in the Advanced list can be written. Automatic list creation is not
+  available in React. Native
   groups can span sections. Align uses the coordinate system of a single section.
-  The `.yrf` palette adds experimental text, field, box, and line objects. Advanced
+  The `.yrf` Add tab adds experimental text, field, box, and line objects. Advanced
   vendor objects have limited visual controls.
 
 - WaiReport lines stored as endpoints can be moved or resized; other objects without

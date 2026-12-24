@@ -9,6 +9,8 @@ export {
 export {
   createPatch,
   createMultiStylePatch,
+  createMultiDuplicatePatch,
+  createMultiRemovePatch,
   applyPatch,
   undoPatch,
   unifiedDiff,
