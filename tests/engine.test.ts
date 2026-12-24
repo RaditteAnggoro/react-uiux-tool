@@ -1091,6 +1091,18 @@ test("grouped edits keep every object identifiable and accept one hundred object
     await f.cleanup();
   }
 });
+test("ids of the version that the page still shows survive any number of edits", () => {
+  const element = (start: number) => ({ id: `App.tsx:${start}`, source: { file: "App.tsx", start } }) as Parameters<RenderedIds["apply"]>[1][number];
+  const run = (shown: string[]) => {
+    const rendered = new RenderedIds();
+    rendered.shown = new Set(shown);
+    for (let step = 0; step < 30; step++)
+      rendered.apply({ file: "App.tsx", beforeHash: `v${step}`, afterHash: `v${step + 1}` }, [element(step)], () => `App.tsx:${step + 1}`);
+    return rendered;
+  };
+  assert.equal(run(["v0"]).toCurrent("App.tsx:0", "v0"), "App.tsx:30");
+  assert.equal(Object.keys(run(["v0"]).toRendered("App.tsx:30")).length, 13, "other old versions are still dropped");
+});
 test("direct canvas movement updates both axes of one element atomically", async () => {
   const source =
     'export default function App(){return <main><button>Move me</button></main>}';

@@ -12,8 +12,9 @@ const tidyBox = (box: Box): Box => ({ x: tidy(box.x), y: tidy(box.y), width: tid
 /** Objects are positioned from the left margin, so only the printable width is available to them. */
 export const contentWidth = ({ page }: ReportDocumentV1) => page.width - page.margins.left - page.margins.right;
 
-export const canHold = (band: ReportBand, elements: ReportElement[]) => {
-  const ids = new Set(elements.map((element) => element.id));
+/** Whether a section has room for these objects. Copies come on top of the objects they were made from. */
+export const canHold = (band: ReportBand, elements: ReportElement[], copies = false) => {
+  const ids = new Set(copies ? [] : elements.map((element) => element.id));
   const top = Math.min(...elements.map((element) => element.box.y));
   const bottom = Math.max(...elements.map((element) => element.box.y + element.box.height));
   const tables = [...elements, ...band.elements.filter((element) => !ids.has(element.id))].filter((element) => element.type === "table");
@@ -22,6 +23,14 @@ export const canHold = (band: ReportBand, elements: ReportElement[]) => {
 
 const shifted = (element: ReportElement, dx: number, dy: number): ReportElement =>
   dx || dy ? { ...element, box: { ...element.box, x: element.box.x + dx, y: element.box.y + dy } } : element;
+
+/** Whether a section has room for these objects and for the ones that follow their texts into it. */
+export const canReceive = (document: ReportDocumentV1, band: ReportBand, elements: ReportElement[]) => {
+  const ids = new Set(elements.map((element) => element.id)), texts = new Set(elements.filter((element) => element.type === "text").map((element) => element.id));
+  // A follower finds its own place in the section, so only its height matters.
+  return canHold(band, elements) && document.bands.every((owner) => owner === band || owner.elements.every((element) =>
+    ids.has(element.id) || !texts.has(String(element.props.wrapAnchor)) || element.props.layoutLocked === true || element.box.height <= band.height));
+};
 
 /** Moves a selection by one offset. `freeY` lets it leave its section while a drag is still going on. */
 export function offsetObjects(document: ReportDocumentV1, ids: string[], dx: number, dy: number, freeY = false): ReportDocumentV1 {
@@ -85,7 +94,7 @@ export function dropObjects(
   const band = document.bands.find((item) => item.id === target?.bandId);
   if (!band || !target || owners.length !== 1 || owners[0] === band) return { document: offsetObjects(document, ids, dx, dy), refused: false };
   const elements = owners[0]!.elements.filter((element) => ids.includes(element.id));
-  if (!canHold(band, elements)) return { document, refused: true };
+  if (!canReceive(document, band, elements)) return { document, refused: true };
   const range = groupOffsetRange(elements.map((element) => element.box), { width: contentWidth(document), height: band.height });
   const top = Math.min(...elements.map((element) => element.box.y)), bottom = Math.max(...elements.map((element) => element.box.y + element.box.height));
   // The objects enter a new section, so they must end up inside it.
@@ -216,7 +225,7 @@ export function pasteObjects(
   const bands = document.bands.map((band) => {
     const chosen = landing.filter((item) => item.bandId === band.id).map((item) => item.element);
     if (!chosen.length) return band;
-    if (!canHold(band, chosen)) { refused = true; return band; }
+    if (!canHold(band, chosen, true)) { refused = true; return band; }
     const range = groupOffsetRange(chosen.map((element) => element.box), { width: contentWidth(document), height: band.height });
     const bottom = Math.max(...chosen.map((element) => element.box.y + element.box.height));
     // Objects from a taller section are pulled up until they fit.
@@ -245,8 +254,10 @@ const copyOf = (element: ReportElement, dx: number, dy: number, names: Map<strin
 };
 
 /** Copies a selection inside its own sections. Copied groups become new groups. */
-export function copyObjects(document: ReportDocumentV1, ids: string[], stamp: string): { document: ReportDocumentV1; ids: string[] } {
+export function copyObjects(document: ReportDocumentV1, ids: string[], stamp: string): { document: ReportDocumentV1; ids: string[]; refused: boolean } {
   const originals = document.bands.flatMap((band) => band.elements).filter((element) => ids.includes(element.id));
+  // A section prints one table, so a second one would show the rows of the first.
+  if (originals.some((element) => element.type === "table")) return { document, ids, refused: true };
   const copyId = copyNames(originals, stamp), groupId = copyGroups(originals, stamp);
   const bands = document.bands.map((band) => {
     const chosen = band.elements.filter((element) => copyId.has(element.id));
@@ -256,5 +267,5 @@ export function copyObjects(document: ReportDocumentV1, ids: string[], stamp: st
     const copies = chosen.map((element) => copyOf(element, dx, dy, copyId, groupId));
     return { ...band, elements: [...band.elements, ...copies] };
   });
-  return { document: { ...document, bands }, ids: originals.map((element) => copyId.get(element.id)!) };
+  return { document: { ...document, bands }, ids: originals.map((element) => copyId.get(element.id)!), refused: false };
 }

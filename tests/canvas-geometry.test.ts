@@ -138,6 +138,14 @@ test("pasted report objects get new ids and refuse a section that is too low", (
   assert.ok(added[0]!.groupId && added[0]!.groupId !== "g" && added[0]!.groupId === added[1]!.groupId);
   assert.equal(pasteObjects(document, copied, "x2", "band-2", 4).refused, true);
 });
+test("a section keeps one table when objects are copied or pasted", () => {
+  const document = report({ height: 60, elements: [text("a", 5, 5), { ...text("rows", 0, 20), type: "table" }] }, { height: 60, elements: [] });
+  const copied = copiedObjects(document, ["rows"]);
+  assert.equal(pasteObjects(document, copied, "x1", "band-1", 4).refused, true);
+  assert.equal(pasteObjects(document, copied, "x2", "band-2", 4).refused, false);
+  assert.equal(pasteObjects(document, [...copied, ...copied], "x3", "band-2", 4).refused, true);
+  assert.deepEqual(copyObjects(document, ["a", "rows"], "x4"), { document, ids: ["a", "rows"], refused: true });
+});
 test("the script for the preview frame is valid and carries the shared rules", () => {
   const source = bridgeSource("http://127.0.0.1:4000");
   assert.doesNotThrow(() => new Function(source));

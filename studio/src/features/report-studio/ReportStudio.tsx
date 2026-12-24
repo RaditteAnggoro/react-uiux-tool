@@ -32,7 +32,7 @@ import { asRecord, csvToRecords, parseCsv } from "../../../../src/reports/core/d
 import { imagePosition } from "../../../../src/reports/core/image-position";
 import { appendPdfPages, appendReportSections } from "./report-imports";
 import {
-  arrangeObjects, boxesFrom, canHold, contentWidth, copiedObjects, COPY_OFFSET_MM, copyObjects, dropObjects, followTexts, movableIds, offsetObjects, orderObjects, pasteObjects,
+  arrangeObjects, boxesFrom, canReceive, contentWidth, copiedObjects, COPY_OFFSET_MM, copyObjects, dropObjects, followTexts, movableIds, offsetObjects, orderObjects, pasteObjects,
   resizeObjects, snapTargets, type CopiedObject,
 } from "./move-objects";
 import {
@@ -716,7 +716,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   const hasDeleteLock = selectedElements.some(element => element.props.deleteLocked === true);
   const moveBottom = moveElements.reduce((bottom, element) => Math.max(bottom, element.box.y + element.box.height), 0);
   const moveTargets = document?.bands.filter(band =>
-    moveElements.length > 0 && !hasLayoutLock && canHold(band, moveElements) &&
+    moveElements.length > 0 && !hasLayoutLock && canReceive(document, band, moveElements) &&
     moveElements.some(element => !band.elements.includes(element))
   ) ?? [];
 
@@ -1023,6 +1023,8 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   const duplicateSelected = () => {
     if (!document || !selectedElements.length) return;
     const copies = copyObjects(document, selectedIds, Date.now().toString(36));
+    setMessage(copies.refused ? tr("sectionTooSmall") : "");
+    if (copies.refused) return;
     commit(copies.document);
     selectIds(copies.ids);
   };
@@ -1378,7 +1380,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
       const target = drag.snapshot.bands.find((band) => band.id === over?.id);
       setDropTarget(target && owners.length === 1 && owners[0] !== target ? {
         bandId: target.id, x: event.clientX, y: event.clientY,
-        refused: !canHold(target, owners[0]!.elements.filter((element) => drag.ids.includes(element.id))),
+        refused: !canReceive(drag.snapshot, target, owners[0]!.elements.filter((element) => drag.ids.includes(element.id))),
       } : null);
     };
     const resize = (event: PointerEvent) => {

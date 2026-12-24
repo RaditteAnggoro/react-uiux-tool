@@ -166,6 +166,10 @@ test("an object that belongs to a text moves with it, also to another section", 
   const dropped = followTexts(before, dropObjects(before, ["t"], 0, 0, { bandId: "two", offsetY: 0 }).document);
   assert.equal(box(dropped, "i"), undefined);
   assert.deepEqual(box(dropped, "i", 1), tied.box);
+  // An object that is too high for the other section keeps its text here as well.
+  const high = report([make("t", "text", [10, 10, 40, 10], { text: "Hi" }), make("i", "rect", [30, 0, 10, before.bands[1]!.height + 1], { wrapAnchor: "t" })]);
+  assert.deepEqual(dropObjects(high, ["t"], 0, 0, { bandId: "two", offsetY: 0 }), { document: high, refused: true });
+  assert.equal(dropObjects(high, ["i"], 0, 0, { bandId: "two", offsetY: 0 }).refused, true);
   // A wider text keeps the object in place.
   const wider = { ...before, bands: before.bands.map((band) => ({ ...band, elements: band.elements.map((element) => element.id === "t" ? { ...element, box: { ...element.box, x: 5, width: 45 } } : element) })) };
   assert.equal(followTexts(before, wider), wider);

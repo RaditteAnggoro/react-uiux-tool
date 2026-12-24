@@ -77,6 +77,8 @@ export const sourceVersion = (hash: string) => hash.slice(0, 10);
  */
 export class RenderedIds {
   private files = new Map<string, Map<string, Map<string, string | null>>>();
+  /** The versions the open page shows. It keeps an old one for as long as it only moves objects in place. */
+  shown: ReadonlySet<string> = new Set();
   apply(change: { file: string; beforeHash: string; afterHash: string }, elements: readonly JsxElement[], remap: (id: string) => string | null) {
     const versions = this.files.get(change.file) ?? new Map<string, Map<string, string | null>>();
     this.files.set(change.file, versions);
@@ -84,7 +86,7 @@ export class RenderedIds {
     for (const ids of versions.values()) for (const [rendered, current] of ids) ids.set(rendered, current && remap(current));
     // Undo can bring back an earlier version, whose ids then need no translation.
     versions.delete(sourceVersion(change.afterHash));
-    for (const version of [...versions.keys()].slice(0, -MAX_VERSIONS)) versions.delete(version);
+    for (const version of [...versions.keys()].slice(0, -MAX_VERSIONS)) if (!this.shown.has(version)) versions.delete(version);
   }
   toCurrent(id: string, version: unknown): string | null {
     const ids = typeof version === "string" ? this.files.get(id.slice(0, id.lastIndexOf(":")))?.get(version) : undefined;

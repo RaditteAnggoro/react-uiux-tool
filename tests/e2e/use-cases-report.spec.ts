@@ -27,8 +27,13 @@ async function start(page: Page, root: string, flow: "Create new report" | "Open
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: /Report Studio/ }).click();
   await page.getByRole("dialog").getByRole("button", { name: flow }).click();
-  await page.getByPlaceholder("/path/to/reports").fill(root);
-  await page.getByRole("button", { name: "Use folder" }).click();
+  const field = page.getByPlaceholder("/path/to/reports");
+  await expect(field).not.toHaveValue("");
+  // The last folder is opened again by itself. Its name differs from `root` where the temporary folder is a link.
+  if (await field.inputValue() !== root) {
+    await field.fill(root);
+    await page.getByRole("button", { name: "Use folder" }).click();
+  }
   await expect(page.getByRole("button", { name: "Use folder" })).toBeDisabled();
 }
 const pick = (page: Page, file: string) => page.locator(".rs-files button").filter({ hasText: file }).first().click();

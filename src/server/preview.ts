@@ -617,6 +617,7 @@ export function bridgeSource(parentOrigin: string): string {
       if(panHeld||tool==='text')document.head.append(panStyle);else panStyle.remove();
     };
     const isMac=/Mac|iPhone|iPad/.test(navigator.platform);
+    const postKey = event => parent.postMessage({type:'uiux:key',key:event.key,code:event.code,ctrlKey:event.ctrlKey,metaKey:event.metaKey,shiftKey:event.shiftKey},parentOrigin);
     const openMenu = (x,y) => {
       const target=elementAt(x,y)?.closest('[data-uiux-id]');
       if(target&&!selectedMany.includes(target))choose(target);
@@ -629,6 +630,7 @@ export function bridgeSource(parentOrigin: string): string {
           // The page must not see these events; typing itself still works.
           event.stopImmediatePropagation();
           if(event.type==='keydown'&&!event.isComposing&&(event.key==='Escape'||event.key==='Enter'&&!event.shiftKey)){event.preventDefault();closeText(event.key==='Enter');}
+          else if(event.type==='keydown'&&(event.ctrlKey||event.metaKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='s'){event.preventDefault();closeText(true);postKey(event);}
           return;
         }
         if(event.type==='pointerdown')closeText(true);
@@ -747,7 +749,7 @@ export function bridgeSource(parentOrigin: string): string {
       if(command&&!event.shiftKey&&'saydgecv[]'.includes(event.key.toLowerCase())&&event.key.toLowerCase()!=='y'||command&&event.shiftKey&&event.key.toLowerCase()==='g'||
         !command&&event.shiftKey&&!event.altKey&&['Digit0','Digit1'].includes(event.code)){
         event.preventDefault();event.stopImmediatePropagation();
-        parent.postMessage({type:'uiux:key',key:event.key,code:event.code,ctrlKey:event.ctrlKey,metaKey:event.metaKey,shiftKey:event.shiftKey},parentOrigin);return;
+        postKey(event);return;
       }
       if((event.ctrlKey||event.metaKey)&&!event.shiftKey&&event.key.toLowerCase()==='z'){
         event.preventDefault();event.stopImmediatePropagation();
@@ -839,6 +841,8 @@ export function bridgeSource(parentOrigin: string): string {
         });
         parent.postMessage({type:'uiux:verified',missed},parentOrigin);
       }));
+      // Studio holds a key back until this answer, which follows every click that came before it.
+      if(event.data?.type==='uiux:turn'&&Number.isSafeInteger(event.data.token))parent.postMessage({type:'uiux:turn',token:event.data.token},parentOrigin);
       if(event.data?.type==='uiux:select'){selected=findPosition(event.data);selectedMany=selected?[selected]:[];show(selected);showMany();}
       if(event.data?.type==='uiux:select-many'){
         selectedMany=(Array.isArray(event.data.selections)?event.data.selections:[]).map(findPosition).filter(Boolean);
@@ -849,6 +853,7 @@ export function bridgeSource(parentOrigin: string): string {
         const scale=Number(event.data.scale);canvasScale=scale>0?scale:1;
         show(selected);showMany();
         movablePositions=(Array.isArray(event.data.selections)?event.data.selections:[]).filter(Boolean);updateCursors();
+        parent.postMessage({type:'uiux:versions',versions:[...new Set(Array.from(document.querySelectorAll('[data-uiux-version]'),el=>el.getAttribute('data-uiux-version')))]},parentOrigin);
         if(typeof event.data.placeKey==='string'){
           const places=selectedMany.map(el=>{const host=hostOf(el);return host.parentElement&&/flex|grid/.test(getComputedStyle(host.parentElement).display)?'container':/absolute|fixed/.test(getComputedStyle(host).position)?'positioned':'';});
           parent.postMessage({type:'uiux:place-kind',key:event.data.placeKey,place:places.find(Boolean)||''},parentOrigin);
@@ -1009,7 +1014,8 @@ export class ProjectPreview {
     const contexts = new Set<string>();
     // A file the tool cannot read safely (for example one that is not UTF-8) simply adds no provider.
     const text = await readProjectFile(this.root, file).catch(() => "");
-    if (/\buse(?:Context)?\s*\(/.test(text)) {
+    // Only the name counts here, because an import can give the hook another name.
+    if (/\buse(?:Context)?\b/.test(text)) {
       const source = parseSource(file, text);
       const reactNames = new Set<string>();
       const hooks = new Set<string>();

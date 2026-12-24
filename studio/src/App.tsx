@@ -750,6 +750,18 @@ export default function App() {
   latest.current = { report, selectedId, selectedIds, previewState };
   /** The canvas commands, always with the values of the latest drawing. */
   const runAction = useRef<(action: CanvasAction | "copy" | "paste") => void>(() => {});
+  /** The keys that act on the selection, also with the latest values. */
+  const selectionKeys = useRef({ remove: () => {}, nudge: (_key: string, _step: number) => {}, clear: () => {} });
+  const waitingKeys = useRef<Array<{ token: number; run: () => void }>>([]);
+  const lastKeyToken = useRef(0);
+  const releaseKeys = (token: number) => {
+    while (waitingKeys.current[0] && waitingKeys.current[0].token <= token) flushSync(waitingKeys.current.shift()!.run);
+  };
+  /**
+   * The canvas reports a click with a message, and a key pressed right after the click can overtake it.
+   * The key therefore waits for an answer from the canvas, which comes after everything it sent before.
+   */
+  const afterCanvas = useRef<(run: () => void) => void>(() => {});
   const canvasWheel = useRef<{ zoom: (direction: 1 | -1) => void; at: { x: number; y: number } | null; turn: ReturnType<typeof wheelZoom> }>(null!);
   canvasWheel.current ??= { zoom: () => {}, at: null, turn: wheelZoom((direction) => canvasWheel.current.zoom(direction)) };
   const applyReport = (value: AnalysisReport, change?: SourcePatch) => {
@@ -970,6 +982,14 @@ export default function App() {
           key, code, ctrlKey: event.data.ctrlKey === true, metaKey: event.data.metaKey === true, shiftKey: event.data.shiftKey === true, altKey: false,
         }) : null;
         if (action) runAction.current(action);
+        return;
+      }
+      if (event.data?.type === "uiux:turn") {
+        if (Number.isSafeInteger(event.data.token)) releaseKeys(event.data.token);
+        return;
+      }
+      if (event.data?.type === "uiux:versions") {
+        if (Array.isArray(event.data.versions)) renderedIds.current.shown = new Set(event.data.versions.filter((version: unknown) => typeof version === "string").slice(0, 500));
         return;
       }
       if (event.data?.type === "uiux:wheel") {
@@ -1229,8 +1249,8 @@ export default function App() {
         if ((data?.type === "uiux:move" || data?.type === "uiux:resize") && !placing) cancelPlacement();
       }
     };
-    // A key pressed right after a click has to find the new selection, not the previous one.
-    const receive = (event: MessageEvent) => ["uiux:select", "uiux:marquee", "uiux:context"].includes(event.data?.type)
+    // What follows a click or an edit has to find the new state, not the previous one.
+    const receive = (event: MessageEvent) => ["uiux:select", "uiux:marquee", "uiux:context", "uiux:text"].includes(event.data?.type)
       ? flushSync(() => handler(event)) : handler(event);
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
@@ -1383,7 +1403,7 @@ export default function App() {
       // Text that someone selected on the page is copied by the browser.
       if (action === "copy" && !getSelection()?.isCollapsed) return;
       event.preventDefault();
-      if (!event.repeat || action === "undo" || action === "redo") runAction.current(action);
+      if (!event.repeat || action === "undo" || action === "redo") afterCanvas.current(() => runAction.current(action));
     };
     // Holding Space moves the page in the canvas. The canvas does not take focus, so its frame has to be told.
     const pan = (held: boolean) => (event: KeyboardEvent) => {
@@ -1463,33 +1483,32 @@ export default function App() {
         }
       }
       if (modal) return;
+      // Nothing on the page has focus, so the key may belong to a click that is still on its way.
+      const afterClick = mode === "design" && target === document.body;
       const typing =
         target.isContentEditable ||
         ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
       if (
         !typing &&
         !event.repeat &&
-        selected &&
+        (selected || afterClick) &&
         ["Delete", "Backspace"].includes(event.key)
       ) {
         event.preventDefault();
-        removeSelectedElement(selected);
+        afterCanvas.current(() => selectionKeys.current.remove());
         return;
       }
       if (
         !typing &&
         mode === "design" &&
-        selected &&
+        (selected || afterClick) &&
         ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(
           event.key,
         )
       ) {
         event.preventDefault();
-        nudgeElement(
-          selected,
-          event.key,
-          event.ctrlKey || event.metaKey ? 8 : 1,
-        );
+        const { key } = event, step = event.ctrlKey || event.metaKey ? 8 : 1;
+        afterCanvas.current(() => selectionKeys.current.nudge(key, step));
         return;
       }
       if (event.key === "Escape") {
@@ -1497,9 +1516,7 @@ export default function App() {
           postToCanvas({ type: "uiux:cancel" });
           return;
         }
-        setSelectedId(null);
-        setSelectedIds([]);
-        previewSelections.current.clear();
+        afterCanvas.current(() => selectionKeys.current.clear());
       }
     };
     window.addEventListener("keydown", handler);
@@ -2514,6 +2531,19 @@ export default function App() {
   const zoomBy = (direction: 1 | -1) => zoomTo(direction > 0
     ? Math.min(MAX_ZOOM, Math.floor(zoomPercent / 10) * 10 + 10) : Math.max(20, Math.ceil(zoomPercent / 10) * 10 - 10));
   canvasWheel.current.zoom = (direction) => { zoomBy(direction); canvasWheel.current.at = null; };
+  selectionKeys.current = {
+    remove: () => { if (selected) removeSelectedElement(selected); },
+    nudge: (key, step) => { if (selected) nudgeElement(selected, key, step); },
+    clear: () => { setSelectedId(null); setSelectedIds([]); previewSelections.current.clear(); },
+  };
+  afterCanvas.current = (run) => {
+    if (!preview || preview.kind === "next" || previewState !== "ready" || mode !== "design" || !frame.current) return run();
+    const token = ++lastKeyToken.current;
+    waitingKeys.current.push({ token, run });
+    postToCanvas({ type: "uiux:turn", token });
+    // A page that is busy or has stopped must not swallow the key.
+    window.setTimeout(() => releaseKeys(token), 300);
+  };
   runAction.current = (action) => {
     const group = selectedElements.length > 1 ? selectedElements : selected ? [selected] : [];
     if (action === "undo") requestUndo();

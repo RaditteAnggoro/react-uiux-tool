@@ -33,6 +33,12 @@ authoritative history; entries describe user-visible behavior.
   code controls say so at the pointer. **Element with settings** offers the same places.
 - Double-click plain text on the React canvas or a `.yrf` caption to edit it in place.
 - Line up React objects with their container or the page as well as with each other.
+- Apply a key that follows a click at once to the object that was clicked. Delete or Ctrl+D could still
+  act on the object selected before it.
+- Save text that is being typed on the React canvas with Ctrl+S.
+- Keep finding the right React object after many moves in a row.
+- Refuse a second table in one report section when copying, since it showed the rows of the first, and
+  refuse a section that is too low for an object that moves with its text.
 - Keep the keys of the React editor to that editor. Delete and Ctrl+Z in Report Studio could also
   change the React project that was open behind it.
 - Write new inline style properties without a stray space before the comma.

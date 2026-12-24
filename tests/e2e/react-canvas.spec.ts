@@ -369,6 +369,66 @@ test("Ctrl+A widens the selection, and the zoom and pan keys leave the draft alo
   await drafts(page, 0);
 });
 
+test("a key pressed right after a click acts on the object that was clicked", async ({ page }) => {
+  // The canvas reports a click later than the key arrives, as in a slower browser.
+  await page.addInitScript(() => {
+    if (window.top !== window) return;
+    window.addEventListener("message", (event) => {
+      if (!event.isTrusted || !String(event.data?.type).startsWith("uiux:")) return;
+      event.stopImmediatePropagation();
+      const { data, origin, source } = event;
+      setTimeout(() => window.dispatchEvent(new MessageEvent("message", { data, origin, source })), 60);
+    }, true);
+  });
+  const { frame, source } = await openProject(page);
+  await frame.locator(".a").click();
+  await expect(page.locator(".ui-object-name")).toHaveText("div");
+  await frame.locator(".first").click();
+  await page.keyboard.press("Delete");
+  await drafts(page, 1);
+  await settled(page);
+  await expect(frame.locator(".first")).toHaveCount(0);
+  await expect(frame.locator(".a")).toHaveCount(1);
+
+  await frame.locator("#unique").click();
+  await page.keyboard.press("ControlOrMeta+d");
+  await drafts(page, 2);
+  await settled(page);
+  await expect(frame.locator("#uniqueCopy")).toHaveText("Named");
+
+  await frame.locator(".second").click();
+  await page.keyboard.press("ArrowRight");
+  await drafts(page, 3);
+  await save(page);
+  expect(await source()).toContain('style={{ marginLeft: "1px" }} className="second"');
+});
+
+test("Ctrl+S while text is edited on the canvas saves that text", async ({ page }) => {
+  const { frame, source } = await openProject(page);
+  const field = frame.locator('textarea[data-uiux-overlay="text"]');
+  await frame.locator(".first").dblclick();
+  await expect(field).toBeFocused();
+  await page.keyboard.type("Saved at once");
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(field).toHaveCount(0);
+  await expect.poll(source).toContain("Saved at once</p>");
+  await drafts(page, 0);
+});
+
+test("an object is still found after many moves that leave the page open", async ({ page }) => {
+  const { frame, source } = await openProject(page);
+  await frame.locator(".first").click();
+  for (let step = 1; step <= 15; step += 1) {
+    await page.keyboard.press(step % 2 ? "ArrowRight" : "ArrowDown");
+    await drafts(page, step);
+    await expect(page.getByText("Working…", { exact: true })).toHaveCount(0);
+  }
+  await frame.locator(".second").click();
+  await expect(page.getByRole("textbox", { name: "Text content" })).toHaveValue("Second");
+  await save(page);
+  expect(await source()).toContain('style={{ marginLeft: "8px", marginTop: "7px" }} className="first"');
+});
+
 test("objects are spread evenly and lined up with their container", async ({ page }) => {
   const { frame } = await openProject(page);
   const [a, b, c] = [".a", ".b", ".c"].map((name) => frame.locator(name)) as [Locator, Locator, Locator];
