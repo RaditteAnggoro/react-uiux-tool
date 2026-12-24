@@ -20,10 +20,10 @@ import YrfInspector from "./YrfInspector";
 import ReportHelp from "./ReportHelp";
 import CanvasRulers from "./CanvasRulers";
 import ReportLayers from "./ReportLayers";
-import ReportProperties, { PageProperties, type AlignMode } from "./ReportProperties";
+import ReportProperties, { PageProperties } from "./ReportProperties";
 import { LinkedReports, ReportParameters } from "./ReportData";
 import { STYLE_PRESETS } from "./style-presets";
-import { rememberedZoom, rememberZoom, useCanvasTab } from "../../ui/canvas";
+import { dragMarquee, rememberedZoom, rememberZoom, useCanvasTab, useCanvasView } from "../../ui/canvas";
 import { Icon } from "../../ui/icons";
 import { IconButton, PanelResizer, PanelTabs, Section, usePanels, usePanelWidth, useStoredChoice } from "../../ui/panel";
 import { tableHeaderGroups, tableHeaderMatrix, tableHeaderTextColor } from "../../../../src/reports/core/table";
@@ -31,12 +31,21 @@ import { bandsInPrintOrder, pageNumberText } from "../../../../src/reports/core/
 import { asRecord, csvToRecords, parseCsv } from "../../../../src/reports/core/data";
 import { imagePosition } from "../../../../src/reports/core/image-position";
 import { appendPdfPages, appendReportSections } from "./report-imports";
-import { canHold, contentWidth, copyObjects, dropObjects, offsetObjects } from "./move-objects";
+import {
+  arrangeObjects, boxesFrom, canHold, contentWidth, copiedObjects, COPY_OFFSET_MM, copyObjects, dropObjects, movableIds, offsetObjects, orderObjects, pasteObjects,
+  resizeObjects, snapTargets, type CopiedObject,
+} from "./move-objects";
+import {
+  DRAG_START_PX, guidesFor, lockAxis, resizeFrame, smallestFrame, SNAP_PX, snapMove, snapResize, unionBox, type Box, type Guide, type Handle,
+} from "../../canvas/geometry";
+import { canvasAction, isTyping } from "../../ui/shortcuts";
+import { heldObjects, holdObjects } from "../../ui/clipboard";
+import { ContextMenu, isSelectionClick, type MenuEntry } from "../../ui/context-menu";
+import { GuideLines, SelectionFrame } from "../../ui/canvas-overlay";
+import { ALIGN_TO, type AlignTo, type ArrangeAction } from "../../ui/arrange";
 
 const MM_TO_PX = 96 / 25.4;
 const MIN_ELEMENT_MM = 2;
-const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const;
-type ResizeHandle = (typeof HANDLES)[number];
 const PT_TO_PX = 96 / 72;
 const BarcodePreview = lazy(() => import("./BarcodePreview"));
 const LEFT_TABS = ["layers", "add", "files", "data"] as const;
@@ -156,6 +165,14 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   const [savedJson, setSavedJson] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  /** Double-clicking a group opens it, so its objects can be selected one by one. */
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
+  const [alignTo, setAlignTo] = useStoredChoice<AlignTo>("uiux-align-to", ALIGN_TO, "selection");
+  const [guides, setGuides] = useState<{ bandId: string; list: Guide[] } | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ bandId: string; refused: boolean; x: number; y: number } | null>(null);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number; ids: string[] } | null>(null);
+  const pasted = useRef({ value: null as unknown, count: 0 });
+  const [scrollArea, setScrollArea] = useState<HTMLDivElement | null>(null);
   const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const [selectedBand, setSelectedBand] = useState<string | null>(null);
   const [tab, setTab] = useState<"design" | "code" | "preview">("design");
@@ -244,11 +261,15 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     target: Element;
     snapshot: ReportDocumentV1;
     next: ReportDocumentV1;
-    id: string;
-    handle: ResizeHandle;
+    ids: string[];
+    bandId: string;
+    handle: Handle;
     startX: number;
     startY: number;
-    box: ReportElement["box"];
+    /** The shared frame of the selection when the press started. */
+    frame: Box;
+    limits: { minWidth: number; minHeight: number };
+    targets: Box[];
   } | null>(null);
   const dragRef = useRef<{
     pointerId: number;
@@ -260,6 +281,9 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     startY: number;
     dx: number;
     dy: number;
+    bandId: string;
+    frame: Box;
+    targets: Box[];
   } | null>(null);
   /** Pressing one of several selected objects may start a group drag. Only a plain click narrows the selection. */
   const narrowOnRelease = useRef<string[] | null>(null);
@@ -671,6 +695,9 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     selectedIds.includes(element.id) || !!element.groupId && groupIds.has(element.groupId)) ?? [];
   const moveElementIds = new Set(moveElements.map(element => element.id));
   const hasLayoutLock = moveElements.some(element => element.props.layoutLocked === true);
+  const movable = useMemo(() => document ? movableIds(document, selectedIds) : [], [document, selectedIds]);
+  const fixedCount = selectedElements.length - movable.length;
+  const nothingMoves = selectedElements.length > 0 && movable.length === 0;
   const hasDeleteLock = selectedElements.some(element => element.props.deleteLocked === true);
   const moveBottom = moveElements.reduce((bottom, element) => Math.max(bottom, element.box.y + element.box.height), 0);
   const moveTargets = document?.bands.filter(band =>
@@ -691,32 +718,11 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     selectIds(moved.map(element => element.id));
   };
 
-  const alignSelection = (mode: AlignMode) => {
-    if (!document || selectedElements.length < 2 || selectionSpansBands || hasLayoutLock) return;
-    const boxes = selectedElements.map((element) => element.box);
-    const minX = Math.min(...boxes.map((box) => box.x));
-    const maxRight = Math.max(...boxes.map((box) => box.x + box.width));
-    const minY = Math.min(...boxes.map((box) => box.y));
-    const maxBottom = Math.max(...boxes.map((box) => box.y + box.height));
-    const centerX = boxes.reduce((sum, box) => sum + box.x + box.width / 2, 0) / boxes.length;
-    const centerY = boxes.reduce((sum, box) => sum + box.y + box.height / 2, 0) / boxes.length;
-    commit({
-      ...document,
-      bands: document.bands.map((band) => ({
-        ...band,
-        elements: band.elements.map((element) => {
-          if (!selectedIds.includes(element.id)) return element;
-          const box = { ...element.box };
-          if (mode === "left") box.x = minX;
-          if (mode === "right") box.x = Math.max(0, maxRight - box.width);
-          if (mode === "centerH") box.x = Math.max(0, centerX - box.width / 2);
-          if (mode === "top") box.y = minY;
-          if (mode === "bottom") box.y = Math.max(0, maxBottom - box.height);
-          if (mode === "middleV") box.y = Math.max(0, centerY - box.height / 2);
-          return { ...element, box };
-        }),
-      })),
-    });
+  const arrange = (action: ArrangeAction) => {
+    if (!document) return;
+    // One object has nothing else in the selection to line up with.
+    const next = arrangeObjects(document, selectedIds, action, selectedElements.length < 2 && alignTo === "selection" ? "section" : alignTo);
+    if (next !== document) commit(next);
   };
 
   /** Changes every selected object in one undo step. An `undefined` value removes the property. */
@@ -768,16 +774,10 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     commit({ ...document, bands });
   };
 
-  const moveLayerToEdge = (bandId: string, elementId: string, front: boolean) => {
+  const orderSelection = (front: boolean, ids = selectedIds) => {
     if (!document) return;
-    const band = document.bands.find((item) => item.id === bandId);
-    if (!band) return;
-    const index = band.elements.findIndex((item) => item.id === elementId);
-    if (index < 0 || index === (front ? band.elements.length - 1 : 0)) return;
-    const elements = [...band.elements];
-    const [item] = elements.splice(index, 1);
-    if (front) elements.push(item!); else elements.unshift(item!);
-    commit({ ...document, bands: document.bands.map((entry) => entry.id === bandId ? { ...entry, elements } : entry) });
+    const next = orderObjects(document, ids, front);
+    if (next !== document) commit(next);
   };
 
   const groupSelection = () => {
@@ -854,7 +854,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   };
 
   const patchElementBox = (patch: Partial<ReportElement["box"]>) => {
-    if (!selected || selected.props.layoutLocked === true) return;
+    if (!selected || !movable.includes(selected.id)) return;
     patchElement({ box: { ...selected.box, ...patch } });
   };
 
@@ -976,35 +976,57 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     selectIds(copies.ids);
   };
 
-  const withBox = (doc: ReportDocumentV1, id: string, box: ReportElement["box"]): ReportDocumentV1 => ({
-    ...doc,
-    bands: doc.bands.map((band) => ({
-      ...band,
-      elements: band.elements.map((element) =>
-        element.id === id ? { ...element, box } : element,
-      ),
-    })),
-  });
+  const copySelected = (clipboard?: DataTransfer | null) => {
+    if (!document || !selectedIds.length) return false;
+    holdObjects("report", copiedObjects(document, selectedIds), clipboard);
+    return true;
+  };
+  const pasteSelected = (clipboard?: DataTransfer | null) => {
+    const copied = heldObjects<CopiedObject[]>("report", clipboard);
+    if (!document || !copied) return false;
+    // Repeated pastes step away from each other instead of piling up.
+    pasted.current = { value: copied, count: pasted.current.value === copied ? pasted.current.count + 1 : 1 };
+    const band = document.bands.find((item) => item.id === selectedBand);
+    const result = pasteObjects(document, copied, Date.now().toString(36), band?.id, COPY_OFFSET_MM * pasted.current.count);
+    if (result.refused) { setMessage(tr("sectionTooSmall")); return true; }
+    commit(result.document);
+    setOpenGroup(null);
+    selectIds(result.ids);
+    setMessage("");
+    return true;
+  };
+  /** First everything in the current section, then everything on the page. */
+  const selectAll = () => {
+    if (!document) return;
+    const owner = document.bands.find((band) => band.id === selectedBand && band.elements.length);
+    const inside = owner?.elements.map((element) => element.id) ?? [];
+    const complete = inside.length > 0 && inside.every((id) => selectedIds.includes(id));
+    setOpenGroup(null);
+    selectIds(owner && !complete ? inside : document.bands.flatMap((band) => band.elements.map((element) => element.id)));
+  };
+  const setLocked = (locked: boolean) => patchSelectionProps({ layoutLocked: locked || undefined });
 
   const beginDrag = (element: ReportElement, event: React.PointerEvent) => {
-    if (!document || editingId || !event.isPrimary || event.button !== 0 || element.props.layoutLocked === true) return;
+    if (!document || editingId || !event.isPrimary || event.button !== 0) return;
     event.stopPropagation();
     const additive = event.shiftKey || event.metaKey || event.ctrlKey;
-    const grouped = element.groupId
+    const grouped = element.groupId && element.groupId !== openGroup
       ? document.bands
           .flatMap((band) => band.elements)
           .filter((candidate) => candidate.groupId === element.groupId)
           .map((candidate) => candidate.id)
       : [element.id];
-    const ids = additive
+    const chosen = additive
       ? selectedIds.includes(element.id)
         ? selectedIds
-        : [...selectedIds, element.id]
+        : [...selectedIds, ...grouped]
       : selectedIds.includes(element.id)
         ? selectedIds
         : grouped;
-    const elements = document.bands.flatMap(band => band.elements);
-    if (elements.some(candidate => ids.includes(candidate.id) && candidate.props.layoutLocked === true)) return;
+    const ids = movableIds(document, chosen);
+    // A press on a locked object selects it, but does not pull the others along.
+    if (!ids.includes(element.id)) return;
+    const bandId = document.bands.find((band) => band.elements.includes(element))!.id;
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
     dragRef.current = {
@@ -1017,26 +1039,32 @@ export default function ReportStudio({ token, language, onExit, context = "home"
       startY: event.clientY,
       dx: 0,
       dy: 0,
+      bandId,
+      frame: unionBox(boxesFrom(document, ids, bandId)),
+      targets: snapTargets(document, ids, bandId),
     };
   };
 
-  const beginResize = (element: ReportElement, handle: ResizeHandle, event: React.PointerEvent) => {
-    if (!document || editingId || !event.isPrimary || event.button !== 0 || element.props.layoutLocked === true) return;
+  const beginResize = (bandId: string, handle: Handle, event: React.PointerEvent) => {
+    if (!document || editingId || !event.isPrimary || event.button !== 0 || !movable.length) return;
     event.stopPropagation();
     event.preventDefault();
-    selectIds([element.id]);
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
+    const boxes = boxesFrom(document, movable, bandId), frame = unionBox(boxes);
     resizeRef.current = {
       pointerId: event.pointerId,
       target,
       snapshot: document,
       next: document,
-      id: element.id,
+      ids: movable,
+      bandId,
       handle,
       startX: event.clientX,
       startY: event.clientY,
-      box: { ...element.box },
+      frame,
+      limits: smallestFrame(boxes, frame, MIN_ELEMENT_MM),
+      targets: snapTargets(document, movable, bandId),
     };
   };
 
@@ -1180,6 +1208,15 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   };
 
   const onCanvasKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    // The text editor on the page handles its own keys.
+    if (isTyping(event.target)) return;
+    if (event.key === "Escape" && !dragRef.current && !resizeRef.current && !marquee) {
+      const group = openGroup;
+      setOpenGroup(null);
+      // One level at a time: from an object to its group, then to nothing.
+      selectIds(group ? document?.bands.flatMap((band) => band.elements).filter((element) => element.groupId === group).map((element) => element.id) ?? [] : []);
+      return;
+    }
     if (!selected) return;
     const step = event.shiftKey ? 5 : 1;
     if (event.key === "Delete" || event.key === "Backspace") {
@@ -1194,7 +1231,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
       ArrowDown: [0, step],
     };
     const move = moves[event.key];
-    if (!move || hasLayoutLock) return;
+    if (!move || nothingMoves) return;
     event.preventDefault();
     if (event.altKey) {
       const delta: Record<string, Partial<ReportElement["box"]>> = {
@@ -1207,7 +1244,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
       if (patch) patchElementBox(patch);
       return;
     }
-    const next = offsetObjects(document!, selectedIds, move[0], move[1]);
+    const next = offsetObjects(document!, movable, move[0], move[1]);
     if (next !== document) commit(next);
   };
 
@@ -1248,56 +1285,71 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     if (openedKey) rememberZoom(openedKey, next);
   };
 
+  /** The largest 10% step that shows the whole page. */
+  const fitPage = () => {
+    const canvas = canvasRef.current;
+    if (!canvas || !scrollArea || !document) return;
+    const style = getComputedStyle(canvas);
+    const width = scrollArea.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const height = scrollArea.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    changeZoom(Math.floor(Math.min(width / (document.page.width * MM_TO_PX), height / (document.page.height * MM_TO_PX)) * 10 + 1e-6) / 10);
+  };
+  useCanvasView(scrollArea, ".rs-page", (direction) => changeZoom(zoom + direction / 10));
+
   useEffect(() => {
+    const finishGesture = () => { setGuides(null); setDropTarget(null); };
+    const sectionAt = (event: PointerEvent) => {
+      const sections = [...(canvasRef.current?.querySelectorAll<HTMLElement>(".rs-band") ?? [])].map((node) => ({ id: node.dataset.bandId!, rect: node.getBoundingClientRect() }));
+      return { sections, over: sections.find(({ rect }) => event.clientY >= rect.top && event.clientY < rect.bottom && event.clientX >= rect.left && event.clientX <= rect.right) };
+    };
     const move = (event: PointerEvent) => {
       const drag = dragRef.current;
       if (!drag || drag.pointerId !== event.pointerId) return;
       const factor = MM_TO_PX * zoom;
-      const dx = (event.clientX - drag.startX) / factor;
-      const dy = (event.clientY - drag.startY) / factor;
-      if (Math.abs(dx) < 0.2 && Math.abs(dy) < 0.2 && drag.next === drag.snapshot) return;
-      const snap = (value: number) =>
-        event.altKey || !snapToGrid ? Math.round(value * 10) / 10 : Math.round(value);
-      drag.dx = snap(dx);
-      drag.dy = snap(dy);
+      if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < DRAG_START_PX && drag.next === drag.snapshot) return;
+      const { dx, dy } = lockAxis((event.clientX - drag.startX) / factor, (event.clientY - drag.startY) / factor, event.shiftKey);
+      const free = event.altKey || !snapToGrid;
+      const axes: Array<"x" | "y"> = !event.shiftKey ? ["x", "y"] : dy ? ["y"] : ["x"];
+      const line = free ? { dx, dy, snapped: [] } : snapMove(drag.frame, dx, dy, drag.targets, SNAP_PX / factor, axes);
+      const snap = (value: number) => free ? Math.round(value * 10) / 10 : Math.round(value);
+      drag.dx = line.snapped.includes("x") ? Math.round(line.dx * 1000) / 1000 : snap(dx);
+      drag.dy = line.snapped.includes("y") ? Math.round(line.dy * 1000) / 1000 : snap(dy);
       // The objects may leave their section while dragging; the drop decides which one owns them.
       drag.next = offsetObjects(drag.snapshot, drag.ids, drag.dx, drag.dy, true);
       setDocument(drag.next);
+      setGuides({ bandId: drag.bandId, list: guidesFor(unionBox(boxesFrom(drag.next, drag.ids, drag.bandId)), drag.targets, line.snapped) });
+      const { over } = sectionAt(event);
+      const owners = drag.snapshot.bands.filter((band) => band.elements.some((element) => drag.ids.includes(element.id)));
+      const target = drag.snapshot.bands.find((band) => band.id === over?.id);
+      setDropTarget(target && owners.length === 1 && owners[0] !== target ? {
+        bandId: target.id, x: event.clientX, y: event.clientY,
+        refused: !canHold(target, owners[0]!.elements.filter((element) => drag.ids.includes(element.id))),
+      } : null);
     };
     const resize = (event: PointerEvent) => {
       const state = resizeRef.current;
       if (!state || state.pointerId !== event.pointerId) return;
       const factor = MM_TO_PX * zoom;
-      const dx = (event.clientX - state.startX) / factor;
-      const dy = (event.clientY - state.startY) / factor;
-      const snap = (value: number) =>
-        event.altKey || !snapToGrid ? Math.round(value * 10) / 10 : Math.round(value);
-      const { box, handle } = state;
-      let { x, y, width, height } = box;
-      if (handle.includes("e")) width = Math.max(MIN_ELEMENT_MM, snap(box.width + dx));
-      if (handle.includes("s")) height = Math.max(MIN_ELEMENT_MM, snap(box.height + dy));
-      if (handle.includes("w")) {
-        x = Math.max(0, Math.min(snap(box.x + dx), box.x + box.width - MIN_ELEMENT_MM));
-        width = box.x + box.width - x;
-      }
-      if (handle.includes("n")) {
-        y = Math.max(0, Math.min(snap(box.y + dy), box.y + box.height - MIN_ELEMENT_MM));
-        height = box.y + box.height - y;
-      }
-      const rightEdge = Math.max(contentWidth(state.snapshot), box.x + box.width);
-      if (x + width > rightEdge) width = Math.max(MIN_ELEMENT_MM, rightEdge - x);
-      state.next = x === box.x && y === box.y && width === box.width && height === box.height
-        ? state.snapshot : withBox(state.snapshot, state.id, { x, y, width, height });
+      if (Math.hypot(event.clientX - state.startX, event.clientY - state.startY) < 2 && state.next === state.snapshot) return;
+      const { frame, handle } = state;
+      const free = event.altKey || !snapToGrid;
+      const dx = (event.clientX - state.startX) / factor, dy = (event.clientY - state.startY) / factor;
+      const line = free ? { dx, dy, snapped: [] } : snapResize(frame, handle, dx, dy, state.targets, SNAP_PX / factor);
+      const snap = (value: number) => free ? Math.round(value * 10) / 10 : Math.round(value);
+      const resized = resizeFrame(frame, handle, line.snapped.includes("x") ? line.dx : snap(dx), line.snapped.includes("y") ? line.dy : snap(dy),
+        { ...state.limits, left: 0, top: 0, right: contentWidth(state.snapshot) });
+      state.next = resizeObjects(state.snapshot, state.ids, frame, resized);
+      setGuides({ bandId: state.bandId, list: guidesFor(resized, state.targets, line.snapped) });
       setDocument(state.next);
     };
     const up = (event: PointerEvent) => {
+      finishGesture();
       const drag = dragRef.current;
       if (drag?.pointerId === event.pointerId) {
         dragRef.current = null;
         if (drag.next !== drag.snapshot) {
           narrowOnRelease.current = null;
-          const sections = [...(canvasRef.current?.querySelectorAll<HTMLElement>(".rs-band") ?? [])].map((node) => ({ id: node.dataset.bandId!, rect: node.getBoundingClientRect() }));
-          const over = sections.find(({ rect }) => event.clientY >= rect.top && event.clientY < rect.bottom && event.clientX >= rect.left && event.clientX <= rect.right);
+          const { sections, over } = sectionAt(event);
           const owner = drag.snapshot.bands.find((band) => band.elements.some((element) => drag.ids.includes(element.id)));
           const from = sections.find(({ id }) => id === owner?.id);
           const dropped = dropObjects(drag.snapshot, drag.ids, drag.dx, drag.dy,
@@ -1328,6 +1380,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     const cancel = (event: KeyboardEvent | PointerEvent) => {
       if ("key" in event && event.key !== "Escape") return;
       narrowOnRelease.current = null;
+      finishGesture();
       const drag = dragRef.current;
       if (drag && (!("pointerId" in event) || drag.pointerId === event.pointerId)) {
         dragRef.current = null;
@@ -1358,41 +1411,79 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   }, [zoom, snapToGrid, language]);
 
   useEffect(() => {
+    if (mode !== "native") return;
+    const blocked = (event: Event) => isTyping(event.target) || tab !== "design" || !document || !!window.document.querySelector("dialog[open]");
     const handler = (event: KeyboardEvent) => {
-      const meta = event.metaKey || event.ctrlKey;
-      if (!meta) return;
-      const key = event.key.toLowerCase();
+      const action = canvasAction(event);
       // A text field keeps its own undo and editing shortcuts; Save works everywhere.
-      if (key !== "s" && isTextEntry(event.target)) return;
-      if (key === "z") {
-        event.preventDefault();
-        if (event.shiftKey) redo();
-        else undo();
-        return;
-      }
-      if (key === "y") {
-        event.preventDefault();
-        redo();
-        return;
-      }
-      if (key === "s") {
-        event.preventDefault();
-        if (dirty) void save();
-        return;
-      }
-      if (key === "d") {
-        event.preventDefault();
-        duplicateSelected();
-        return;
-      }
-      if (key === "e") {
-        event.preventDefault();
-        if (selected && selected.props.contentLocked !== true) setEditingId(selected.id);
-      }
+      if (!action || action !== "save" && isTextEntry(event.target)) return;
+      if (action === "save") { event.preventDefault(); if (dirty) void save(); return; }
+      if (action === "undo" || action === "redo") { event.preventDefault(); if (action === "undo") undo(); else redo(); return; }
+      if (blocked(event) || dragRef.current || resizeRef.current) return;
+      event.preventDefault();
+      if (action === "selectAll") selectAll();
+      else if (action === "duplicate") duplicateSelected();
+      else if (action === "group") groupSelection();
+      else if (action === "ungroup") ungroupSelection();
+      else if (action === "front" || action === "back") orderSelection(action === "front");
+      else if (action === "fit") fitPage();
+      else if (action === "actual") changeZoom(1);
+      else if (selected?.type === "text" && selected.props.contentLocked !== true) setEditingId(selected.id);
     };
+    const copy = (event: ClipboardEvent) => {
+      // Text that is selected elsewhere in the window is what the user wants to copy.
+      if (blocked(event) || window.getSelection()?.toString()) return;
+      if (copySelected(event.clipboardData)) event.preventDefault();
+    };
+    const paste = (event: ClipboardEvent) => {
+      if (event.defaultPrevented || blocked(event)) return;
+      if (pasteSelected(event.clipboardData)) event.preventDefault();
+    };
+    window.addEventListener("copy", copy);
+    window.addEventListener("paste", paste);
     window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
+    return () => {
+      window.removeEventListener("keydown", handler);
+      window.removeEventListener("copy", copy);
+      window.removeEventListener("paste", paste);
+    };
   });
+
+  const objectMenu = (ids: string[]): MenuEntry[] => {
+    const chosen = document?.bands.flatMap((band) => band.elements).filter((element) => ids.includes(element.id)) ?? [];
+    const only = chosen.length === 1 ? chosen[0] : undefined;
+    const locked = chosen.length > 0 && chosen.every((element) => element.props.layoutLocked === true);
+    const paste: MenuEntry = { label: tr("menuPaste"), keys: "Ctrl+V", disabled: !heldObjects("report"), run: () => { pasteSelected(); } };
+    const all: MenuEntry = { label: tr("menuSelectAll"), keys: "Ctrl+A", run: selectAll };
+    if (!chosen.length) return [paste, all, "-", { label: tr("menuFitPage"), keys: "Shift+1", run: fitPage }, { label: "100%", keys: "Shift+0", run: () => changeZoom(1) }];
+    return [
+      ...(only?.type === "text" ? [{ label: tr("menuEditText"), keys: "Ctrl+E", disabled: only.props.contentLocked === true, reason: tr("contentLocked"), run: () => setEditingId(only.id) }, "-" as const] : []),
+      { label: tr("menuCopy"), keys: "Ctrl+C", run: () => { copySelected(); } },
+      paste,
+      { label: tr("menuDuplicate"), keys: "Ctrl+D", run: duplicateSelected },
+      "-",
+      { label: tr("bringFront"), keys: "Ctrl+]", run: () => orderSelection(true) },
+      { label: tr("sendBack"), keys: "Ctrl+[", run: () => orderSelection(false) },
+      ...(chosen.length > 1 || only?.groupId ? ["-" as const,
+        { label: tr("group"), keys: "Ctrl+G", disabled: chosen.length < 2 || selectionIsGroup, run: groupSelection },
+        { label: tr("ungroup"), keys: "Ctrl+Shift+G", disabled: !chosen.some((element) => element.groupId), run: ungroupSelection }] : []),
+      "-",
+      { label: tr(locked ? "menuUnlock" : "menuLock"), run: () => setLocked(!locked) },
+      { label: tr("menuDelete"), keys: "Delete", danger: true, disabled: hasDeleteLock, reason: tr("deletionLocked"), run: removeElement },
+    ];
+  };
+  /** Opens the menu after the click has selected its object, so every entry acts on what is shown as selected. */
+  const openMenu = (event: React.MouseEvent, id?: string, bandId?: string) => {
+    if (!document || editingId) return;
+    event.preventDefault();
+    if (isSelectionClick(event)) return;
+    const element = id ? document.bands.flatMap((band) => band.elements).find((item) => item.id === id) : undefined;
+    const ids = !element ? [] : selectedIds.includes(element.id) ? selectedIds
+      : element.groupId && element.groupId !== openGroup ? document.bands.flatMap((band) => band.elements).filter((item) => item.groupId === element.groupId).map((item) => item.id) : [element.id];
+    selectIds(ids);
+    if (bandId) setSelectedBand(bandId);
+    setMenuAt({ x: event.clientX, y: event.clientY, ids });
+  };
 
   if (mode === "yrf") {
     return (
@@ -1432,6 +1523,9 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     selectIds([elementId]);
   };
   const page = document?.page;
+  /** One frame for the whole selection. Objects in several sections have no shared height to resize. */
+  const frameBand = document?.bands.filter((band) => band.elements.some((element) => movable.includes(element.id))) ?? [];
+  const frame = document && !editingId && frameBand.length === 1 ? { bandId: frameBand[0]!.id, box: unionBox(boxesFrom(document, movable, frameBand[0]!.id)) } : null;
   const scale = page ? MM_TO_PX * zoom : MM_TO_PX;
   const folderPathChanged = folder !== (state.root ?? "");
   const folderControlsBusy = busy || pickingFolder;
@@ -1850,7 +1944,8 @@ export default function ReportStudio({ token, language, onExit, context = "home"
             })}
             onSelect={(ids, bandId) => { selectIds(ids); setSelectedBand(bandId); }}
             onSelectBand={(bandId) => { selectIds([]); setSelectedBand(bandId); setExpandedBands((current) => new Set([...current, bandId])); }}
-            onMoveBand={moveBand} onMoveLayer={moveLayer} onMoveToEdge={moveLayerToEdge} />}
+            onMoveBand={moveBand} onMoveLayer={moveLayer} onMoveToEdge={(_bandId, id, front) => orderSelection(front, [id])}
+              onMenu={(event, id, bandId) => openMenu(event, id, bandId)} />}
           </div>}
         </aside>
         {panels.left && <PanelResizer side="left" label={tr("resizeLeftPanel")} width={leftWidth} onResize={setLeftWidth} />}
@@ -1931,7 +2026,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                 {page && <span className="rs-hint">{page.size} · {page.width} × {page.height} {document.units}</span>}
                 <span className="rs-hint">{file}</span>
               </div>
-              <div className="rs-canvas-scroll">
+              <div className="rs-canvas-scroll" ref={setScrollArea}>
               <div
                 className="rs-canvas"
                 ref={canvasRef}
@@ -1946,51 +2041,26 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                   event.preventDefault();
                   importImage(image, true);
                 }}
+                onContextMenu={(event) => openMenu(event, undefined, (event.target as HTMLElement).closest<HTMLElement>(".rs-band")?.dataset.bandId)}
                 onMouseDown={(event) => {
                   const target = event.target as HTMLElement;
-                  if (target.closest(".rs-el, .rs-handle")) return;
+                  if (event.button !== 0 || target.closest(".rs-el, .rs-handle")) return;
+                  const pressedBand = target.closest<HTMLElement>(".rs-band")?.dataset.bandId;
+                  if (pressedBand) setSelectedBand(pressedBand);
+                  setOpenGroup(null);
                   const canvas = canvasRef.current;
                   if (!canvas) return;
-                  const rect = canvas.getBoundingClientRect();
-                  const origin = { x: event.clientX, y: event.clientY };
                   const additive = event.shiftKey || event.metaKey || event.ctrlKey;
                   if (!additive) selectIds([]);
-                  const boxFor = (x: number, y: number) => ({
-                    x: Math.min(origin.x, x) - rect.left,
-                    y: Math.min(origin.y, y) - rect.top,
-                    width: Math.abs(x - origin.x),
-                    height: Math.abs(y - origin.y),
+                  dragMarquee(event, canvas, ".rs-el", setMarquee, (touched) => {
+                    const ids = touched.flatMap((element) => element.dataset.id ?? []);
+                    if (ids.length) selectIds(additive ? [...new Set([...selectedIds, ...ids])] : ids);
                   });
-                  setMarquee(boxFor(event.clientX, event.clientY));
-                  const move = (moveEvent: MouseEvent) => {
-                    setMarquee(boxFor(moveEvent.clientX, moveEvent.clientY));
-                  };
-                  const up = (upEvent: MouseEvent) => {
-                    window.removeEventListener("mousemove", move);
-                    window.removeEventListener("mouseup", up);
-                    setMarquee(null);
-                    const left = Math.min(origin.x, upEvent.clientX);
-                    const top = Math.min(origin.y, upEvent.clientY);
-                    const right = Math.max(origin.x, upEvent.clientX);
-                    const bottom = Math.max(origin.y, upEvent.clientY);
-                    if (right - left < 4 || bottom - top < 4) return;
-                    const ids = Array.from(canvas.querySelectorAll<HTMLElement>(".rs-el"))
-                      .filter((element) => {
-                        const bounds = element.getBoundingClientRect();
-                        return bounds.left < right && bounds.right > left && bounds.top < bottom && bounds.bottom > top;
-                      })
-                      .map((element) => element.dataset.id)
-                      .filter((id): id is string => Boolean(id));
-                    if (ids.length === 0) return;
-                    selectIds(additive ? [...new Set([...selectedIds, ...ids])] : ids);
-                  };
-                  window.addEventListener("mousemove", move);
-                  window.addEventListener("mouseup", up);
                 }}
               >
                 {marquee && (
                   <div
-                    className="rs-marquee"
+                    className="ui-marquee"
                     style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }}
                   />
                 )}
@@ -2013,12 +2083,18 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                         band={band}
                         locale={document.locale}
                         scale={scale}
-                        selectedId={selectedId}
                         selectedIds={selectedIds}
+                        movable={movable}
+                        frame={frame?.bandId === band.id ? frame.box : null}
+                        guides={guides?.bandId === band.id ? guides.list : []}
+                        drop={dropTarget?.bandId === band.id ? dropTarget.refused ? "refused" : "true" : undefined}
+                        unit={document.units}
+                        onMenu={(id, event) => openMenu(event, id, band.id)}
                         editingId={editingId}
                         onSelect={(id, additive) => {
                           const clicked = band.elements.find((element) => element.id === id);
-                          const groupIds = clicked?.groupId
+                          if (openGroup && clicked?.groupId !== openGroup) setOpenGroup(null);
+                          const groupIds = clicked?.groupId && clicked.groupId !== openGroup
                             ? document.bands.flatMap((item) => item.elements)
                                 .filter((element) => element.groupId === clicked.groupId)
                                 .map((element) => element.id)
@@ -2040,7 +2116,14 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                           selectIds(next);
                           setSelectedBand(band.id);
                         }}
-                        onBeginEdit={(id) => {
+                        onOpen={(id) => {
+                          const clicked = band.elements.find((element) => element.id === id);
+                          if (clicked?.groupId && clicked.groupId !== openGroup) {
+                            setOpenGroup(clicked.groupId);
+                            selectIds([id]);
+                            return;
+                          }
+                          if (clicked?.type !== "text") return;
                           if (!band.elements.some(element => element.id === id && element.props.contentLocked === true)) setEditingId(id);
                         }}
                         onCommitText={(id, value) => {
@@ -2059,7 +2142,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                           });
                         }}
                         onBeginDrag={beginDrag}
-                        onResizeStart={beginResize}
+                        onResizeStart={(handle, event) => beginResize(band.id, handle, event)}
                         onDropElement={(type, x, y, bandId) =>
                           addElement(type, { x, y, bandId })
                         }
@@ -2079,12 +2162,12 @@ export default function ReportStudio({ token, language, onExit, context = "home"
           <div className="ui-panel-body">
             {document && (selectedElements.length
               ? <ReportProperties key={selectedIds.join("|")} tr={tr} language={language} elements={selectedElements} spansBands={selectionSpansBands}
-                  layoutLocked={hasLayoutLock} deleteLocked={hasDeleteLock} isGroup={selectionIsGroup} moveTargets={moveTargets}
+                  layoutLocked={nothingMoves} deleteLocked={hasDeleteLock} isGroup={selectionIsGroup} moveTargets={moveTargets}
                   sampleFields={sampleFields} datasets={document.datasets.map((dataset) => dataset.id)}
                   onProps={patchSelectionProps} onElement={(patch) => patchSelection(() => patch)}
-                  onBox={(change) => { if (!hasLayoutLock) patchSelection((element) => ({ box: { ...element.box, ...change(element) } })); }}
+                  onBox={(change) => { if (!nothingMoves) patchSelection((element) => movable.includes(element.id) ? { box: { ...element.box, ...change(element) } } : {}); }}
                   onPreset={(preset) => { if (STYLE_PRESETS[preset]) patchSelectionProps(STYLE_PRESETS[preset]); }}
-                  onAlign={alignSelection} onGroup={groupSelection} onUngroup={ungroupSelection} onDuplicate={duplicateSelected}
+                  onArrange={arrange} alignTo={alignTo} onAlignTo={setAlignTo} onGroup={groupSelection} onUngroup={ungroupSelection} onDuplicate={duplicateSelected}
                   onRemove={removeElement} onMoveToSection={moveToSection} onImage={importImage}
                   onCrop={() => { if (selected) setCropSource({ id: selected.id, src: String(selected.props.src), key: sampleKey }); }} />
               : <PageProperties document={document} tr={tr} band={document.bands.find((band) => band.id === selectedBand)}
@@ -2097,6 +2180,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
       <footer className="rs-status">
         {!!state.formats?.length && <button className="rs-ghost" onClick={() => setShowFormats(true)}>{tr("formats")}</button>}
         {message && <span className="ok">{message}</span>}
+        {fixedCount > 0 && <span className="rs-locked-count" role="status"><Icon name="lock" size={12} /> {tr("lockedStay").replace("{count}", String(fixedCount))}</span>}
         {!creating && errors.map((entry) => (
           <span className="bad" key={entry}>
             {tr("errors")}: {entry}
@@ -2116,6 +2200,8 @@ export default function ReportStudio({ token, language, onExit, context = "home"
           <span className="rs-hint">{tr("selectFolderFirst")}</span>
         )}
       </footer>
+      {menuAt && <ContextMenu label={tr("objectMenu")} menu={{ ...menuAt, entries: objectMenu(menuAt.ids) }} onClose={() => setMenuAt(null)} />}
+      {dropTarget?.refused && <div className="ui-drop-note" role="status" style={{ left: dropTarget.x + 14, top: dropTarget.y + 14 }}>{tr("dropRefused")}</div>}
       {pendingImport?.key === sampleKey && (
         <TabularImport sheets={pendingImport.sheets} dataset={pendingImport.dataset} tr={tr}
           schema={document?.datasets.find(dataset => dataset.id === pendingImport.dataset)}
@@ -2336,11 +2422,16 @@ function BandView({
   band,
   locale,
   scale,
-  selectedId,
   selectedIds,
+  movable,
+  frame,
+  guides,
+  drop,
+  unit,
   editingId,
   onSelect,
-  onBeginEdit,
+  onMenu,
+  onOpen,
   onCommitText,
   onBeginDrag,
   onResizeStart,
@@ -2351,14 +2442,20 @@ function BandView({
   band: ReportBand;
   locale: string;
   scale: number;
-  selectedId: string | null;
   selectedIds: string[];
+  movable: string[];
+  frame: Box | null;
+  guides: Guide[];
+  drop?: "true" | "refused";
+  unit: string;
   editingId: string | null;
   onSelect: (id: string, additive: boolean) => void;
-  onBeginEdit: (id: string) => void;
+  onMenu: (id: string, event: React.MouseEvent) => void;
+  /** A double-click: into a group first, then into the text. */
+  onOpen: (id: string) => void;
   onCommitText: (id: string, value: string) => void;
   onBeginDrag: (element: ReportElement, event: React.PointerEvent) => void;
-  onResizeStart: (element: ReportElement, handle: ResizeHandle, event: React.PointerEvent) => void;
+  onResizeStart: (handle: Handle, event: React.PointerEvent) => void;
   onDropElement: (
     type: PaletteType,
     x: number,
@@ -2372,6 +2469,7 @@ function BandView({
     <div
       className={`rs-band rs-band-${band.kind}`}
       data-band-id={band.id}
+      data-drop={drop}
       style={{ height: band.height * scale }}
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes("text/rs-element")) event.preventDefault();
@@ -2393,7 +2491,7 @@ function BandView({
         <div
           key={element.id}
           data-id={element.id}
-          className={`rs-el rs-el-${element.type} ${element.props.outputHidden === true ? "rs-output-hidden" : ""} ${selectedIds.includes(element.id) ? "on" : ""} ${selectedIds.includes(element.id) && !editingId && element.props.layoutLocked !== true ? "movable" : ""}`}
+          className={`rs-el rs-el-${element.type} ${element.props.outputHidden === true ? "rs-output-hidden" : ""} ${selectedIds.includes(element.id) ? "on" : ""} ${movable.includes(element.id) && !editingId ? "movable" : ""} ${element.props.layoutLocked === true ? "locked" : ""}`}
           style={{
             left: element.box.x * scale,
             top: element.box.y * scale,
@@ -2445,19 +2543,21 @@ function BandView({
             event.stopPropagation();
             if (!event.isPrimary || event.button !== 0) return;
             onSelect(element.id, event.shiftKey || event.metaKey || event.ctrlKey);
-            if (element.type === "text" && event.detail === 2) return;
+            if ((element.type === "text" || element.groupId) && event.detail === 2) return;
             onBeginDrag(element, event);
           }}
           onDoubleClick={(event) => {
             event.stopPropagation();
-            if (element.type === "text") onBeginEdit(element.id);
+            onOpen(element.id);
           }}
+          onContextMenu={(event) => { event.stopPropagation(); onMenu(element.id, event); }}
         >
           {editingId === element.id && element.type === "text" ? (
             <textarea
               className="rs-inline-edit"
               defaultValue={String(element.props.text ?? "")}
               autoFocus
+              onFocus={(event) => event.target.select()}
               onBlur={(event) => onCommitText(element.id, event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Escape" || (event.key === "Enter" && !event.shiftKey)) {
@@ -2545,29 +2645,10 @@ function BandView({
           )}
         </div>
       ))}
-      {band.elements
-        .filter((element) => selectedIds.length === 1 && element.id === selectedId && element.props.layoutLocked !== true)
-        .map((element) => (
-          <div
-            key={`handles-${element.id}`}
-            className="rs-handles"
-            style={{
-              left: element.box.x * scale,
-              top: element.box.y * scale,
-              width: element.box.width * scale,
-              height: element.box.height * scale,
-            }}
-          >
-            {HANDLES.map((handle) => (
-              <span
-                key={handle}
-                className={`rs-handle ${handle}`}
-                data-handle={handle}
-                onPointerDown={(event) => onResizeStart(element, handle, event)}
-              />
-            ))}
-          </div>
-        ))}
+      {band.elements.filter((element) => element.props.layoutLocked === true && selectedIds.includes(element.id)).map((element) =>
+        <span key={`lock-${element.id}`} className="ui-lock-mark" style={{ left: element.box.x * scale, top: element.box.y * scale }}><Icon name="lock" size={12} /></span>)}
+      {frame && <SelectionFrame box={frame} scale={scale} prefix="rs" dataName="data-handle" shared={movable.length > 1} onResize={onResizeStart} />}
+      <GuideLines guides={guides} scale={scale} unit={unit} />
     </div>
   );
 }

@@ -1,9 +1,9 @@
 import { useRef, type RefObject } from "react";
 import type { YrfObjectRef } from "../../../../src/reports/formats/yrf/inspect";
 import { hasYrfScriptField, isYrfLocalField } from "../../../../src/reports/formats/yrf/capabilities";
-import type { AlignMode } from "./ReportProperties";
 import type { YrfText } from "./YrfInspector";
 import { Icon } from "../../ui/icons";
+import { ArrangeControls, type AlignTo, type ArrangeAction } from "../../ui/arrange";
 import { ColorField, NumberField } from "../../ui/fields";
 import { IconButton, PropertyRow, Section } from "../../ui/panel";
 
@@ -24,7 +24,7 @@ const STYLES = {
   danger: { color: "#b91c1c" },
 } as const;
 
-export default function YrfProperties({ tr, objects, primary, boxes, styles, caption, dataField, captionRef, scalars, busy, onBox, onAlign, onCaption, onDataField, onFinish, onStyle, onScalar, onImage, onOpenLinked, onRemove }: {
+export default function YrfProperties({ tr, objects, primary, boxes, styles, caption, dataField, captionRef, scalars, busy, apart, alignTo, onAlignTo, onBox, onArrange, onCaption, onDataField, onFinish, onStyle, onScalar, onImage, onOpenLinked, onRemove }: {
   tr: YrfText;
   objects: YrfObjectRef[];
   primary: YrfObjectRef;
@@ -35,8 +35,12 @@ export default function YrfProperties({ tr, objects, primary, boxes, styles, cap
   captionRef: RefObject<HTMLTextAreaElement | null>;
   scalars: Array<[string, Scalar]>;
   busy: boolean;
+  /** The selection lies in more than one band. */
+  apart: boolean;
+  alignTo: AlignTo;
+  onAlignTo: (value: AlignTo) => void;
   onBox: (change: (box: Box) => Partial<Box>) => void;
-  onAlign: (mode: AlignMode) => void;
+  onArrange: (action: ArrangeAction) => void;
   onCaption: (value: string) => void;
   onDataField: (value: string) => void;
   onFinish: () => void;
@@ -49,9 +53,9 @@ export default function YrfProperties({ tr, objects, primary, boxes, styles, cap
   const image = useRef<HTMLInputElement>(null);
   const many = objects.length > 1;
   const mixed = tr.mixed;
-  const fixed = objects.some(object => !object.editableGeometry);
+  const fixed = objects.every(object => !object.editableGeometry);
   const styled = objects.every(object => object.supported && !object.hasScript);
-  const removable = !many && primary.supported && !primary.hasScript;
+  const removable = styled;
   const common = <T,>(values: T[]): T | null => values.every(value => value === values[0]) ? values[0]! : null;
   const style = (key: string) => common(styles.map(item => item[key]));
   const all = (key: string, value: string) => styles.every(item => item[key] === value);
@@ -77,16 +81,12 @@ export default function YrfProperties({ tr, objects, primary, boxes, styles, cap
         {many ? tr.multiSelected.replace("{count}", String(objects.length)) : <>{yrfCaption(primary)}<small>{primary.kind}</small></>}
       </span>
       <IconButton icon="trash" label={tr.removeObject} disabled={!removable} onClick={onRemove}
-        title={primary.hasScript ? tr.scriptProtected : !primary.supported ? tr.unsupported : tr.removeObject} />
+        title={objects.some(object => object.hasScript) ? tr.scriptProtected : !styled ? tr.unsupported : tr.removeObject} />
       {!many && locked.map(reason => <p className="ui-hint yrf-locked" key={reason}><Icon name="lock" size={14} /> {reason}</p>)}
     </div>
 
     <Section id="transform" title={tr.transform}>
-      {many && <div className="ui-buttons" role="group" aria-label={tr.alignment}>
-        {([["left", tr.alignLeft, "align-left"], ["centerH", tr.alignCenterH, "align-center"], ["right", tr.alignRight, "align-right"],
-          ["top", tr.alignTop, "align-top"], ["middleV", tr.alignMiddleV, "align-middle"], ["bottom", tr.alignBottom, "align-bottom"]] as const).map(([mode, label, icon]) =>
-          <IconButton key={mode} icon={icon} label={label} disabled={fixed} onClick={() => onAlign(mode)} />)}
-      </div>}
+      <ArrangeControls word={key => tr[key]} count={objects.length} apart={apart} fixed={fixed} alignTo={alignTo} onAlignTo={onAlignTo} onArrange={onArrange} />
       <div className="ui-grid">
         <NumberField label="X" title={tr.positionX} value={x} disabled={fixed} onCommit={value => onBox(box => ({ x: box.x + value - x }))} />
         <NumberField label="Y" title={tr.positionY} value={y} disabled={fixed} onCommit={value => onBox(box => ({ y: box.y + value - y }))} />

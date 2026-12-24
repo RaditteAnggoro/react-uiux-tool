@@ -389,3 +389,7 @@
 .yrf-line { stroke-linecap: butt; }
 
 @media (max-width: 1099px) { .yrf-bar { flex-wrap: wrap; } }
+
+.yrf-object.on.locked { cursor: not-allowed; }
+.yrf-locked-count { display: inline-flex; align-items: center; gap: 4px; }
+.yrf-inline-edit { position: absolute; z-index: 9; box-sizing: border-box; padding: 0 2px; border: 1px solid var(--accent); background: #fff; color: #111827; line-height: 1.25; resize: none; user-select: text; }

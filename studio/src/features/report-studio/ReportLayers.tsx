@@ -1,3 +1,4 @@
+import type { MouseEvent } from "react";
 import type { ReportDocumentV1, ReportElement } from "../../../../src/reports/core/types";
 import type { ReportKey } from "./i18n";
 import LayerTree from "../../ui/layer-tree";
@@ -17,7 +18,7 @@ export function elementCaption(element: ReportElement): string {
   return typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, 60) : element.type;
 }
 
-export default function ReportLayers({ document, tr, selectedIds, selectedBand, expanded, onExpand, onSelect, onSelectBand, onMoveBand, onMoveLayer, onMoveToEdge }: {
+export default function ReportLayers({ document, tr, selectedIds, selectedBand, expanded, onExpand, onSelect, onSelectBand, onMoveBand, onMoveLayer, onMoveToEdge, onMenu }: {
   document: ReportDocumentV1;
   tr: (key: ReportKey) => string;
   selectedIds: string[];
@@ -29,6 +30,7 @@ export default function ReportLayers({ document, tr, selectedIds, selectedBand, 
   onMoveBand: (bandId: string, direction: -1 | 1) => void;
   onMoveLayer: (bandId: string, elementId: string, direction: -1 | 1) => void;
   onMoveToEdge: (bandId: string, elementId: string, front: boolean) => void;
+  onMenu: (event: MouseEvent, elementId: string, bandId: string) => void;
 }) {
   const only = selectedIds.length === 1 ? selectedIds[0]! : null;
   const owner = only ? document.bands.find(band => band.elements.some(element => element.id === only)) : undefined;
@@ -37,7 +39,7 @@ export default function ReportLayers({ document, tr, selectedIds, selectedBand, 
   const order = (label: ReportKey, icon: string, disabled: boolean, run: () => void) =>
     <IconButton icon={icon} label={tr(label)} disabled={disabled} onClick={run} />;
   return <LayerTree searchLabel={tr("searchLayers")} toggleLabel={tr("showSectionObjects")} selected={selectedIds} selectedGroup={selectedBand}
-    expanded={expanded} onExpand={onExpand} onSelectGroup={onSelectBand}
+    expanded={expanded} onExpand={onExpand} onSelectGroup={onSelectBand} onMenu={onMenu}
     onSelect={(id, bandId, additive) =>
       onSelect(!additive ? [id] : selectedIds.includes(id) ? selectedIds.filter(item => item !== id) : [...selectedIds, id], bandId)}
     groups={document.bands.map(band => ({

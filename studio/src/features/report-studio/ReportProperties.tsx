@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import type { PageOrientation, PageSizeName, ReportBand, ReportDocumentV1, ReportElement } from "../../../../src/reports/core/types";
+import { ArrangeControls, type AlignTo, type ArrangeAction } from "../../ui/arrange";
 import { imagePosition } from "../../../../src/reports/core/image-position";
 import type { ReportKey } from "./i18n";
 import { STYLE_NAMES } from "./style-presets";
@@ -13,7 +14,6 @@ import { IconButton, IconCheck, PropertyRow, Section } from "../../ui/panel";
 
 type Row = Record<string, unknown>;
 type Tr = (key: ReportKey) => string;
-export type AlignMode = "left" | "right" | "centerH" | "top" | "bottom" | "middleV";
 
 const TEXT_TYPES = new Set(["text", "field", "table", "crosstab", "pageNumber"]);
 const TOTAL_PATH = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
@@ -35,7 +35,9 @@ export interface ReportPropertiesProps {
   onElement: (patch: Partial<ReportElement>) => void;
   onBox: (box: (element: ReportElement) => Partial<ReportElement["box"]>) => void;
   onPreset: (preset: string) => void;
-  onAlign: (mode: AlignMode) => void;
+  onArrange: (action: ArrangeAction) => void;
+  alignTo: AlignTo;
+  onAlignTo: (value: AlignTo) => void;
   onGroup: () => void;
   onUngroup: () => void;
   onDuplicate: () => void;
@@ -109,12 +111,7 @@ export default function ReportProperties(props: ReportPropertiesProps) {
     </div>
 
     <Section id="transform" title={tr("transform")}>
-      {many && <div className="ui-buttons" role="group" aria-label={tr("alignObjects")}>
-        {([["left", "alignLeft", "align-left"], ["centerH", "alignCenterH", "align-center"], ["right", "alignRight", "align-right"],
-          ["top", "alignTop", "align-top"], ["middleV", "alignMiddleV", "align-middle"], ["bottom", "alignBottom", "align-bottom"]] as const).map(([mode, label, icon]) =>
-          <IconButton key={mode} icon={icon} label={tr(label)} disabled={spansBands || layoutLocked} onClick={() => props.onAlign(mode)} />)}
-      </div>}
-      {spansBands && <p className="ui-hint">{tr("sameBandRequired")}</p>}
+      <ArrangeControls word={tr} count={elements.length} apart={spansBands} fixed={layoutLocked} alignTo={props.alignTo} onAlignTo={props.onAlignTo} onArrange={props.onArrange} />
       <div className="ui-grid">
         <NumberField label={tr("x")} title={tr("positionX")} unit="mm" min={0} value={minX} disabled={layoutLocked} onCommit={value => onBox(item => ({ x: item.box.x + value - minX }))} />
         <NumberField label={tr("y")} title={tr("positionY")} unit="mm" min={0} value={spansBands ? null : minY} placeholder={mixed} disabled={layoutLocked || spansBands} onCommit={value => onBox(item => ({ y: item.box.y + value - minY }))} />

@@ -702,14 +702,6 @@
 .rs-canvas {
   position: relative;
 }
-.rs-marquee {
-  position: absolute;
-  border: 1px dashed var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  pointer-events: none;
-  z-index: 50;
-}
-
 .rs-icon {
   min-width: 30px;
   font-size: 16px;
@@ -845,3 +837,9 @@
 @media (max-width: 1240px) { .rs-bar .rs-brand { display: none; } }
 @media (max-width: 1099px) { .rs-bar { flex-wrap: wrap; } .rs-bar .rs-bar-actions { flex-wrap: wrap; } }
 @media (max-width: 700px) { .rs-toolbar .rs-hint { display: none; } }
+
+/* Selection details on the page. */
+.rs-el.on.locked { cursor: not-allowed; }
+.rs-band[data-drop="true"] { background: color-mix(in srgb, var(--select) 8%, transparent); }
+.rs-band[data-drop="refused"] { outline: 1px dashed var(--error); background: color-mix(in srgb, var(--error) 8%, transparent); }
+.rs-locked-count { display: inline-flex; align-items: center; gap: 4px; }

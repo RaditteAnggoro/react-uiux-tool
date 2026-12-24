@@ -1820,7 +1820,7 @@ test("grouping across sections persists and deletion protection covers keyboard 
     await page.locator('.rs-el[data-id="el-title"]').click();
     await page.getByRole("checkbox", { name: "Protect from deletion" }).check();
     await page.locator('.rs-el[data-id="el-seller"]').click({ modifiers: ["Shift"] });
-    await expect(page.getByText("Align objects within the same section.")).toBeVisible();
+    await expect(page.getByText("Tops and heights can only be aligned within one section.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Align top" })).toBeDisabled();
     await page.getByRole("button", { name: "Group", exact: true }).click();
     await expect(page.getByRole("button", { name: "Ungroup", exact: true })).toBeVisible();
@@ -2596,6 +2596,8 @@ test("Tab hides the panels after a press on the canvas and moves focus everywher
     await page.locator(".yrf-canvas-scroll").click({ position: { x: 4, y: 4 } });
     await page.keyboard.press("Tab");
     await expect(left).toBeVisible();
+    // The press on empty canvas also ended the selection.
+    await page.locator(".yrf-object").filter({ hasText: "Kop Halaman" }).first().click();
     await page.getByLabel("Caption").focus();
     await page.keyboard.press("Tab");
     await expect(page.getByLabel("Caption")).not.toBeFocused();

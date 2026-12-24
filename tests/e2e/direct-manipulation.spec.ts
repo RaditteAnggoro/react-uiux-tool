@@ -1,5 +1,5 @@
 import { test, expect } from "./studio-fixture";
-import { openTab } from "./panels";
+import { openReportFile as openFile, openTab } from "./panels";
 import type { FrameLocator, Locator, Page } from "@playwright/test";
 import { copyFile, cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -58,16 +58,6 @@ async function openReport(page: Page, extra: Record<string, unknown> = {}) {
   await expect(page.locator(".rs-page")).toBeVisible();
   const scale = await page.locator('.rs-el[data-id="a"]').evaluate((element) => parseFloat((element as HTMLElement).style.width) / 30);
   return { file, scale, element: (id: string) => page.locator(`.rs-el[data-id="${id}"]`) };
-}
-async function openFile(page: Page, file: string) {
-  await page.goto("/", { waitUntil: "domcontentloaded" });
-  const origin = new URL(page.url()).origin;
-  const session = (await (await page.request.get("/api/session")).json()) as { token: string };
-  const response = await page.request.post("/api/reports/root", { headers: { origin, "x-uiux-token": session.token }, data: { path: path.dirname(file) } });
-  expect(response.ok()).toBe(true);
-  await page.getByRole("button", { name: /Report Studio/ }).click();
-  await page.getByRole("dialog", { name: "How do you want to start?" }).getByRole("button", { name: /Open existing report/i }).click();
-  await page.locator(".rs-files button").filter({ hasText: path.basename(file) }).first().click();
 }
 async function saveReport(page: Page, file: string) {
   await page.locator(".rs-bar").getByRole("button", { name: "Save", exact: true }).click();

@@ -1,3 +1,4 @@
+import path from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 
 const panel = (page: Page, side: "left" | "right") => page.locator(`.ui-panel.${side}`);
@@ -16,4 +17,16 @@ export async function openSection(page: Page, name: string): Promise<Locator> {
   if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   return section;
+}
+
+/** Opens a report file from the start page through its folder. */
+export async function openReportFile(page: Page, file: string) {
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  const origin = new URL(page.url()).origin;
+  const session = (await (await page.request.get("/api/session")).json()) as { token: string };
+  const response = await page.request.post("/api/reports/root", { headers: { origin, "x-uiux-token": session.token }, data: { path: path.dirname(file) } });
+  expect(response.ok()).toBe(true);
+  await page.getByRole("button", { name: /Report Studio/ }).click();
+  await page.getByRole("dialog", { name: "How do you want to start?" }).getByRole("button", { name: /Open existing report/i }).click();
+  await page.locator(".rs-files button").filter({ hasText: path.basename(file) }).first().click();
 }

@@ -1,19 +1,30 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { inspectYrf, yrfPageLayout, yrfPageSize, type YrfInspection, type YrfObjectRef } from "../../../../src/reports/formats/yrf/inspect";
-import { appendYrfObject, applyYrfChanges, moveYrfObject, parseYrfPath, removeYrfObject, setYrfObjectScalar, valueAtPath, type YrfChange } from "../../../../src/reports/formats/yrf/patch";
+import {
+  applyYrfChanges, copyYrfObjects, moveYrfObject, orderYrfObjects, parseYrfPath, pasteYrfObjects, removeYrfObjects, setYrfObjectScalar, valueAtPath,
+  type CopiedYrfObject, type YrfChange,
+} from "../../../../src/reports/formats/yrf/patch";
 import { hasYrfScriptField } from "../../../../src/reports/formats/yrf/capabilities";
 import "./yrf-inspector.css";
 import ReportHelp from "./ReportHelp";
 import CanvasRulers from "./CanvasRulers";
-import { clampOffset, groupOffsetRange } from "../../canvas/geometry";
+import {
+  alignBoxes, clampOffset, distributeBoxes, DRAG_START_PX, groupOffsetRange, guidesFor, lockAxis, resizeFrame, scaleInto, smallestFrame,
+  SNAP_PX, snapMove, snapResize, unionBox, type Box, type Guide, type Handle,
+} from "../../canvas/geometry";
+import { canvasText } from "./i18n";
 import ReportDialog from "./ReportDialog";
 import { revealJsonObject } from "./code-location";
 import YrfProperties, { yrfCaption, yrfIcon } from "./YrfProperties";
-import type { AlignMode } from "./ReportProperties";
 import LayerTree from "../../ui/layer-tree";
 import { Icon } from "../../ui/icons";
-import { rememberedZoom, rememberZoom, useCanvasTab } from "../../ui/canvas";
+import { dragMarquee, rememberedZoom, rememberZoom, useCanvasTab, useCanvasView } from "../../ui/canvas";
+import { ALIGN_TO, type AlignTo, type ArrangeAction } from "../../ui/arrange";
+import { canvasAction, isTyping } from "../../ui/shortcuts";
+import { heldObjects, holdObjects } from "../../ui/clipboard";
+import { ContextMenu, isSelectionClick, type MenuEntry } from "../../ui/context-menu";
+import { GuideLines, SelectionFrame } from "../../ui/canvas-overlay";
 import { IconButton, PanelResizer, PanelTabs, PropertyRow, Section, usePanels, usePanelWidth, useStoredChoice } from "../../ui/panel";
 
 const BarcodePreview = lazy(() => import("./BarcodePreview"));
@@ -60,13 +71,6 @@ interface ChangeInput {
   value: string | number;
 }
 
-interface Box {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 function geometryFields(object: YrfObjectRef, box: Box): Array<[string, number, number]> {
   const line = object.lineEndpoints;
   if (line) return [
@@ -106,13 +110,9 @@ function fontUnits(declared: string | undefined): number {
   return Number.isFinite(size) && size > 0 ? size * UNITS_PER_POINT : DEFAULT_FONT_UNITS;
 }
 
-/** Keep an object that already starts outside the page where it is, without pushing it further out. */
-function lowestStart(start: number): number {
-  return Math.min(0, start);
-}
-
-const YRF_HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const;
-type YrfHandle = (typeof YRF_HANDLES)[number];
+/** The smallest side a resize leaves, in report units. */
+const MIN_SIZE = 2;
+const bandPathOf = (objectPath: string) => objectPath.replace(/\.objects\[\d+\]$/, "");
 
 function parseStyleDeclarations(raw: string | null | undefined): Record<string, string> {
   const map: Record<string, string> = {};
@@ -300,6 +300,10 @@ const dict = {
     toggleLeftPanel: "Toggle left panel",
     toggleRightPanel: "Toggle right panel",
     properties: "Properties",
+    ...canvasText.en,
+    alignObjects: "Align objects",
+    sameBandRequired: "Tops and heights can only be aligned within one section.",
+    lockedStay: "{count} selected stay in place (protected)",
   },
   id: {
     title: "WaiReport (.yrf)",
@@ -454,6 +458,10 @@ const dict = {
     toggleLeftPanel: "Buka/tutup panel kiri",
     toggleRightPanel: "Buka/tutup panel kanan",
     properties: "Properti",
+    ...canvasText.id,
+    alignObjects: "Sejajarkan objek",
+    sameBandRequired: "Posisi atas-bawah hanya bisa disejajarkan dalam satu bagian.",
+    lockedStay: "{count} terpilih tetap di tempat (dilindungi)",
   },
 } as const;
 export type YrfText = Record<keyof (typeof dict)["en"], string>;
@@ -549,21 +557,30 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
   const movedByGesture = useRef(false);
   const gestureRef = useRef<{
     pointerId: number;
-    mode: "move" | "resize";
-    path: string;
-    handle?: YrfHandle;
+    handle: Handle | null;
     startX: number;
     startY: number;
-    box: Box;
-    latest: Box;
     scale: number;
-    /** Every object that moves with the pointer, including the pressed one. */
-    members: Array<{ path: string; box: Box }>;
-    primary: string;
+    /** Everything that is selected once the drag starts; `boxes` are the ones that can move. */
+    paths: string[];
+    boxes: Array<{ path: string; box: Box }>;
+    bandPath: string;
+    /** The shared frame in the pressed band when the press started. */
+    frame: Box;
+    targets: Box[];
     /** The draft changed at least once, even if the pointer later returned to the start. */
     touched: boolean;
+    changed: boolean;
     before: ReturnType<typeof snapshotDraft>;
   } | null>(null);
+  const [alignTo, setAlignTo] = useStoredChoice<AlignTo>("uiux-align-to", ALIGN_TO, "selection");
+  const [guides, setGuides] = useState<{ bandPath: string; list: Guide[] } | null>(null);
+  const [marquee, setMarquee] = useState<Box | null>(null);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number; paths: string[] } | null>(null);
+  /** The object whose text is being edited on the page. */
+  const [editing, setEditing] = useState<string | null>(null);
+  const pasted = useRef({ value: null as unknown, count: 0 });
+  const pageElement = useRef<HTMLDivElement>(null);
 
   function snapshotDraft() {
     return { report, selected, selectedPaths, caption, dataField, geometry, draftChanges, geometryChanges, structuralDraft };
@@ -579,6 +596,7 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     setDraftChanges(state.draftChanges);
     setGeometryChanges(state.geometryChanges);
     setStructuralDraft(state.structuralDraft);
+    setEditing(null);
     setError("");
     setMessage("");
   };
@@ -607,18 +625,6 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     restoreDraft(target);
     finishDraftField();
   };
-
-  useEffect(() => {
-    const onHistoryKey = (event: KeyboardEvent) => {
-      if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.key.toLowerCase() !== "z") return;
-      if (event.target instanceof HTMLElement && event.target.closest("input,textarea,select,[contenteditable]")) return;
-      if (panel !== "design" || leaveAction || busy || !(event.shiftKey ? history.future.length : history.past.length)) return;
-      event.preventDefault();
-      stepHistory(event.shiftKey);
-    };
-    window.addEventListener("keydown", onHistoryKey);
-    return () => window.removeEventListener("keydown", onHistoryKey);
-  });
 
   const loadBrowse = async () => {
     try {
@@ -708,17 +714,27 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     if (selected && selected.path !== object.path) flushCurrentChanges();
     setSelectedPaths(nextPaths);
     if (additive && !nextPaths.includes(object.path)) return;
-    const focused = nextPaths.includes(object.path) ? object : null;
-    if (!focused || selected?.path === focused.path) return;
-    const target = focused;
+    if (selected?.path !== object.path) showObject(object);
+  };
+
+  /** Makes one object the primary one and shows its draft values in the panel. */
+  const showObject = (target: YrfObjectRef | null) => {
     setSelected(target);
+    setMessage("");
+    if (!target) return;
     const value = (field: string, fallback: string | number) =>
       draftChanges[`${target.path}.${field}`]?.value ?? fallback;
     const box = draftBox(target);
     setCaption(String(value(target.textField ?? "caption", target.caption ?? "")));
     setDataField(String(value("dataField", target.dataField ?? "")));
     setGeometry({ left: Number(value("left", box.x)), top: Number(value("top", box.y)), width: Number(value("width", box.width)), height: Number(value("height", box.height)) });
-    setMessage("");
+  };
+
+  const selectPaths = (paths: string[]) => {
+    if (!report) return;
+    flushCurrentChanges();
+    setSelectedPaths(paths);
+    if (!selected || !paths.includes(selected.path)) showObject(paths.length ? findObject(report.inspection, paths.at(-1)!) : null);
   };
 
   const draftBox = (object: YrfObjectRef): Box => {
@@ -796,32 +812,9 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     [report, selectedPaths],
   );
 
-  const alignSelected = (mode: AlignMode) => {
-    if (!report || selectedObjects.length < 2 || selectedObjects.some(object => !object.editableGeometry)) return;
-    pushHistory();
-    const boxes = selectedObjects.map((object) => draftBox(object));
-    const minX = Math.min(...boxes.map((box) => box.x));
-    const maxRight = Math.max(...boxes.map((box) => box.x + box.width));
-    const minY = Math.min(...boxes.map((box) => box.y));
-    const maxBottom = Math.max(...boxes.map((box) => box.y + box.height));
-    const centerX = boxes.reduce((sum, box) => sum + box.x + box.width / 2, 0) / boxes.length;
-    const centerY = boxes.reduce((sum, box) => sum + box.y + box.height / 2, 0) / boxes.length;
-    const aligned = selectedObjects.map((object, index) => {
-        const box = { ...boxes[index]! };
-        if (mode === "left") box.x = minX;
-        if (mode === "right") box.x = maxRight - box.width;
-        if (mode === "centerH") box.x = Math.round(centerX - box.width / 2);
-        if (mode === "top") box.y = minY;
-        if (mode === "bottom") box.y = maxBottom - box.height;
-        if (mode === "middleV") box.y = Math.round(centerY - box.height / 2);
-        return [object.path, box] as const;
-    });
-    setGeometryChanges((current) => ({ ...current, ...Object.fromEntries(aligned) }));
-    const primary = aligned.find(([path]) => path === selected?.path)?.[1];
-    if (primary) setGeometry({ left: primary.x, top: primary.y, width: primary.width, height: primary.height });
-    setError("");
-    setMessage(tr.alignQueued);
-  };
+  const movable = selectedObjects.filter((object) => object.editableGeometry);
+  const removable = selectedObjects.length > 0 && selectedObjects.every((object) => object.supported && !object.hasScript);
+  const selectedBands = [...new Set(selectedObjects.map((object) => bandPathOf(object.path)))];
 
   const currentBox = (object: YrfObjectRef): Box => object.path === selected?.path
     ? { x: geometry.left, y: geometry.top, width: geometry.width, height: geometry.height } : draftBox(object);
@@ -831,9 +824,39 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     if (!next.length) return;
     pushHistory();
     finishDraftField();
+    placeBoxes(next);
+  };
+
+  const placeBoxes = (next: Array<readonly [string, Box]>) => {
     setGeometryChanges((current) => ({ ...current, ...Object.fromEntries(next) }));
     const primary = next.find(([path]) => path === selected?.path)?.[1];
     if (primary) setGeometry({ left: primary.x, top: primary.y, width: primary.width, height: primary.height });
+  };
+
+  /** Protected objects count as a reference, but stay where they are. */
+  const arrange = (action: ArrangeAction) => {
+    const to = selectedObjects.length < 2 && alignTo === "selection" ? "section" : alignTo;
+    const next: Array<readonly [string, Box]> = [];
+    const sideways = "align" in action ? ["left", "centerH", "right"].includes(action.align) : action.distribute === "x";
+    // Every band shares the same horizontal position; heights only compare inside one band.
+    for (const group of to === "page" || to === "selection" && sideways ? [selectedObjects] : selectedBands.map((path) => selectedObjects.filter((object) => bandPathOf(object.path) === path))) {
+      if (!group.length) continue;
+      const boxes = group.map(currentBox);
+      const height = allBands.find(({ band }) => band.path === bandPathOf(group[0]!.path))?.height ?? 0;
+      const frame = to === "selection" ? undefined : { x: 0, y: 0, width: pageSize?.width ?? 0, height };
+      const placed = "align" in action ? alignBoxes(boxes, action.align, frame) : distributeBoxes(boxes, action.distribute, frame);
+      group.forEach((object, index) => {
+        if (!object.editableGeometry) return;
+        const box = placed[index]!, from = boxes[index]!;
+        next.push([object.path, { ...from, x: Math.max(Math.min(0, from.x), Math.round(box.x)), y: Math.max(Math.min(0, from.y), Math.round(box.y)) }]);
+      });
+    }
+    if (!next.length) return;
+    pushHistory();
+    finishDraftField();
+    placeBoxes(next);
+    setError("");
+    setMessage("align" in action ? tr.alignQueued : "");
   };
 
   const styleOf = (object: YrfObjectRef) => parseStyleDeclarations(String(draftChanges[`${object.path}.style`]?.value ?? object.style ?? ""));
@@ -960,16 +983,43 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     return saveSourceDraft();
   };
 
-  const addObject = (kind: "label" | "textbox" | "shape" | "line" | "image" | "table" | "form", bandPath?: string, position?: { x: number; y: number }) => {
+  /** The report with every pending value written into it. */
+  const draftText = (): string => {
+    const base = structuralDraft ?? report?.source ?? "";
+    const patched = applyYrfChanges(base, pendingAll as YrfChange[]);
+    if (pendingAll.length && !patched.ok) throw new Error(patched.error);
+    return pendingAll.length && patched.ok ? patched.text : base;
+  };
+  /** One step that rewrites the draft. `paths` are the objects that are selected after it. */
+  const changeStructure = (change: (text: string) => { text: string; paths: string[]; primary?: string }) => {
     if (!report?.source) return;
     try {
-      const base = structuralDraft ?? report.source;
-      const patched = pendingAll.length ? applyYrfChanges(base, pendingAll as YrfChange[]) : null;
-      if (patched && !patched.ok) throw new Error(patched.error);
-      const source = patched?.ok ? patched.text : base;
-      const target = bandPath ?? selected?.path.replace(/\.objects\[\d+\]$/, "") ?? report.inspection.pages[pageIndex]?.bands[0]?.path;
+      const text = draftText(), next = change(text);
+      if (next.text === text) return;
+      const inspected = inspectYrf(next.text, report.hash);
+      if (!inspected.inspection) throw new Error(inspected.error ?? "Invalid report");
+      pushHistory();
+      finishDraftField();
+      setStructuralDraft(next.text);
+      setReport({ ...report, inspection: inspected.inspection });
+      setDraftChanges({});
+      setGeometryChanges({});
+      setError("");
+      setMessage("");
+      const primary = next.paths.length ? findObject(inspected.inspection, next.primary ?? next.paths.at(-1)!) : null;
+      setSelected(primary);
+      setSelectedPaths(next.paths);
+      setCaption(primary?.caption ?? "");
+      setDataField(primary?.dataField ?? "");
+      setGeometry({ left: primary?.box.x ?? 0, top: primary?.box.y ?? 0, width: primary?.box.width ?? 0, height: primary?.box.height ?? 0 });
+    } catch (caught) { setError((caught as Error).message); }
+  };
+
+  const addObject = (kind: "label" | "textbox" | "shape" | "line" | "image" | "table" | "form", bandPath?: string, position?: { x: number; y: number }) => {
+    if (!report?.source) return;
+    changeStructure((text) => {
+      const target = bandPath ?? (selected ? bandPathOf(selected.path) : report.inspection.pages[pageIndex]?.bands[0]?.path);
       if (!target) throw new Error("No report band is available");
-      const names = new Set(report.inspection.pages.flatMap((page) => page.bands.flatMap((band) => band.objects.map((object) => object.name))).concat(report.inspection.sideBands.flatMap((band) => band.objects.map((object) => object.name))));
       const left = Math.max(0, Math.round(position?.x ?? 80)), top = Math.max(0, Math.round(position?.y ?? 40));
       const layout = kind === "table" ? [
         { type: "label", left, top, width: 250, height: 80, caption: "Column 1" },
@@ -981,49 +1031,20 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
         { type: "label", left, top, width: 200, height: 80, caption: "Field" },
         { type: "textbox", left: left + 210, top, width: 290, height: 80, text: "", dataField: "" },
       ] : [{ type: kind, ...(kind === "line" ? { x1: left, y1: top, x2: left + 500, y2: top } : { left, top, width: 500, height: kind === "image" ? 300 : 100 }), ...(kind === "label" ? { caption: "Text" } : kind === "textbox" ? { text: "", dataField: "" } : kind === "image" ? { data: "" } : {}) }];
-      let result = { text: source, objectPath: "" };
-      for (const object of layout) {
-        let index = 1;
-        while (names.has(`${object.type}${index}`)) index += 1;
-        const name = `${object.type}${index}`;
-        names.add(name);
-        result = appendYrfObject(result.text, target, { ...object, name });
-      }
-      const inspected = inspectYrf(result.text, report.hash);
-      if (!inspected.inspection) throw new Error(inspected.error ?? "Invalid report");
-      pushHistory();
-      setStructuralDraft(result.text);
-      setReport({ ...report, inspection: inspected.inspection });
-      const added = findObject(inspected.inspection, result.objectPath);
-      setSelected(added);
-      setCaption(added?.caption ?? "");
-      setDataField(added?.dataField ?? "");
-      setGeometry({ left: added?.box.x ?? 0, top: added?.box.y ?? 0, width: added?.box.width ?? 0, height: added?.box.height ?? 0 });
-      setDraftChanges({}); setGeometryChanges({}); setError("");
-    } catch (caught) { setError((caught as Error).message); }
+      const result = pasteYrfObjects(text, layout.map((object) => ({ bandPath: target, object: { ...object, name: object.type } })), 0);
+      return { text: result.text, paths: result.objectPaths.slice(-1) };
+    });
   };
 
   const setObjectProperty = (field: string, value: string | number | boolean) => {
     if (selected && !selected.hasScript && !hasYrfScriptField(field)) editObjects([[selected.path, field, value]]);
   };
   const editObjects = (edits: ScalarEdit[]) => {
-    if (!report?.source || !selected) return;
-    try {
-      const base = structuralDraft ?? report.source;
-      const patched = pendingAll.length ? applyYrfChanges(base, pendingAll as YrfChange[]) : null;
-      if (patched && !patched.ok) throw new Error(patched.error);
-      const next = edits.reduce((text, [path, field, value]) => setYrfObjectScalar(text, path, field, value), patched?.ok ? patched.text : base);
-      const inspected = inspectYrf(next, report.hash);
-      if (!inspected.inspection) throw new Error(inspected.error ?? "Invalid report");
-      const updated = findObject(inspected.inspection, selected.path);
-      pushHistory();
-      setStructuralDraft(next); setReport({ ...report, inspection: inspected.inspection }); setSelected(updated);
-      if (updated) {
-        setCaption(updated.caption ?? ""); setDataField(updated.dataField ?? "");
-        setGeometry({ left: updated.box.x, top: updated.box.y, width: updated.box.width, height: updated.box.height });
-      }
-      setDraftChanges({}); setGeometryChanges({}); setError("");
-    } catch (caught) { setError((caught as Error).message); }
+    if (!selected) return;
+    changeStructure((text) => ({
+      text: edits.reduce((result, [path, field, value]) => setYrfObjectScalar(result, path, field, value), text),
+      paths: selectedPaths, primary: selected.path,
+    }));
   };
   imageUpdate.current = (value) => setObjectProperty("data", value);
   const importImage = (file?: File) => {
@@ -1041,49 +1062,62 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
   };
 
   const moveObjectLayer = (position: "front" | "back" | "up" | "down") => {
-    if (!report?.source || !selected) return;
-    try {
-      const base = structuralDraft ?? report.source;
-      const patched = pendingAll.length ? applyYrfChanges(base, pendingAll as YrfChange[]) : null;
-      if (patched && !patched.ok) throw new Error(patched.error ?? "Invalid YRF structure");
-      const result = moveYrfObject(patched?.ok ? patched.text : base, selected.path, position);
-      const inspected = inspectYrf(result.text, report.hash);
-      if (!inspected.ok || !inspected.inspection) throw new Error(inspected.error ?? "Invalid YRF structure");
-      pushHistory();
-      setStructuralDraft(result.text);
-      setReport({ ...report, inspection: inspected.inspection });
-      const updated = findObject(inspected.inspection, result.objectPath);
-      setSelected(updated);
-      setSelectedPaths([result.objectPath]);
-      if (updated) {
-        setCaption(updated.caption ?? "");
-        setDataField(updated.dataField ?? "");
-        setGeometry({ left: updated.box.x, top: updated.box.y, width: updated.box.width, height: updated.box.height });
+    if (!selected || !selectedPaths.length) return;
+    changeStructure((text) => {
+      if (position === "front" || position === "back") {
+        const result = orderYrfObjects(text, selectedPaths, position);
+        return { text: result.text, paths: result.objectPaths };
       }
-      setDraftChanges({});
-      setGeometryChanges({});
-      setError("");
-    } catch (caught) {
-      setError((caught as Error).message);
-    }
+      const result = moveYrfObject(text, selected.path, position);
+      return { text: result.text, paths: [result.objectPath] };
+    });
   };
 
-  const removeObject = () => {
-    if (!report?.source || !selected?.supported || selected.hasScript) return;
+  const removeSelected = () => {
+    if (removable) changeStructure((text) => ({ text: removeYrfObjects(text, selectedPaths), paths: [] }));
+  };
+
+  const copySelected = (clipboard?: DataTransfer | null) => {
+    if (!report?.source || !selectedPaths.length) return false;
     try {
-      const base = structuralDraft ?? report.source;
-      const patched = pendingAll.length ? applyYrfChanges(base, pendingAll as YrfChange[]) : null;
-      if (patched && !patched.ok) throw new Error(patched.error);
-      const next = removeYrfObject(patched?.ok ? patched.text : base, selected.path);
-      const inspected = inspectYrf(next, report.hash);
-      if (!inspected.inspection) throw new Error(inspected.error ?? "Invalid report");
-      const first = inspected.inspection.pages.flatMap((page) => page.bands.flatMap((band) => band.objects)).find((object) => object.editableCaption) ?? null;
-      pushHistory();
-      setStructuralDraft(next); setReport({ ...report, inspection: inspected.inspection }); setSelected(first);
-      setCaption(first?.caption ?? ""); setDataField(first?.dataField ?? "");
-      setGeometry({ left: first?.box.x ?? 0, top: first?.box.y ?? 0, width: first?.box.width ?? 0, height: first?.box.height ?? 0 });
-      setDraftChanges({}); setGeometryChanges({}); setError("");
-    } catch (caught) { setError((caught as Error).message); }
+      const copied = copyYrfObjects(draftText(), selectedPaths);
+      if (!copied.length) return false;
+      holdObjects("yrf", copied, clipboard);
+      return true;
+    } catch (caught) { setError((caught as Error).message); return false; }
+  };
+  const pasteCopies = (copies: CopiedYrfObject[], steps: number) => {
+    const known = new Set(report?.inspection.pages.flatMap((page) => page.bands).concat(report.inspection.sideBands).map((band) => band.path));
+    const together = copies.every((copy) => copy.bandPath === copies[0]!.bandPath);
+    const current = selected ? bandPathOf(selected.path) : undefined;
+    // Copies from one band go to the band in use. Copies from several bands return to their own.
+    const target = together && current || (copies.every((copy) => known.has(copy.bandPath)) ? undefined : current ?? bands[0]?.path);
+    changeStructure((text) => {
+      const result = pasteYrfObjects(text, copies, steps * nudgeStep * 4, target);
+      return { text: result.text, paths: result.objectPaths };
+    });
+  };
+  const pasteSelected = (clipboard?: DataTransfer | null) => {
+    const copied = heldObjects<CopiedYrfObject[]>("yrf", clipboard);
+    if (!report || !copied) return false;
+    // Repeated pastes step away from each other instead of piling up.
+    pasted.current = { value: copied, count: pasted.current.value === copied ? pasted.current.count + 1 : 1 };
+    pasteCopies(copied, pasted.current.count);
+    return true;
+  };
+  const duplicateSelected = () => {
+    if (removable) try { pasteCopies(copyYrfObjects(draftText(), selectedPaths), 1); } catch (caught) { setError((caught as Error).message); }
+  };
+  /** First everything in the current band, then everything on the page. */
+  const selectAll = () => {
+    const shown = (pageLayout?.placements ?? []).map(({ band }) => ({ path: band.path, objects: band.objects.filter((object) => object.visible || showHidden).map((object) => object.path) }));
+    const inside = shown.find((band) => selected && band.path === bandPathOf(selected.path))?.objects ?? [];
+    selectPaths(inside.length && !inside.every((path) => selectedPaths.includes(path)) ? inside : shown.flatMap((band) => band.objects));
+  };
+  const editText = (object: YrfObjectRef) => {
+    if (!object.editableCaption || !object.supported || busy) return;
+    if (selectedPaths.length !== 1 || selected?.path !== object.path) selectObject(object);
+    setEditing(object.path);
   };
 
   const pageSize = report ? yrfPageSize(report.inspection) : null;
@@ -1107,53 +1141,39 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     changeZoom(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, next / 10)));
   };
 
-  const beginGesture = (
-    object: YrfObjectRef,
-    event: React.PointerEvent,
-    mode: "move" | "resize",
-    handle?: YrfHandle,
-  ) => {
+  useCanvasView(canvasElement, ".yrf-page", stepZoom);
+
+  const visibleBoxes = (bandPath: string, except: string[]) => {
+    const placement = allBands.find(({ band }) => band.path === bandPath);
+    return [
+      { x: 0, y: 0, width: pageSize?.width ?? 0, height: placement?.height ?? 0 },
+      ...(placement?.band.objects ?? []).filter((object) => (object.visible || showHidden) && !except.includes(object.path)).map(currentBox),
+    ];
+  };
+  const beginGesture = (object: YrfObjectRef, event: React.PointerEvent, handle: Handle | null = null) => {
     movedByGesture.current = false;
     if (!object.editableGeometry || !report || !event.isPrimary || event.button !== 0) return;
-    // A modifier click changes the selection on click; starting a drag here would collapse it first.
-    if (mode === "move" && (event.shiftKey || event.metaKey || event.ctrlKey)) return;
     event.stopPropagation();
     event.preventDefault();
-    const grouped = mode === "move" && selectedPaths.length > 1 && selectedPaths.includes(object.path);
-    if (!grouped && selected?.path !== object.path) selectObject(object);
-    const previousBox = draftBox(object);
-    const box = selected?.path === object.path
-      ? { x: geometry.left, y: geometry.top, width: geometry.width, height: geometry.height }
-      : {
-          x: Number(draftChanges[`${object.path}.left`]?.value ?? previousBox.x),
-          y: Number(draftChanges[`${object.path}.top`]?.value ?? previousBox.y),
-          width: Number(draftChanges[`${object.path}.width`]?.value ?? previousBox.width),
-          height: Number(draftChanges[`${object.path}.height`]?.value ?? previousBox.height),
-        };
+    const additive = event.shiftKey || event.metaKey || event.ctrlKey;
+    const paths = handle || selectedPaths.includes(object.path) ? selectedPaths : additive ? [...selectedPaths, object.path] : [object.path];
+    // With a modifier the press may still become a click that removes the object from the selection.
+    if (!handle && !additive && !selectedPaths.includes(object.path)) selectObject(object);
+    const bandPath = bandPathOf(object.path);
+    const boxes = paths.flatMap((path) => {
+      const member = findObject(report.inspection, path);
+      return member?.editableGeometry ? [{ path, box: currentBox(member) }] : [];
+    });
+    const own = boxes.filter(({ path }) => bandPathOf(path) === bandPath);
     gestureRef.current = {
-      pointerId: event.pointerId,
-      mode,
-      path: object.path,
-      handle,
-      startX: event.clientX,
-      startY: event.clientY,
-      box: { ...box },
-      latest: box,
-      scale,
-      members: grouped
-        ? selectedObjects.filter((member) => member.editableGeometry).map((member) => ({
-            path: member.path,
-            box: member.path === selected?.path
-              ? { x: geometry.left, y: geometry.top, width: geometry.width, height: geometry.height }
-              : draftBox(member),
-          }))
-        : [{ path: object.path, box: { ...box } }],
-      primary: grouped && selected ? selected.path : object.path,
-      touched: false,
-      before: snapshotDraft(),
+      pointerId: event.pointerId, handle, startX: event.clientX, startY: event.clientY, scale, paths, bandPath,
+      boxes: handle ? own : boxes,
+      frame: unionBox(own.map(({ box }) => box)),
+      targets: visibleBoxes(bandPath, paths),
+      touched: false, changed: false, before: snapshotDraft(),
     };
     // The canceled press would leave the focus elsewhere, so Tab and the arrow keys would miss the canvas.
-    event.currentTarget.closest<HTMLElement>(".yrf-canvas-scroll")?.focus({ preventScroll: true });
+    canvasElement?.focus({ preventScroll: true });
   };
 
   /** A property that is still being typed belongs to the object that was selected before this press. */
@@ -1162,102 +1182,169 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     if (active instanceof HTMLElement && !event.currentTarget.contains(active)) flushSync(() => active.blur());
   };
 
-  const nudgeSelected = (event: React.KeyboardEvent) => {
+  // About 1 mm, or 5 mm with Shift, like the native report canvas.
+  const nudgeStep = Math.max(1, Math.round((report ? Math.round(report.inspection.paper.width / 1000) * 100 : 100) / 10));
+  const onCanvasKeyDown = (event: React.KeyboardEvent) => {
+    if (busy || gestureRef.current || isTyping(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "Escape") { if (!marquee) selectPaths([]); return; }
+    if (event.key === "Delete" || event.key === "Backspace") {
+      if (selectedPaths.length) event.preventDefault();
+      removeSelected();
+      return;
+    }
     const direction = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[event.key];
-    if (!direction || event.ctrlKey || event.metaKey || event.altKey || busy || gestureRef.current) return;
-    const members = selectedObjects.filter((object) => object.editableGeometry);
-    if (!members.length) return;
+    if (!direction || !movable.length) return;
     event.preventDefault();
-    // About 1 mm, or 5 mm with Shift, like the native report canvas.
-    const step = Math.max(1, Math.round(rulerStep / 10)) * (event.shiftKey ? 5 : 1);
-    const boxes = members.map((object) => object.path === selected?.path
-      ? { x: geometry.left, y: geometry.top, width: geometry.width, height: geometry.height } : draftBox(object));
+    const step = nudgeStep * (event.shiftKey ? 5 : 1);
+    const boxes = movable.map(currentBox);
     const range = groupOffsetRange(boxes, { width: Infinity, height: Infinity });
     const dx = clampOffset(direction[0] * step, range.x), dy = clampOffset(direction[1] * step, range.y);
     if (!dx && !dy) return;
     // Holding a key down is one step in the history.
     if (!event.repeat) pushHistory();
     finishDraftField();
-    const moved = members.map((object, index) => [object.path, { ...boxes[index]!, x: boxes[index]!.x + dx, y: boxes[index]!.y + dy }] as const);
-    setGeometryChanges((current) => ({ ...current, ...Object.fromEntries(moved) }));
-    const primary = moved.find(([path]) => path === selected?.path)?.[1];
-    if (primary) setGeometry({ left: primary.x, top: primary.y, width: primary.width, height: primary.height });
+    placeBoxes(movable.map((object, index) => [object.path, { ...boxes[index]!, x: boxes[index]!.x + dx, y: boxes[index]!.y + dy }] as const));
   };
 
   useEffect(() => {
     const move = (event: PointerEvent) => {
       const gesture = gestureRef.current;
-      if (!gesture || gesture.pointerId !== event.pointerId || !report) return;
-      if (!gesture.scale) return;
-      const dx = (event.clientX - gesture.startX) / gesture.scale;
-      const dy = (event.clientY - gesture.startY) / gesture.scale;
-
-      const round = (value: number) => Math.round(value);
-      const box: Box = { ...gesture.box };
-      if (gesture.mode === "move") {
-        // One offset for the whole group keeps the spacing between its objects.
-        const offsetX = Math.max(round(dx), ...gesture.members.map((member) => lowestStart(member.box.x) - member.box.x));
-        const offsetY = Math.max(round(dy), ...gesture.members.map((member) => lowestStart(member.box.y) - member.box.y));
-        if (!offsetX && !offsetY && !gesture.touched) return;
+      if (!gesture || gesture.pointerId !== event.pointerId || !report || !gesture.scale) return;
+      const { handle, frame, targets } = gesture;
+      const pulledX = event.clientX - gesture.startX, pulledY = event.clientY - gesture.startY;
+      if (!gesture.touched) {
+        if (Math.hypot(pulledX, pulledY) < (handle ? 2 : DRAG_START_PX)) return;
         gesture.touched = true;
-        box.x += offsetX;
-        box.y += offsetY;
-        gesture.latest = box;
-        const moved = gesture.members.map((member) => [member.path, { ...member.box, x: member.box.x + offsetX, y: member.box.y + offsetY }] as const);
-        setGeometryChanges((current) => ({ ...current, ...Object.fromEntries(moved) }));
-        const primary = moved.find(([path]) => path === gesture.primary)?.[1];
-        if (primary) setGeometry({ left: primary.x, top: primary.y, width: primary.width, height: primary.height });
-        return;
-      } else {
-        const handle = gesture.handle ?? "se";
-        if (handle.includes("e")) box.width = Math.max(2, round(gesture.box.width + dx));
-        if (handle.includes("s")) box.height = Math.max(2, round(gesture.box.height + dy));
-        if (handle.includes("w")) {
-          box.x = Math.max(lowestStart(gesture.box.x), Math.min(round(gesture.box.x + dx), gesture.box.x + gesture.box.width - 2));
-          box.width = gesture.box.x + gesture.box.width - box.x;
-        }
-        if (handle.includes("n")) {
-          box.y = Math.max(lowestStart(gesture.box.y), Math.min(round(gesture.box.y + dy), gesture.box.y + gesture.box.height - 2));
-          box.height = gesture.box.y + gesture.box.height - box.y;
-        }
+        if (gesture.paths.some((path) => !selectedPaths.includes(path))) selectPaths(gesture.paths);
       }
-      gesture.touched = true;
-      gesture.latest = box;
-      setGeometryChanges((current) => ({ ...current, [gesture.path]: box }));
-      setGeometry({ left: box.x, top: box.y, width: box.width, height: box.height });
+      // Alt places freely. Everything else lines up with neighbours that are close enough.
+      const snap = SNAP_PX / gesture.scale;
+      let next: Array<readonly [string, Box]>, shown: Box, snapped: Array<"x" | "y">;
+      if (handle) {
+        const raw = { dx: pulledX / gesture.scale, dy: pulledY / gesture.scale };
+        const line = event.altKey ? { ...raw, snapped: [] } : snapResize(frame, handle, raw.dx, raw.dy, targets, snap);
+        const limits = smallestFrame(gesture.boxes.map(({ box }) => box), frame, MIN_SIZE);
+        shown = resizeFrame(frame, handle, Math.round(line.dx), Math.round(line.dy), { ...limits, left: 0, top: 0 });
+        snapped = line.snapped;
+        const wide = /[ew]/.test(handle), tall = /[ns]/.test(handle);
+        next = gesture.boxes.map(({ path, box }) => {
+          const scaled = gesture.boxes.length === 1 ? shown : scaleInto(box, frame, shown);
+          const across = { x: Math.round(scaled.x), width: Math.round(scaled.x + scaled.width) - Math.round(scaled.x) };
+          const down = { y: Math.round(scaled.y), height: Math.round(scaled.y + scaled.height) - Math.round(scaled.y) };
+          return [path, { ...box, ...(wide && across), ...(tall && down) }] as const;
+        });
+      } else {
+        const raw = lockAxis(pulledX / gesture.scale, pulledY / gesture.scale, event.shiftKey);
+        const axes: Array<"x" | "y"> = !event.shiftKey ? ["x", "y"] : raw.dy ? ["y"] : ["x"];
+        const line = event.altKey ? { ...raw, snapped: [] } : snapMove(frame, raw.dx, raw.dy, targets, snap, axes);
+        // One offset for the whole selection keeps the spacing between its objects.
+        const range = groupOffsetRange(gesture.boxes.map(({ box }) => box), { width: Infinity, height: Infinity });
+        const dx = clampOffset(Math.round(line.dx), range.x), dy = clampOffset(Math.round(line.dy), range.y);
+        shown = { ...frame, x: frame.x + dx, y: frame.y + dy };
+        snapped = line.snapped;
+        next = gesture.boxes.map(({ path, box }) => [path, { ...box, x: box.x + dx, y: box.y + dy }] as const);
+      }
+      gesture.changed = next.some(([, box], index) => {
+        const from = gesture.boxes[index]!.box;
+        return box.x !== from.x || box.y !== from.y || box.width !== from.width || box.height !== from.height;
+      });
+      setGuides({ bandPath: gesture.bandPath, list: guidesFor(shown, targets, snapped) });
+      placeBoxes(next);
     };
     const up = (event: PointerEvent) => {
       const gesture = gestureRef.current;
       if (gesture?.pointerId !== event.pointerId) return;
       gestureRef.current = null;
-      if (gesture && (gesture.latest.x !== gesture.box.x || gesture.latest.y !== gesture.box.y ||
-        gesture.latest.width !== gesture.box.width || gesture.latest.height !== gesture.box.height)) {
-        // The browser sends the matching click in the same task, before this timer runs.
-        movedByGesture.current = true;
-        setTimeout(() => { movedByGesture.current = false; }, 0);
-        pushHistory(gesture.before);
-      } else if (gesture.touched) {
-        restoreDraft(gesture.before);
-      }
+      setGuides(null);
+      if (!gesture.touched) return;
+      // The browser sends the matching click in the same task, before this timer runs.
+      movedByGesture.current = true;
+      setTimeout(() => { movedByGesture.current = false; }, 0);
+      if (gesture.changed) { pushHistory(gesture.before); finishDraftField(); }
+      else restoreDraft(gesture.before);
     };
     const cancel = (event: KeyboardEvent | PointerEvent) => {
       if ("key" in event && event.key !== "Escape") return;
       const gesture = gestureRef.current;
       if (!gesture || ("pointerId" in event && gesture.pointerId !== event.pointerId)) return;
       gestureRef.current = null;
+      setGuides(null);
       restoreDraft(gesture.before);
+      if ("key" in event) event.stopPropagation();
+    };
+    const blocked = (event: Event) => isTyping(event.target) || panel !== "design" || !report || !!leaveAction || creating || busy || !!window.document.querySelector("dialog[open]");
+    const shortcut = (event: KeyboardEvent) => {
+      const action = canvasAction(event);
+      if (!action || event.defaultPrevented) return;
+      if (action === "save") {
+        if (!report || leaveAction || creating || window.document.querySelector("dialog[open]")) return;
+        event.preventDefault();
+        if (dirty && !busy) void saveAll();
+        return;
+      }
+      if (blocked(event) || gestureRef.current || action === "group" || action === "ungroup") return;
+      event.preventDefault();
+      if (action === "undo" || action === "redo") stepHistory(action === "redo");
+      else if (action === "selectAll") selectAll();
+      else if (action === "duplicate") duplicateSelected();
+      else if (action === "front" || action === "back") moveObjectLayer(action);
+      else if (action === "fit") changeZoom("page");
+      else if (action === "actual") changeZoom(1);
+      else if (selected && selectedPaths.length === 1) editText(selected);
+    };
+    const copy = (event: ClipboardEvent) => {
+      // Text that is selected elsewhere in the window is what the user wants to copy.
+      if (blocked(event) || window.getSelection()?.toString()) return;
+      if (copySelected(event.clipboardData)) event.preventDefault();
+    };
+    const paste = (event: ClipboardEvent) => {
+      if (!event.defaultPrevented && !blocked(event) && pasteSelected(event.clipboardData)) event.preventDefault();
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
-    window.addEventListener("keydown", cancel);
+    window.addEventListener("keydown", cancel, true);
+    window.addEventListener("keydown", shortcut);
+    window.addEventListener("copy", copy);
+    window.addEventListener("paste", paste);
     return () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
-      window.removeEventListener("keydown", cancel);
+      window.removeEventListener("keydown", cancel, true);
+      window.removeEventListener("keydown", shortcut);
+      window.removeEventListener("copy", copy);
+      window.removeEventListener("paste", paste);
     };
-  }, [report, geometryChanges]);
+  });
+
+  const objectMenu = (paths: string[]): MenuEntry[] => {
+    const only = paths.length === 1 ? selected : null;
+    const guarded = selectedObjects.some((object) => object.hasScript) ? tr.scriptProtected : tr.unsupported;
+    const paste: MenuEntry = { label: tr.menuPaste, keys: "Ctrl+V", disabled: !heldObjects("yrf"), run: () => { pasteSelected(); } };
+    const all: MenuEntry = { label: tr.menuSelectAll, keys: "Ctrl+A", run: selectAll };
+    if (!paths.length) return [paste, all, "-", { label: tr.menuFitPage, keys: "Shift+1", run: () => changeZoom("page") }, { label: "100%", keys: "Shift+0", run: () => changeZoom(1) }];
+    return [
+      ...(only?.editableCaption ? [{ label: tr.menuEditText, keys: "Ctrl+E", disabled: !only.supported, reason: guarded, run: () => editText(only) }, "-" as const] : []),
+      { label: tr.menuCopy, keys: "Ctrl+C", disabled: !removable, reason: guarded, run: () => { copySelected(); } },
+      paste,
+      { label: tr.menuDuplicate, keys: "Ctrl+D", disabled: !removable, reason: guarded, run: duplicateSelected },
+      "-",
+      { label: tr.bringFront, keys: "Ctrl+]", disabled: !removable, reason: guarded, run: () => moveObjectLayer("front") },
+      { label: tr.sendBack, keys: "Ctrl+[", disabled: !removable, reason: guarded, run: () => moveObjectLayer("back") },
+      "-",
+      { label: tr.menuDelete, keys: "Delete", danger: true, disabled: !removable, reason: guarded, run: removeSelected },
+    ];
+  };
+  const openMenu = (event: React.MouseEvent, path?: string) => {
+    if (!report || editing || busy) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (isSelectionClick(event)) return;
+    const paths = !path ? [] : selectedPaths.includes(path) ? selectedPaths : [path];
+    selectPaths(paths);
+    setMenuAt({ x: event.clientX, y: event.clientY, paths });
+  };
 
   const createFile = async () => {
     setBusy(true);
@@ -1449,13 +1536,14 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
                     if (isOpen) next.add(path); else next.delete(path);
                     return next;
                   })}
+                  onMenu={(event, path) => openMenu(event, path)}
                   onSelect={(path, _band, additive) => { const object = findObject(inspection, path); if (object) selectObject(object, additive); }}
                   groups={bands.map((band) => ({ id: band.path, name: band.type, meta: String(band.objects.length),
                     items: band.objects.slice().reverse().map((object) => ({ id: object.path, icon: yrfIcon(object), caption: yrfCaption(object),
                       title: `${object.kind} · ${object.name || object.path.split(".").pop()}`, locked: !object.supported || object.hasScript, hidden: !object.visible })) }))}
                   tools={<div className="ui-buttons" role="group" aria-label={tr.objectOrder}>
                     {([["front", tr.bringFront, "to-front"], ["up", tr.moveLayerUp, "forward"], ["down", tr.moveLayerDown, "backward"], ["back", tr.sendBack, "to-back"]] as const).map(([position, label, icon]) =>
-                      <IconButton key={position} icon={icon} label={label} disabled={selectedPaths.length !== 1 || !selected?.supported || selected.hasScript} onClick={() => moveObjectLayer(position)} />)}
+                      <IconButton key={position} icon={icon} label={label} disabled={!removable || selectedPaths.length > 1 && (position === "up" || position === "down")} onClick={() => moveObjectLayer(position)} />)}
                   </div>} />
               </>}
             </div>}
@@ -1483,13 +1571,30 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
                 {inspection.pages.map(page => <option key={page.path} value={page.index}>{page.index + 1}</option>)}
               </select>
             </label>}
+              {selectedObjects.length > movable.length && <span className="yrf-note yrf-locked-count" role="status"><Icon name="lock" size={12} /> {tr.lockedStay.replace("{count}", String(selectedObjects.length - movable.length))}</span>}
               <span className="yrf-note yrf-canvas-hint" title={`${tr.selectHint} ${tr.readonlyNote}`}>{tr.multiSelectHint}</span>
             </div>
             {pageLayout?.overflow && <p className="yrf-note yrf-overflow-note" role="status">{tr.pageOverflow}</p>}
             <div className="yrf-canvas-scroll" ref={setCanvasElement} tabIndex={-1} {...canvasTab}
-              onPointerDownCapture={(event) => { leaveField(event); canvasTab.onPointerDownCapture(); }} onKeyDown={nudgeSelected} style={{ padding: CANVAS_PADDING, paddingLeft: CANVAS_PADDING + overhang * scale }}>
+              onPointerDownCapture={(event) => { leaveField(event); canvasTab.onPointerDownCapture(); }} onKeyDown={onCanvasKeyDown}
+              onContextMenu={(event) => openMenu(event)}
+              onMouseDown={(event) => {
+                const target = event.target as HTMLElement, area = event.currentTarget, page = pageElement.current;
+                if (event.button !== 0 || !page || target.closest(".yrf-object, .yrf-handle, .yrf-inline-edit")) return;
+                // A press on a scrollbar only scrolls.
+                const { left, top } = area.getBoundingClientRect();
+                if (event.clientX > left + area.clientWidth || event.clientY > top + area.clientHeight) return;
+                const additive = event.shiftKey || event.metaKey || event.ctrlKey;
+                if (!additive) selectPaths([]);
+                dragMarquee(event, page, ".yrf-object", setMarquee, (touched) => {
+                  const paths = touched.flatMap((element) => element.dataset.path ?? []);
+                  if (paths.length) selectPaths(additive ? [...new Set([...selectedPaths, ...paths])] : paths);
+                });
+              }}
+              style={{ padding: CANVAS_PADDING, paddingLeft: CANVAS_PADDING + overhang * scale }}>
             <div
               className="yrf-page"
+              ref={pageElement}
               style={{
                 width: paperWidth * scale,
                 height: canvasHeight * scale,
@@ -1497,6 +1602,7 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
                 backgroundSize: showGrid ? `${rulerStep * scale}px ${rulerStep * scale}px` : undefined,
               }}
             >
+              {marquee && <div className="ui-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
               {showRuler && <CanvasRulers width={paperWidth} height={canvasHeight} scale={scale} step={rulerStep} unit={tr.rawUnits} />}
               {paperHeight > 0 && Array.from({ length: Math.min(50, Math.ceil(canvasHeight / paperHeight) - 1) }, (_, index) =>
                 <div key={index} className="yrf-paper-end" style={{ top: (index + 1) * paperHeight * scale }}><span>{tr.paperEnd}</span></div>)}
@@ -1520,9 +1626,11 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
                         return (
                           <button
                             key={object.path}
+                            data-path={object.path}
+                            onContextMenu={(event) => openMenu(event, object.path)}
                             className={`yrf-object kind-${object.kind
                               .replace(/[^A-Za-z0-9-]/g, "-")
-                              .toLowerCase()} ${selectedPaths.includes(object.path) ? "on" : ""} ${object.editableGeometry ? "movable" : ""} ${object.visible ? "" : "is-hidden"}`}
+                              .toLowerCase()} ${selectedPaths.includes(object.path) ? "on" : ""} ${object.editableGeometry ? "movable" : "locked"} ${object.visible ? "" : "is-hidden"}`}
                             style={(() => {
                               const declarations = parseStyleDeclarations(
                                 String(draftChanges[`${object.path}.style`]?.value ?? object.style ?? ""),
@@ -1549,12 +1657,12 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
                                 overflow: object.kind === "label" && declarations.overflow !== "ellipsis" ? "visible" : undefined,
                               } as React.CSSProperties;
                             })()}
-                            onPointerDown={(event) => beginGesture(object, event, "move")}
+                            onPointerDown={(event) => beginGesture(object, event)}
                             onClick={(event) => {
                               if (movedByGesture.current) { movedByGesture.current = false; return; }
                               selectObject(object, event.shiftKey || event.metaKey || event.ctrlKey);
                             }}
-                            onDoubleClick={() => { selectObject(object); if (object.editableCaption) requestAnimationFrame(() => captionRef.current?.focus()); }}
+                            onDoubleClick={() => editText(object)}
                             title={`${object.kind} ${object.name}`}
                           >
                             {object.kind === "line" && <LineStroke object={object} box={box} scale={scale} />}
@@ -1568,33 +1676,21 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
                           </button>
                         );
                       })}
-                      {selected && selectedPaths.length === 1 && selected.editableGeometry &&
-                        band.objects.some((object) => object.path === selected.path) &&
-                        (() => {
-                          const box = geometryChanges[selected.path] ?? selected.box;
-                          return (
-                            <div
-                              className="yrf-handles"
-                              style={{
-                                left: box.x * scale,
-                                top: box.y * scale,
-                                width: Math.max(6, box.width * scale),
-                                height: Math.max(4, box.height * scale),
-                              }}
-                            >
-                              {YRF_HANDLES.map((handle) => (
-                                <span
-                                  key={handle}
-                                  className={`yrf-handle ${handle}`}
-                                  data-yrf-handle={handle}
-                                  onPointerDown={(event) =>
-                                    beginGesture(selected, event, "resize", handle)
-                                  }
-                                />
-                              ))}
-                            </div>
-                          );
-                        })()}
+                      {band.objects.filter((object) => !object.editableGeometry && selectedPaths.includes(object.path) && (object.visible || showHidden)).map((object) =>
+                        <span key={`lock-${object.path}`} className="ui-lock-mark" style={{ left: object.box.x * scale, top: object.box.y * scale }}><Icon name="lock" size={12} /></span>)}
+                      {editing && selected?.path === editing && bandPathOf(editing) === band.path && (() => {
+                        const box = currentBox(selected), style = styleOf(selected);
+                        return <textarea className="yrf-inline-edit" aria-label={tr.caption} autoFocus value={caption}
+                          style={{ left: box.x * scale, top: box.y * scale, width: Math.max(40, box.width * scale), height: Math.max(18, box.height * scale),
+                            fontSize: Math.max(8, fontUnits(style["font-size"]) * scale), fontWeight: style["font-weight"], fontStyle: style["font-style"], fontFamily: style["font-family"], textAlign: style["text-align"] as never }}
+                          onChange={(event) => { const value = event.target.value; changeDraftField("caption", () => setCaption(value)); }}
+                          onKeyDown={(event) => { if (event.key === "Escape" || event.key === "Enter" && !event.shiftKey) { event.preventDefault(); canvasElement?.focus({ preventScroll: true }); } }}
+                          onFocus={(event) => event.target.select()} onBlur={() => { finishDraftField(); setEditing(null); }} />;
+                      })()}
+                      {!editing && movable.length > 0 && selectedBands.length === 1 && selectedBands[0] === band.path &&
+                        <SelectionFrame box={unionBox(movable.map(currentBox))} scale={scale} prefix="yrf" dataName="data-yrf-handle" shared={movable.length > 1}
+                          onResize={(handle, event) => beginGesture(movable[0]!, event, handle)} />}
+                      {guides?.bandPath === band.path && <GuideLines guides={guides.list} scale={scale} unit={tr.rawUnits} />}
                     </div>
               ))}
             </div>
@@ -1607,10 +1703,10 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
               {selected && inspection ? <YrfProperties key={selectedPaths.join("|")} tr={tr} objects={selectedObjects.length ? selectedObjects : [selected]} primary={selected}
                 boxes={(selectedObjects.length ? selectedObjects : [selected]).map(currentBox)} styles={(selectedObjects.length ? selectedObjects : [selected]).map(styleOf)}
                 caption={caption} dataField={dataField} captionRef={captionRef} scalars={scalarProperties} busy={busy}
-                onBox={updateSelectedBoxes} onAlign={alignSelected} onFinish={finishDraftField}
+                apart={selectedBands.length > 1} alignTo={alignTo} onAlignTo={setAlignTo} onBox={updateSelectedBoxes} onArrange={arrange} onFinish={finishDraftField}
                 onCaption={(value) => changeDraftField("caption", () => setCaption(value))}
                 onDataField={(value) => changeDraftField("dataField", () => setDataField(value))}
-                onStyle={updateSelectedStyle} onScalar={setObjectProperty} onImage={importImage} onRemove={removeObject}
+                onStyle={updateSelectedStyle} onScalar={setObjectProperty} onImage={importImage} onRemove={removeSelected}
                 onOpenLinked={() => { if (report) attemptLeave(() => void open(report.file, selected.localFields.reportName)); }} />
                 : <Section id="page" title={tr.page}>
                   {inspection && <p className="ui-hint">{inspection.paper.width} × {inspection.paper.height} {tr.rawUnits}</p>}
@@ -1620,6 +1716,7 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
           </aside>}
         </div>
       )}
+      {menuAt && <ContextMenu label={tr.objectMenu} menu={{ ...menuAt, entries: objectMenu(menuAt.paths) }} onClose={() => setMenuAt(null)} />}
       {creating && (
         <ReportDialog className="yrf-modal-card yrf-create" label={tr.createTitle} onCancel={() => { if (!busy) setCreating(false); }}>
           <h3>{tr.createTitle}</h3>

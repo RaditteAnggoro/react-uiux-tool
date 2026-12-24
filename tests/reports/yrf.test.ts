@@ -506,3 +506,33 @@ test("a fill can switch on backStyle for text objects only", async () => {
   assert.equal(next, source.replace('"caption":"note"}', '"caption":"note","backStyle":"1"}'));
   assert.throws(() => setYrfObjectScalar(source, "layout.pages[0].bands[1].objects[1]", "backStyle", "1"));
 });
+
+test("several YRF objects are removed, reordered, and pasted in one change", async () => {
+  const { copyYrfObjects, orderYrfObjects, pasteYrfObjects, removeYrfObjects } = await import("../../src/reports/formats/yrf/patch.js");
+  const document = JSON.parse(await fixture());
+  const label = (name: string, extra = {}) => ({ type: "label", name, left: 10, top: 20, width: 100, height: 40, caption: name, ...extra });
+  document.layout.pages[0].bands[1].objects = [label("a1"), label("b1"), label("c1"), { type: "line", name: "l1", x1: 0, y1: 5, x2: 90, y2: 5 }];
+  const source = JSON.stringify(document, null, 2), band = "layout.pages[0].bands[1]";
+  const paths = (...indexes: number[]) => indexes.map((index) => `${band}.objects[${index}]`);
+  const names = (text: string) => JSON.parse(text).layout.pages[0].bands[1].objects.map((object: { name: string }) => object.name);
+  for (const [removed, left] of [[[0, 1], ["c1", "l1"]], [[1, 2], ["a1", "l1"]], [[0, 3], ["b1", "c1"]], [[0, 2], ["b1", "l1"]], [[0, 1, 2, 3], []]] as Array<[number[], string[]]>)
+    assert.deepEqual(names(removeYrfObjects(source, paths(...removed))), left);
+  const front = orderYrfObjects(source, paths(0, 2), "front");
+  assert.deepEqual([names(front.text), front.objectPaths], [["b1", "l1", "a1", "c1"], paths(2, 3)]);
+  assert.equal(front.text.length, source.length);
+  assert.equal(orderYrfObjects(source, paths(0, 1), "back").text, source);
+
+  const copies = copyYrfObjects(source, paths(0, 3));
+  const pasted = pasteYrfObjects(source, copies, 40);
+  assert.deepEqual(names(pasted.text), ["a1", "b1", "c1", "l1", "a2", "l2"]);
+  assert.deepEqual(pasted.objectPaths, paths(4, 5));
+  const objects = JSON.parse(pasted.text).layout.pages[0].bands[1].objects;
+  assert.deepEqual([objects[4].left, objects[4].top, objects[5].x1, objects[5].y2], [50, 60, 40, 45]);
+  assert.equal(pasted.text.replace(/,\{"type":"label","name":"a2".*?\},\{"type":"line","name":"l2".*?\}/, ""), source);
+
+  document.layout.pages[0].bands[1].objects.push(label("scripted", { onFormat: "inert" }), { type: "rtf", name: "r" });
+  const guarded = JSON.stringify(document);
+  assert.deepEqual(copyYrfObjects(guarded, paths(4, 5)), []);
+  assert.throws(() => removeYrfObjects(guarded, paths(0, 4)), /scripted/);
+  assert.throws(() => orderYrfObjects(guarded, paths(0), "front"), /reordered/);
+});

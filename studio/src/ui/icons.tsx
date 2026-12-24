@@ -209,6 +209,8 @@ const icons: Record<string, ReactNode> = {
       <path d="M3 4h18M6 8v11M10 8v7M14 8v11M18 8v6" />
     </>
   ),
+  "distribute-x": <path d="M4 3v18M20 3v18M9 7h6v10H9Z" />,
+  "distribute-y": <path d="M3 4h18M3 20h18M7 9h10v6H7Z" />,
   "align-bottom": (
     <>
       <path d="M3 20h18M6 5v11M10 9v7M14 5v11M18 10v6" />

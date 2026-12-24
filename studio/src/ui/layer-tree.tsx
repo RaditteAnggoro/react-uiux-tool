@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Icon } from "./icons";
 
 export interface LayerItem { id: string; icon: string; caption: string; title: string; locked?: boolean; hidden?: boolean }
 export interface LayerGroup { id: string; name: string; meta: string; items: LayerItem[] }
 
 /** Sections with their objects. Items arrive with the topmost object first. */
-export default function LayerTree({ groups, selected, selectedGroup, expanded, searchLabel, toggleLabel, tools, onExpand, onSelect, onSelectGroup }: {
+export default function LayerTree({ groups, selected, selectedGroup, expanded, searchLabel, toggleLabel, tools, onExpand, onSelect, onSelectGroup, onMenu }: {
   groups: LayerGroup[];
   selected: string[];
   selectedGroup?: string | null;
@@ -17,6 +17,7 @@ export default function LayerTree({ groups, selected, selectedGroup, expanded, s
   onSelect: (itemId: string, groupId: string, additive: boolean) => void;
   /** Without it, the name of a section folds and unfolds it. */
   onSelectGroup?: (groupId: string) => void;
+  onMenu?: (event: MouseEvent, itemId: string, groupId: string) => void;
 }) {
   const [search, setSearch] = useState("");
   const list = useRef<HTMLUListElement>(null);
@@ -48,6 +49,7 @@ export default function LayerTree({ groups, selected, selectedGroup, expanded, s
           </div>
           {open && <ul>{items.map(item => <li key={item.id}><div className="ui-tree-row">
             <button type="button" className="ui-tree-name" aria-pressed={selected.includes(item.id)} title={item.title} data-layer={item.id}
+              onContextMenu={onMenu && (event => onMenu(event, item.id, group.id))}
               onClick={event => onSelect(item.id, group.id, event.shiftKey || event.metaKey || event.ctrlKey)}>
               <Icon name={item.icon} size={15} /><span>{item.caption}</span>
             </button>
