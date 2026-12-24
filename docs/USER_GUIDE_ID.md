@@ -427,7 +427,7 @@ Studio Laporan.
 | --- | --- | --- | --- |
 | Pilih | Ya | Ya | Ya |
 | Teks | Klik teks biasa untuk mengeditnya | Klik atau tarik untuk menambah teks | Klik atau tarik untuk menambah label |
-| Kotak, garis, gambar | – | Tarik untuk menentukan ukuran, atau klik untuk ukuran biasa | Tarik untuk menentukan ukuran, atau klik untuk ukuran biasa |
+| Kotak, garis, gambar | – | Tarik untuk menentukan ukuran, atau klik untuk ukuran biasa. Garis mengikuti sisi tarikan yang lebih panjang; gambar lalu meminta file | Tarik untuk menentukan ukuran, atau klik untuk ukuran biasa |
 | Geser canvas | Tarik | Tarik | Tarik |
 | Ambil warna dari layar | Jika browser mendukung | Jika browser mendukung | Jika browser mendukung |
 
@@ -657,7 +657,7 @@ Klik area kosong jika ingin kembali mengatur kertas.
    objek; periksa nilai X/Y/L/T di kanan agar hasilnya tepat. Tarik ke bagian lain untuk
    memindahkannya ke sana; objek yang tidak muat kembali ke tempatnya disertai pesan.
    Beberapa objek terpilih menjaga jaraknya dan berhenti di tepi area cetak.
-4. Coba juga **Tambah kotak**, **Tambah garis**, dan **Tambah gambar**. Duplikasi objek terpilih
+4. Coba juga **Tambah kotak**, **Tambah garis**, **Tambah gambar**, **Nomor halaman**, dan **Tanda tangan**. Duplikasi objek terpilih
    dengan tombol duplikasi bila tersedia atau `Cmd+D` di Mac / `Ctrl+D` di Windows.
    Hapus lewat **Hapus elemen**. Gunakan Undo bila salah.
 5. Untuk teks, ubah **Isi / Content** di kanan; teks juga dapat diedit langsung
@@ -693,13 +693,32 @@ Pilih objek terlebih dahulu. Kontrol tertentu hanya muncul untuk tipe yang sesua
 | Path binding | Pada objek `field`, isi lokasi data seperti `invoice.customerName`; ini membaca data, bukan teks tetap. |
 | Ekspresi | Pada `field`, contoh yang disediakan editor adalah `SUM(group.principal)` untuk konteks grup yang sesuai. Cek hasil terhadap perhitungan manual. |
 | Dataset | Pada objek `table` dengan dataset yang tersedia, pilih dataset untuk baris tabel. Kolom tetap bergantung pada definisi tabel/template. |
-| Pilih gambar, Teks alternatif, Penyesuaian gambar | Pada objek gambar, pilih PNG/JPEG/WebP maksimal 2 MiB; isi deskripsi; `contain` menjaga gambar utuh, `cover` mengisi kotak dan dapat memotong tepi. |
+| Arah, Gaya garis, Ketebalan | Pada garis, pilih mendatar atau tegak, dan penuh, putus-putus, atau titik-titik. Desain, Pratinjau, dan PDF menampilkan garis yang sama. Pakai **Rotasi** untuk garis miring. |
+| Teks nomor halaman | Pada nomor halaman, `{page}` adalah halaman dan `{total}` jumlah halaman, misalnya `{page} / {total}`. |
+| Pilih gambar, Teks alternatif, Penyesuaian gambar | Pada objek gambar, pilih PNG/JPEG/WebP maksimal 25 MiB; isi deskripsi; `contain` menjaga gambar utuh, `cover` mengisi kotak dan dapat memotong tepi. |
 
-Untuk logo, klik **Tambah gambar**, pilih objek gambar, tekan **Pilih gambar**, lalu
-pilih file lokal. Tarik gambar atau handle resize, atur L/T, penyesuaian, latar dan
-garis, lalu lihat Pratinjau. PDF mendukung JPEG dan PNG 8-bit non-interlaced; WebP
-atau format yang tidak didukung menghasilkan warning PDF. XLSX/DOCX tidak mengekspor
-gambar. Gambar disimpan di source; jangan masukkan gambar rahasia ke dokumen yang dibagikan.
+Ada tiga cara menambah gambar:
+
+- Klik **Tambah gambar** lalu pilih satu atau beberapa file. Gambar masuk ke band terpilih.
+- Jatuhkan file dari komputer ke halaman. Gambar muncul di posisi pointer, atau mengisi bingkai
+  gambar kosong di bawahnya.
+- Salin gambar lalu tempel di halaman. Setelah sebuah gambar diklik, tempel akan menggantinya.
+
+Gambar memakai ukurannya sendiri, atau sebesar yang muat di band dan halaman, dengan proporsi tetap.
+Tarik **Tambah gambar** ke halaman untuk membuat bingkai kosong, lalu double-click bingkai itu untuk
+memilih file nanti. Setelah itu atur L/T, penyesuaian, latar, dan garis, lalu lihat Pratinjau. File di
+atas 2 MiB atau 10 juta piksel diperkecil; WebP dan jenis PNG yang tidak bisa dicetak PDF dikonversi. JPEG CMYK masih
+menghasilkan warning PDF. Satu laporan memuat maksimal 5 MiB termasuk semua gambarnya. XLSX/DOCX tidak
+mengekspor gambar. Gambar disimpan di source; jangan masukkan gambar rahasia ke dokumen yang dibagikan.
+
+**Nomor halaman** masuk ke header atau footer halaman yang terpilih. Jika band lain yang terpilih, nomor
+masuk ke footer halaman, yang dibuat bila laporan belum punya, sehingga tercetak di setiap halaman.
+Tarik tombolnya untuk menaruhnya di tempat lain.
+
+**2, 3, atau 4 tanda tangan** menambah kolom berisi peran, ruang tanda tangan, garis, nama, dan tanggal
+di band tersendiri di akhir laporan, yang selalu utuh di satu halaman. Tarik tombolnya untuk menaruhnya
+di band lain. Kata-katanya mengikuti bahasa laporan. Blok ini satu grup: double-click blok, lalu
+double-click teksnya, untuk mengubah isinya.
 
 ### Data, parameter, pengulangan, dan total
 
@@ -822,7 +841,7 @@ Buka **Studio Laporan** dari Home. Gunakan **Panduan report** di workspace nativ
    relatif. Pencarian dan **Muat ulang** bersifat lokal; scan tidak menulis file.
 3. Workspace memiliki **Desain**, **Kode**, dan **Pratinjau**. Desain mendukung geser,
    delapan handle resize, snap 1 mm (toggle atau tahan Alt), drag/klik dari **Tambah** untuk teks,
-   field, tabel, formulir, gambar, kotak dan garis, plus properti, parameter dan band ulang.
+   field, tabel, formulir, gambar, kotak, garis, nomor halaman dan tanda tangan, plus properti, parameter dan band ulang.
 4. Pilih objek lalu buka **Kode** untuk menuju entri JSON objek tersebut. Draf
    terakhir yang valid tetap tersedia jika JSON gagal divalidasi.
    Simpan bersifat eksplisit dan ditolak selama draf Kode belum diterapkan.

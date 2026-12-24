@@ -250,7 +250,6 @@ test("native image crop previews, undoes and saves the new image without changin
   try {
     await openInvoice(page, folder);
     await openTab(page, "left", "Add");
-    await page.getByRole("button", { name: "Add image", exact: true }).click();
     const source = await page.evaluate(() => {
       const canvas = document.createElement("canvas");
       canvas.width = 20; canvas.height = 12;
@@ -259,7 +258,8 @@ test("native image crop previews, undoes and saves the new image without changin
       context.fillStyle = "blue"; context.fillRect(10, 0, 10, 12);
       return canvas.toDataURL("image/png").split(",")[1]!;
     });
-    await page.locator('input[accept="image/png,image/jpeg,image/webp"]').setInputFiles({
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Add image", exact: true }).click()]);
+    await chooser.setFiles({
       name: "color.png", mimeType: "image/png", buffer: Buffer.from(source, "base64"),
     });
     const image = page.locator(".rs-image-thumb");

@@ -504,3 +504,14 @@ test("XLSX keeps numeric-looking identifiers as text", () => {
   assert.match(sheet, /t="inlineStr"/);
   assert.ok(!/<v>1234<\/v>/.test(sheet));
 });
+
+test("a page number keeps its colour, weight and alignment in the PDF", () => {
+  const document = buildTemplate("blank");
+  document.bands.push({ id: "footer", kind: "pageFooter", height: 10, repeat: true, elements: [
+    { id: "number", type: "pageNumber", box: { x: 0, y: 2, width: 50, height: 5 }, props: { fontSize: 8, color: "#FF0000", fontWeight: 700, align: "right", format: "{page} / {total}" } },
+  ] });
+  const stream = Buffer.from(exportReport(document, "pdf").bytes).toString("latin1");
+  const [, x] = /q 1\.000 0\.000 0\.000 rg\nBT \/F2 8 Tf ([\d.]+) [\d.]+ Td \(1 \/ 1\) Tj ET\nQ/.exec(stream) ?? [];
+  assert.ok(x, stream.slice(0, 600));
+  assert.ok(Number(x) > (document.page.margins.left + 40) * 72 / 25.4);
+});

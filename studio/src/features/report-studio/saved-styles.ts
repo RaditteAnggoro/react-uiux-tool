@@ -54,7 +54,7 @@ export const withSwatch = (document: ReportDocumentV1, color: string): Row => ({
   ...document.styleTokens, swatches: [...(Array.isArray(document.styleTokens.swatches) ? document.styleTokens.swatches : []), color],
 });
 
-export const STYLE_PROPS = ["font", "fontSize", "fontWeight", "italic", "underline", "strike", "list", "color", "align", "lineHeight", "letterSpacing", "background", "borderColor", "borderWidth"] as const;
+export const STYLE_PROPS = ["font", "fontSize", "fontWeight", "italic", "underline", "strike", "list", "color", "align", "lineHeight", "letterSpacing", "background", "borderColor", "borderWidth", "lineStyle"] as const;
 export interface SavedStyle { name: string; props: Row }
 const plain = (value: unknown) => ["string", "number", "boolean"].includes(typeof value);
 /** Styles kept in the report, in `styleTokens.styles`. The file may come from elsewhere, so only known, plain values are used. */

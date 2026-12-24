@@ -22,8 +22,8 @@ export function bandsInPrintOrder(bands: readonly ReportBand[]): ReportBand[] {
 export function pageNumberText(
   document: Pick<ReportDocumentV1, "locale">,
   element: ReportElement,
-  page: number,
-  total: number,
+  page: number | string,
+  total: number | string,
 ): string {
   const fallback = /^id\b/i.test(document.locale) ? "Halaman {page} dari {total}" : "Page {page} of {total}";
   return String(element.props.format ?? fallback)

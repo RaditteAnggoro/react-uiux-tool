@@ -143,6 +143,15 @@ and the checks of the file format. The PDF text of 13 of the 15 templates did no
 `preAnalysis` and `approvalMemo` only the paragraphs that ran off the page did. React wrapping was
 exercised in one Vite project with a floated element, an SVG outline and a flex child.
 
+Lines, pictures, page numbers and signatures (24 December 2026): unit tests compare the color, thickness,
+direction and dashes of native lines in HTML and in the PDF content, and the direction in a new `.yrf`.
+Playwright in Chrome covers a drawn vertical line in Design and Preview; pictures from the file chooser, a
+simulated drop and a simulated paste; WebP, a PNG over 2 MiB and a JPEG with an EXIF turn; the page number
+in a new and an existing footer; and signature blocks in their own and in a given section. The PDF of one
+sample was also compared by eye with Design and Preview on macOS, and Chrome printed the lines of an HTML
+export with its default settings. Drops from Finder or Explorer and pastes
+from other programs were not exercised with the real system clipboard.
+
 Tools and palettes (24 December 2026): Playwright in Chrome covers font, color and alignment of ten
 native report objects as one undo step each, a CSS variable written as `var(--name)` to ten React
 objects in one step, colors from the file in `.yrf`, drawn boxes and lines, saved styles and pieces,

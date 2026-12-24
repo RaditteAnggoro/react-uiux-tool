@@ -9,10 +9,11 @@ import { sampleFieldRules, validateSampleData } from "../../../../src/reports/co
 import DatasetRules from "./DatasetRules";
 import { validLinkedReportArguments } from "../../../../src/reports/core/subreport";
 import { parseUniqueJson } from "../../../../src/reports/formats/yrf/patch";
-import type {
-  ReportBand,
-  ReportDocumentV1,
-  ReportElement,
+import {
+  DEFAULT_LIMITS,
+  type ReportBand,
+  type ReportDocumentV1,
+  type ReportElement,
 } from "../../../../src/reports/core/types";
 import { reportEn, reportId, type ReportKey } from "./i18n";
 import "./report-studio.css";
@@ -31,8 +32,10 @@ import { bandsInPrintOrder, pageNumberText } from "../../../../src/reports/core/
 import { asRecord, csvToRecords, parseCsv } from "../../../../src/reports/core/data";
 import { imagePosition } from "../../../../src/reports/core/image-position";
 import { appendPdfPages, appendReportSections } from "./report-imports";
+import { addPageNumber, addSignatures, PAGE_NUMBER, PAGE_NUMBER_PROPS } from "./blocks";
+import { readPicture, type Picture, type PictureError } from "./pictures";
 import {
-  arrangeObjects, boxesFrom, canReceive, contentWidth, copiedObjects, COPY_OFFSET_MM, copyObjects, dropObjects, followTexts, movableIds, offsetObjects, orderObjects, pasteObjects,
+  arrangeObjects, boxesFrom, canReceive, contentWidth, copiedObjects, COPY_OFFSET_MM, copyObjects, dropObjects, followTexts, freePictureBox, movableIds, offsetObjects, orderObjects, pasteObjects,
   resizeObjects, snapTargets, type CopiedObject,
 } from "./move-objects";
 import {
@@ -43,6 +46,7 @@ import { heldObjects, holdObjects } from "../../ui/clipboard";
 import { colorPalettes, PaletteDock, ToolStrip, useColorTarget, useToolEscape, type Tool } from "../../ui/palettes";
 import { SavedItems, StylePalette } from "./SavedItems";
 import { drawOrder, wrapMode, wrappedText } from "../../../../src/reports/core/text-wrap";
+import { lineBackground, lineStroke } from "../../../../src/reports/core/line";
 import WrapControls, { defaultWrap } from "./WrapControls";
 import WrapPoints from "./WrapPoints";
 import type { Point } from "./wrap-outline";
@@ -54,13 +58,17 @@ import { ALIGN_TO, type AlignTo, type ArrangeAction } from "../../ui/arrange";
 
 const MM_TO_PX = 96 / 25.4;
 const MIN_ELEMENT_MM = 2;
+/** Thickness of a new line. */
+const LINE_MM = 0.4;
 const PT_TO_PX = 96 / 72;
+/** Where a picture goes: in an image object that is there, or in a new one. */
+type PicturePlace = { replace: string; keepAlt?: boolean } | { bandId?: string; x?: number; y?: number };
 const BarcodePreview = lazy(() => import("./BarcodePreview"));
 const LEFT_TABS = ["layers", "add", "files", "data"] as const;
 const TAB_NAMES: Record<(typeof LEFT_TABS)[number], [ReportKey, string]> = {
   layers: ["tabLayers", "layers"], add: ["tabAdd", "add"], files: ["tabFiles", "folder"], data: ["tabData", "data"],
 };
-const PALETTE_TYPES = ["text", "rect", "line", "image", "field", "table", "form", "barcode"] as const;
+const PALETTE_TYPES = ["text", "rect", "line", "image", "field", "table", "form", "barcode", "pageNumber", "signature2", "signature3", "signature4"] as const;
 type PaletteType = typeof PALETTE_TYPES[number];
 
 interface TemplateInfo {
@@ -244,6 +252,10 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   const [snapToGrid, setSnapToGrid] = useState(true);
   const imageDocumentRef = useRef(document);
   const imageReadGeneration = useRef(0);
+  const pictureInput = useRef<HTMLInputElement>(null);
+  const picturePlace = useRef<PicturePlace>({});
+  /** A picture that was just added is selected, but the next paste adds another one. Once the user selects it, a paste replaces it. */
+  const newPicture = useRef<string | null>(null);
   imageDocumentRef.current = document;
   const csvInputRef = useRef<HTMLInputElement | null>(null);
   const [sampleSchema, setSampleSchema] = useState<string>("");
@@ -682,7 +694,12 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     setDocument(next);
   };
 
+  /** For work that ends after a later render. */
+  const latestCommit = useRef(commit);
+  latestCommit.current = commit;
+
   const selectIds = (ids: string[]) => {
+    newPicture.current = null;
     setSelectedIds(ids);
     setSelectedId(ids.length ? ids[ids.length - 1]! : null);
   };
@@ -873,6 +890,20 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     patchElement({ box: { ...selected.box, ...patch } });
   };
 
+  /** A turned line keeps its length and thickness, as far as its section and the page have room. */
+  const turnLines = (vertical: boolean) => {
+    if (!document) return;
+    const bands = new Map(document.bands.flatMap((band) => band.elements.map((element) => [element.id, band] as const)));
+    patchSelection((element) => {
+      const { vertical: before, thickness } = lineStroke(element), { x, y } = element.box, band = bands.get(element.id)!;
+      if (element.type !== "line" || before === vertical || !movable.includes(element.id)) return {};
+      const room = vertical ? band.height : contentWidth(document);
+      const length = Math.max(thickness, Math.min(Math.max(element.box.width, element.box.height), room));
+      return { box: vertical ? { x, y: Math.max(0, Math.min(y, room - length)), width: thickness, height: length }
+        : { x: Math.max(0, Math.min(x, room - length)), y, width: length, height: thickness } };
+    });
+  };
+
   const addElement = (
     type: PaletteType,
     position?: { x: number; y: number; bandId: string; size?: { width: number; height: number } | null },
@@ -883,6 +914,17 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     if (!band) return;
     const x = position?.x ?? 8;
     const y = position?.y ?? 8;
+    if (type === "signature2" || type === "signature3" || type === "signature4" || type === "pageNumber" && !position) {
+      const stamp = Date.now().toString(36);
+      const block = type === "pageNumber" ? addPageNumber(document, selectedBand, stamp)
+        : addSignatures(document, Number(type.at(-1)) as 2 | 3 | 4, stamp, position && { bandId: band.id, y: position.y });
+      if (!block) { setMessage(tr("signatureNoRoom")); return; }
+      commit(block.document);
+      setOpenGroup(null);
+      setSelectedBand(block.bandId);
+      selectIds(block.ids);
+      return block.ids[0];
+    }
     const base = `el-${type}-${Date.now().toString(36)}`;
     const make = (suffix: string, overrides: Partial<ReportElement>): ReportElement => ({
       id: `${base}${suffix}`,
@@ -925,6 +967,8 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     } else if (type === "barcode") {
       created = [make("", { type: "barcode", box: { x, y, width: 55, height: 16 },
         props: { barcodeKind: "code128", barcodeValue: "ITEM-001" } })];
+    } else if (type === "pageNumber") {
+      created = [make("", { type, box: { x, y, ...PAGE_NUMBER }, props: { ...PAGE_NUMBER_PROPS } })];
     } else if (type === "field") {
       created = [
         make("", {
@@ -940,13 +984,13 @@ export default function ReportStudio({ token, language, onExit, context = "home"
           type,
           box:
             type === "line"
-              ? { x, y, width: 80, height: 0.4 }
+              ? { x, y, width: 80, height: LINE_MM }
               : { x, y, width: 60, height: type === "text" ? 8 : 20 },
           props:
             type === "text"
               ? { text: "Teks baru", fontSize: 9 }
               : type === "line"
-                ? { color: "#C7D0DE", strokeWidth: 0.4 }
+                ? { color: "#C7D0DE" }
                 : type === "image"
                   ? { src: "", alt: "" }
                   : { strokeWidth: 0.3, color: "#C7D0DE" },
@@ -955,9 +999,11 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     }
     if (type === "image" || type === "rect" || type === "barcode") created = created.map((element) => ({ ...element, props: { ...element.props, ...defaultWrap() } }));
     if (position?.size && created.length === 1) {
-      const { width, height } = position.size;
-      const smallest = type === "line" ? 0.4 : MIN_ELEMENT_MM;
-      created = [{ ...created[0]!, box: { x, y, width: Math.max(MIN_ELEMENT_MM, Math.min(width, contentWidth(document))), height: type === "line" ? 0.4 : Math.max(smallest, Math.min(height, band.height)) } }];
+      const width = Math.max(MIN_ELEMENT_MM, Math.min(position.size.width, contentWidth(document)));
+      const height = Math.max(MIN_ELEMENT_MM, Math.min(position.size.height, band.height));
+      // A line runs along the longer side of the drag.
+      const upright = type === "line" && position.size.height > position.size.width;
+      created = [{ ...created[0]!, box: { x, y, width: upright ? LINE_MM : width, height: type === "line" && !upright ? LINE_MM : height } }];
     }
     if (position) {
       const right = Math.max(...created.map(({ box }) => box.x + box.width)), bottom = Math.max(...created.map(({ box }) => box.y + box.height));
@@ -983,6 +1029,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     const grid = (value: number) => snapToGrid ? Math.round(value) : Math.round(value * 10) / 10;
     const id = addElement(type, { x: grid(x), y: grid(y), bandId: band, size: size && { width: grid(size.width), height: grid(size.height) } });
     if (type === "text" && id) setEditingId(id);
+    if (type === "image" && id) pickPicture({ replace: id });
   };
   const applyColor = (color: string) => { if (colorTarget && !colorTarget.disabled) patchSelectionProps(colorPatch(selectedElements, colorTarget.id, color)); };
   const applyPreset = (preset: string) => { if (STYLE_PRESETS[preset]) patchSelectionProps(STYLE_PRESETS[preset]); };
@@ -1121,35 +1168,61 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     };
   };
 
-  const importImage = (file: File | undefined, preserveAlt = false) => {
-    if (!file) return;
-    const targetId = selectedId;
-    if (!targetId || !selected || selected.type !== "image" || selected.props.contentLocked === true) return;
-    const generation = ++imageReadGeneration.current;
-    const isCurrent = () => currentSampleKey.current === sampleKey && imageReadGeneration.current === generation;
-    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) {
-      setErrors([tr("imageTypeError")]);
-      return;
+  /** Puts pictures in the report: one in an image object that is there, or each in a new object with the shape of the picture. */
+  const placePictures = async (files: File[], place: PicturePlace) => {
+    if (!files.length) return;
+    const replacing = "replace" in place;
+    const generation = replacing ? ++imageReadGeneration.current : 0;
+    const pictures: Picture[] = [], problems = new Set<PictureError>();
+    for (const file of replacing ? files.slice(0, 1) : files) {
+      const picture = await readPicture(file);
+      if (typeof picture === "string") problems.add(picture);
+      else pictures.push(picture);
     }
-    if (file.size > 2 * 1024 * 1024) {
-      setErrors([tr("imageSizeError")]);
-      return;
+    const current = imageDocumentRef.current;
+    if (!current || currentSampleKey.current !== sampleKey || replacing && imageReadGeneration.current !== generation) return;
+    setErrors([...problems].map((problem) => tr(problem)));
+    if (!pictures.length) return;
+    const added: ReportElement[] = [];
+    let bands: ReportBand[], owner: ReportBand | undefined;
+    if (replacing) {
+      const { src, name } = pictures[0]!;
+      const target = current.bands.flatMap((band) => band.elements).find((element) => element.id === place.replace);
+      if (target?.type !== "image" || target.props.contentLocked === true) return;
+      bands = current.bands.map((band) => ({ ...band, elements: band.elements.map((element) => element === target
+        ? { ...element, props: { ...element.props, src, alt: place.keepAlt ? element.props.alt || name : name } } : element) }));
+    } else {
+      owner = current.bands.find((band) => band.id === place.bandId) ?? current.bands[0];
+      if (!owner) return;
+      const stamp = Date.now().toString(36);
+      const room = { width: contentWidth(current), height: owner.height };
+      for (const [index, { src, name, width, height }] of pictures.entries()) {
+        added.push({ id: `el-image-${stamp}-${index}`, type: "image", props: { src, alt: name, ...defaultWrap() },
+          box: freePictureBox({ width: width / MM_TO_PX, height: height / MM_TO_PX }, { x: place.x ?? 8, y: place.y ?? 8 }, room, [...owner.elements, ...added].map(({ box }) => box)) });
+      }
+      bands = current.bands.map((band) => band === owner ? { ...band, elements: [...band.elements, ...added] } : band);
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const current = imageDocumentRef.current;
-      if (!current || !isCurrent()) return;
-      const target = current.bands.flatMap((band) => band.elements).find((element) => element.id === targetId && element.type === "image");
-      if (!target || target.props.contentLocked === true) return;
-      const next = { ...current, bands: current.bands.map((band) => ({ ...band, elements: band.elements.map((element) => element.id === targetId ? { ...element, props: { ...element.props, src: String(reader.result), alt: preserveAlt ? element.props.alt || file.name : file.name } } : element) })) };
-      setPast((entries) => [...entries.slice(-49), current]);
-      setFuture([]);
-      imageDocumentRef.current = next;
-      setDocument(next);
-      setErrors([]);
-    };
-    reader.onerror = () => { if (isCurrent()) setErrors([tr("imageTypeError")]); };
-    reader.readAsDataURL(file);
+    const next = { ...current, bands };
+    // A larger file cannot be saved, so the picture is refused while there is still a choice.
+    if (new Blob([JSON.stringify(next, null, 2)]).size > DEFAULT_LIMITS.maxBytes) { setErrors([tr("imageReportFull")]); return; }
+    latestCommit.current(next);
+    setMessage(pictures.some((picture) => picture.reduced) ? tr("imageReduced") : "");
+    if (owner) { setOpenGroup(null); setSelectedBand(owner.id); selectIds(added.map((element) => element.id)); }
+    newPicture.current = added.at(-1)?.id ?? null;
+  };
+  const pickPicture = (place: PicturePlace) => {
+    if (!pictureInput.current) return;
+    picturePlace.current = place;
+    pictureInput.current.multiple = !("replace" in place);
+    pictureInput.current.click();
+  };
+  const dropPictures = (event: React.DragEvent) => {
+    const target = event.target as HTMLElement, files = [...event.dataTransfer.files];
+    const band = target.closest<HTMLElement>(".rs-band"), bandId = band?.dataset.bandId;
+    const empty = document?.bands.flatMap((item) => item.elements).find((element) => element.id === target.closest<HTMLElement>(".rs-el-image")?.dataset.id && !element.props.src);
+    if (empty && files.length === 1) { selectIds([empty.id]); void placePictures(files, { replace: empty.id }); return; }
+    const from = band?.getBoundingClientRect();
+    void placePictures(files, from ? { bandId, x: Math.round((event.clientX - from.left) / scale), y: Math.round((event.clientY - from.top) / scale) } : { bandId: selectedBand ?? undefined });
   };
 
   const importData = async (file: File | undefined) => {
@@ -1495,7 +1568,12 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     };
     const paste = (event: ClipboardEvent) => {
       if (event.defaultPrevented || blocked(event)) return;
-      if (pasteSelected(event.clipboardData)) event.preventDefault();
+      const pictures = [...event.clipboardData?.files ?? []].filter((file) => file.type.startsWith("image/"));
+      if (pictures.length) {
+        const replaced = selected?.type === "image" && selected.props.contentLocked !== true && selected.id !== newPicture.current;
+        void placePictures(pictures, replaced ? { replace: selected.id, keepAlt: true } : { bandId: selectedBand ?? undefined });
+      } else if (!pasteSelected(event.clipboardData)) return;
+      event.preventDefault();
     };
     window.addEventListener("copy", copy);
     window.addEventListener("paste", paste);
@@ -1945,6 +2023,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                       ["text", "addText", "text"],
                       ["field", "addField", "field"],
                       ["image", "imageAdd", "image"],
+                      ["pageNumber", "addPageNumber", "pageNumber"],
                     ],
                   ],
                   [
@@ -1955,6 +2034,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                       ["line", "addLine", "line"],
                     ],
                   ],
+                  ["paletteSignature", [["signature2", "signature2", "signature"], ["signature3", "signature3", "signature"], ["signature4", "signature4", "signature"]]],
                   ["paletteData", [["table", "addTable", "table"], ["barcode", "addBarcode", "field"]]],
                 ] as const
               ).map(([group, items]) => (
@@ -1968,7 +2048,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                           event.dataTransfer.setData("text/rs-element", type);
                           event.dataTransfer.effectAllowed = "copy";
                         }}
-                        onClick={() => addElement(type)}
+                        onClick={() => { if (type === "image") pickPicture({ bandId: selectedBand ?? undefined }); else addElement(type); }}
                       >
                         <PaletteIcon name={icon} />
                         <span>{tr(label)}</span>
@@ -2091,21 +2171,28 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                 {page && <span className="rs-hint">{page.size} · {page.width} × {page.height} {document.units}</span>}
                 <span className="rs-hint">{file}</span>
               </div>
-              <div className="rs-canvas-scroll" ref={setScrollArea}>
+              <div className="rs-canvas-scroll" ref={setScrollArea}
+                onDragOver={(event) => {
+                  if (!event.dataTransfer.types.includes("Files")) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "copy";
+                  const bandId = (event.target as HTMLElement).closest<HTMLElement>(".rs-band")?.dataset.bandId;
+                  setDropTarget((shown) => shown?.bandId === bandId ? shown : bandId ? { bandId, refused: false, x: 0, y: 0 } : null);
+                }}
+                onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTarget(null); }}
+                onDrop={(event) => {
+                  if (!event.dataTransfer.types.includes("Files")) return;
+                  event.preventDefault();
+                  setDropTarget(null);
+                  dropPictures(event);
+                }}
+              >
               <div
                 className="rs-canvas"
                 ref={canvasRef}
                 tabIndex={0}
                 {...canvasTab}
                 onKeyDown={onCanvasKeyDown}
-                onPaste={(event) => {
-                  if (selected?.type !== "image" || selected.props.contentLocked === true ||
-                      (event.target as HTMLElement).closest("input,textarea,[contenteditable]")) return;
-                  const image = [...event.clipboardData.files].find(file => file.type.startsWith("image/"));
-                  if (!image) return;
-                  event.preventDefault();
-                  importImage(image, true);
-                }}
                 onContextMenu={(event) => openMenu(event, undefined, (event.target as HTMLElement).closest<HTMLElement>(".rs-band")?.dataset.bandId)}
                 onMouseDown={(event) => {
                   const target = event.target as HTMLElement;
@@ -2189,8 +2276,9 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                             selectIds([id]);
                             return;
                           }
-                          if (clicked?.type !== "text") return;
-                          if (!band.elements.some(element => element.id === id && element.props.contentLocked === true)) setEditingId(id);
+                          if (!clicked || clicked.props.contentLocked === true) return;
+                          if (clicked.type === "text") setEditingId(id);
+                          else if (clicked.type === "image" && !clicked.props.src) pickPicture({ replace: id });
                         }}
                         onCommitText={(id, value) => {
                           setEditingId(null);
@@ -2227,7 +2315,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
         {panels.right && <aside className="ui-panel right rs-right" aria-label={tr("properties")}>
           <div className="ui-panel-body">
             {document && (selectedElements.length
-              ? <ReportProperties key={selectedIds.join("|")} tr={tr} language={language} elements={selectedElements} spansBands={selectionSpansBands}
+              ? <ReportProperties key={selectedIds.join("|")} tr={tr} language={language} locale={document.locale} elements={selectedElements} spansBands={selectionSpansBands}
                   layoutLocked={nothingMoves} deleteLocked={hasDeleteLock} isGroup={selectionIsGroup} moveTargets={moveTargets}
                   sampleFields={sampleFields} datasets={document.datasets.map((dataset) => dataset.id)}
                   wrap={<WrapControls tr={tr} elements={selectedElements} onProps={patchSelectionProps} onMessage={setMessage}
@@ -2235,9 +2323,9 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                     texts={selectionSpansBands ? [] : document.bands.find((band) => band.elements.includes(selectedElements[0]!))?.elements.filter((element) => element.type === "text") ?? []} />}
                   onProps={patchSelectionProps} onElement={(patch) => patchSelection(() => patch)}
                   onBox={(change) => { if (!nothingMoves) patchSelection((element) => movable.includes(element.id) ? { box: { ...element.box, ...change(element) } } : {}); }}
-                  onPreset={applyPreset}
+                  onLineDirection={turnLines} onPreset={applyPreset}
                   onArrange={arrange} alignTo={alignTo} onAlignTo={setAlignTo} onGroup={groupSelection} onUngroup={ungroupSelection} onDuplicate={duplicateSelected}
-                  onRemove={removeElement} onMoveToSection={moveToSection} onImage={importImage}
+                  onRemove={removeElement} onMoveToSection={moveToSection} onImage={(file) => { if (file && selectedId) void placePictures([file], { replace: selectedId }); }}
                   onCrop={() => { if (selected) setCropSource({ id: selected.id, src: String(selected.props.src), key: sampleKey }); }} />
               : <PageProperties document={document} tr={tr} band={document.bands.find((band) => band.id === selectedBand)}
                   onDocument={patchDocument} onBand={(patch) => { if (selectedBand) patchBand(selectedBand, patch); }} />)}
@@ -2327,6 +2415,8 @@ export default function ReportStudio({ token, language, onExit, context = "home"
         </ReportDialog>
       )}
 
+      <input ref={pictureInput} type="file" accept=".png,.jpg,.jpeg,.webp" hidden
+        onChange={(event) => { void placePictures([...event.target.files ?? []], picturePlace.current); event.target.value = ""; }} />
       {cropSource && <ImageCrop source={cropSource.src} tr={tr} onCancel={() => setCropSource(null)}
         onApply={src => {
           const current = imageDocumentRef.current;
@@ -2483,6 +2573,21 @@ function PaletteIcon({ name }: { name: string }) {
       </svg>
     );
   }
+  if (name === "pageNumber") {
+    return (
+      <svg {...common}>
+        <path d="M4 2.5h8v11H4Z" />
+        <path d="M7.2 9.5l1-.5v3" />
+      </svg>
+    );
+  }
+  if (name === "signature") {
+    return (
+      <svg {...common}>
+        <path d="M2.5 13h11M3 9.5c2-5 4-6 4-4s-3 5-1.5 5S8 7.5 9 7.5s0 2 1 2 1.5-1 3-1" />
+      </svg>
+    );
+  }
   if (name === "line") {
     return (
       <svg {...common}>
@@ -2581,8 +2686,8 @@ function BandView({
             height: element.box.height * scale,
             boxSizing: "border-box",
             color: typeof element.props.color === "string" ? element.props.color : undefined,
-            background:
-              typeof element.props.background === "string" ? element.props.background : undefined,
+            background: element.type === "line" ? lineBackground(lineStroke(element), (mm) => `${mm * scale}px`)
+              : typeof element.props.background === "string" ? element.props.background : undefined,
             fontSize: Number(element.props.fontSize ?? 9) * PT_TO_PX * (scale / MM_TO_PX),
             fontFamily: typeof element.props.font === "string" ? element.props.font : lines ? "Helvetica, Arial, sans-serif" : undefined,
             fontWeight: typeof element.props.fontWeight === "number" ? element.props.fontWeight : undefined,
@@ -2605,8 +2710,8 @@ function BandView({
               typeof element.props.letterSpacing === "number"
                 ? `${element.props.letterSpacing * PT_TO_PX * (scale / MM_TO_PX)}px`
                 : undefined,
-            border:
-              Number(element.props.borderWidth ?? 0) > 0
+            border: element.type === "line" ? "none"
+              : Number(element.props.borderWidth ?? 0) > 0
                 ? `${Number(element.props.borderWidth) * scale}px solid ${
                     typeof element.props.borderColor === "string"
                       ? element.props.borderColor

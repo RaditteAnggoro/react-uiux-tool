@@ -1,4 +1,5 @@
 import { barcodeValueValid } from "../../core/barcode-value.js";
+import { lineStroke } from "../../core/line.js";
 import type { ReportDocumentV1, ReportElement } from "../../core/types.js";
 
 /**
@@ -41,10 +42,13 @@ function objectFor(element: ReportElement, index: number): Record<string, unknow
     return { ...base, type: kind === "code128" ? "barcode" : "qrcode", value,
       ...(kind === "code128" ? { formatType: kind } : {}), ...(dataField ? { dataField } : {}) };
   }
-  if (element.type === "line") return {
-    type: "line", ...base, x1: base.left, y1: base.top,
-    x2: base.left + base.width, y2: base.top,
-  };
+  if (element.type === "line") {
+    const { vertical } = lineStroke(element);
+    return {
+      type: "line", ...base, x1: base.left, y1: base.top,
+      x2: base.left + (vertical ? 0 : base.width), y2: base.top + (vertical ? base.height : 0),
+    };
+  }
   if (element.type === "table") {
     const columns = Array.isArray(element.props.columns)
       ? (element.props.columns as Array<Record<string, unknown>>)

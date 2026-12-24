@@ -329,6 +329,50 @@ export default function Loan() {
   expect(await desk.read(file)).toBe(extra[file]!.replace("Loan detail", "Loan summary").replace("No fees yet", "Nothing to pay").replace('"Export"', '"Download"'));
 });
 
+test("two quick edits do not close the tab that is open on the canvas", async ({ page }) => {
+  const file = "src/screens/Fees.tsx";
+  APP[file] = `import { useState } from "react";
+
+export default function Fees() {
+  const [open, setOpen] = useState(false);
+  return (
+    <main>
+      <button type="button" onClick={() => setOpen(true)}>Show fees</button>
+      {open && <p>No fees yet</p>}
+    </main>
+  );
+}
+`;
+  const original = APP[file]!;
+  let desk;
+  try { desk = await openDesk(page); } finally { delete APP[file]; }
+  await openComponent(page, "screens", "Fees");
+  await operate(page, async () => { await canvas(page).getByRole("button", { name: "Show fees" }).click(); });
+  await canvas(page).getByText("No fees yet").click();
+
+  // The second edit is still on its way when the first one is drawn, so that drawing contains both.
+  let edits = 0, drawings = 0;
+  await page.route("**/api/draft/edit", async (route) => {
+    edits += 1;
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    await route.continue();
+  });
+  page.on("response", (response) => { if (response.url().endsWith("/api/draft/preview")) drawings += 1; });
+  await openTab(page, "right", "Style");
+  const text = page.getByLabel("Text content");
+  await text.fill("One fee");
+  await text.press("Control+Enter");
+  await expect.poll(() => edits).toBe(1);
+  await text.fill("Nothing to pay");
+  await text.press("Control+Enter");
+  await expect(drafts(page)).toHaveAttribute("data-draft-count", "2");
+  await expect.poll(() => drawings).toBe(2);
+  await page.waitForTimeout(500);
+  await expect(canvas(page).getByText("Nothing to pay")).toBeVisible();
+  await save(page);
+  expect(await desk.read(file)).toBe(original.replace("No fees yet", "Nothing to pay"));
+});
+
 test("the whole-app preview does not offer Interact, because it can reach real services", async ({ page }) => {
   await openDesk(page);
   await expect(interact(page)).toHaveCount(0);

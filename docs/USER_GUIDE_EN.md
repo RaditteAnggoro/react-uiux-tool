@@ -419,7 +419,7 @@ The **tools** are at the left of the canvas. A drawing tool is used once and the
 | --- | --- | --- | --- |
 | Select | Yes | Yes | Yes |
 | Text | Click plain text to edit it | Click or drag to add text | Click or drag to add a label |
-| Box, line, image | – | Drag to give the size, or click for the usual size | Drag to give the size, or click for the usual size |
+| Box, line, image | – | Drag to give the size, or click for the usual size. A line follows the longer side of the drag; an image then asks for a file | Drag to give the size, or click for the usual size |
 | Move the canvas | Drag | Drag | Drag |
 | Pick a color from the screen | Where the browser supports it | Where the browser supports it | Where the browser supports it |
 
@@ -635,7 +635,7 @@ overflow warnings. Click empty paper to return to page settings.
    precise values. Drag it onto another section to move it there; an object that does
    not fit returns to its place with a message. Several selected objects keep their
    spacing and stop at the printable width.
-4. Try **Add box**, **Add line**, and **Add image** too. Duplicate a selected object
+4. Try **Add box**, **Add line**, **Add image**, **Page number** and **Signatures** too. Duplicate a selected object
    with the duplicate control if available or `Cmd+D` on Mac / `Ctrl+D` on Windows.
    Use **Remove element** to delete it and Undo to recover a mistake.
 5. Change a text object's **Content** on the right; you can also double-click text
@@ -671,14 +671,32 @@ Select an object first. Some controls only appear for the relevant object type.
 | Binding path | On a `field`, enter a data location such as `invoice.customerName`; this reads data rather than fixed text. |
 | Expression | On a `field`, the editor suggests `SUM(group.principal)` for a matching group context. Compare the result with a manual calculation. |
 | Dataset | On a `table` with available datasets, choose the dataset used for table rows. Columns still depend on the table/template definition. |
-| Choose image, Alt text, Image fit | On an image, choose PNG/JPEG/WebP up to 2 MiB; add a description. `contain` shows the whole image; `cover` fills the box and may crop. |
+| Direction, Line style, Thickness | On a line, choose horizontal or vertical, and solid, dashed or dotted. Design, Preview and PDF show the same line. Use **Rotation** for a slanted line. |
+| Page number text | On a page number, `{page}` is the page and `{total}` the number of pages, such as `{page} / {total}`. |
+| Choose image, Alt text, Image fit | On an image, choose PNG/JPEG/WebP up to 25 MiB; add a description. `contain` shows the whole image; `cover` fills the box and may crop. |
 
-For a logo, click **Add image**, select the image object, click **Choose image**,
-and select a local file. Drag the image or its resize handles, set W/H, fit,
-background and border, then inspect Preview. PNG and JPEG are supported in PDF
-(8-bit non-interlaced PNG); WebP and unsupported image encodings show a PDF warning.
-XLSX/DOCX do not export images. The image is stored in the report source, so do not
-put sensitive images into documents you plan to share.
+There are three ways to add a picture:
+
+- Click **Add image** and choose one or more files. They go to the selected band.
+- Drop files from your computer on the page. A picture lands at the pointer, or fills the empty image
+  frame under it.
+- Copy a picture and paste it on the page. After a click on an image, a paste replaces that image.
+
+The picture gets its own size, or as large as the band and the page allow, with its proportions.
+Drag **Add image** onto the page for an empty frame, and double-click the frame to choose the file later.
+Then set W/H, fit, background and border, and inspect Preview. A file over 2 MiB or 10 million pixels is made smaller, and
+WebP and PNG kinds that a PDF cannot print are converted. A CMYK JPEG still shows a PDF warning.
+A report holds at most 5 MiB with all its pictures. XLSX/DOCX do not export images. The image is
+stored in the report source, so do not put sensitive images into documents you plan to share.
+
+**Page number** goes to the selected page header or footer. With another band selected it goes to the
+page footer, which is added when the report has none, so the number prints on every page. Drag it to
+put it somewhere else.
+
+**2, 3 or 4 signatures** adds columns with a role, room to sign, a line, a name and a date in a band of
+their own at the end of the report, which stays on one page. Drag the button to put them in another
+band. The words follow the language of the report. The block is one group: double-click it, and
+then a text, to change the words.
 
 ### Data, parameters, repeating rows, and totals
 
@@ -795,7 +813,7 @@ Open **Report Studio** from Home. Use **Report guide** in either the native or Y
    relative path. Search and Refresh are local; scanning never writes files.
 3. The workspace has **Design**, **Code** and **Preview**. Design supports move, eight
    resize handles, 1 mm snapping (toggle or hold Alt), drag/click from **Add** for text, field,
-   table, form, image, box and line, plus properties, parameters and repeat bands.
+   table, form, image, box, line, page number and signatures, plus properties, parameters and repeat bands.
 4. Open **Code** with an object selected to jump to its JSON entry. The native
    editor preserves the last valid draft when JSON fails validation.
    Save is explicit and refuses while a Code draft is not applied.
