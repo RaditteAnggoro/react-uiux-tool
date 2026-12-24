@@ -1,4 +1,5 @@
 import { test, expect } from "./studio-fixture";
+import { openTab } from "./panels";
 import type { FrameLocator, Locator, Page } from "@playwright/test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -94,6 +95,7 @@ async function save(page: Page) {
 }
 async function openScreen(page: Page, frame: FrameLocator, name: string) {
   const tree = page.locator(".source-explorer");
+  await openTab(page, "left", "Files");
   for (const key of ["dir:src", "dir:src/screens", `file:src/screens/${name}.tsx`]) {
     const row = tree.locator(`[data-tree-key="${key}"]`);
     if (await row.getAttribute("aria-expanded") !== "true") await row.click();
@@ -140,7 +142,6 @@ test("a parent and its child move together once, and alignment uses real edges",
 
   await frame.locator(".css").click();
   await last.click({ modifiers: ["Shift"] });
-  await page.getByRole("tab", { name: "Layout" }).click();
   const aligned = page.waitForResponse((response) => /\/api\/draft\/edit/.test(response.url()));
   await page.getByRole("button", { name: "Align left" }).click();
   expect((await aligned).ok()).toBe(true);

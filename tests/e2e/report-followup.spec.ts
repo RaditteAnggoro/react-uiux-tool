@@ -1,4 +1,5 @@
 import { test, expect } from "./studio-fixture.js";
+import { openSection, openTab } from "./panels.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -23,6 +24,7 @@ test("mapped CSV and XLSX imports preserve sample data until applied", async ({ 
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-import-followup-"));
   try {
     await openInvoice(page, folder);
+    await openTab(page, "left", "Data");
     const data = page.getByRole("textbox", { name: "Sample data" });
     await data.fill('{"invoice":{"number":"KEEP"}}');
     await page.getByRole("combobox", { name: "Import dataset" }).selectOption("lines");
@@ -89,6 +91,7 @@ test("dataset rules reject invalid quick CSV and JSON without replacing the samp
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-field-rules-"));
   try {
     await openInvoice(page, folder);
+    await openTab(page, "left", "Data");
     const data = page.getByRole("textbox", { name: "Sample data" });
     await data.fill('{"lines":[{"description":"Old","amount":"4.5"}],"invoice":{"number":"0001"}}');
     await page.getByRole("combobox", { name: "Import dataset" }).selectOption("lines");
@@ -128,6 +131,7 @@ test("a delayed quick import cannot replace a newer manual sample edit", async (
         return read.call(this);
       };
     });
+    await openTab(page, "left", "Data");
     const sample = page.getByRole("textbox", { name: "Sample data" });
     await sample.fill('{"lines":[{"description":"Old"}]}');
     await page.getByRole("combobox", { name: "Import dataset" }).selectOption("lines");
@@ -158,7 +162,8 @@ test("linked report refreshes from disk while locked content can be hidden from 
     child.parameters.push({ id: "localLabel", type: "string", required: true });
     child.bands[0]!.elements.push({ id: "linked-value", type: "field", box: { x: 0, y: 20, width: 35, height: 6 }, props: {}, bindings: { path: "parameters.localLabel" } });
     await writeFile(childFile, serializeReport(child));
-    await page.getByText("Linked subreports", { exact: true }).click();
+    await openTab(page, "left", "Data");
+    await openSection(page, "Linked subreports");
     const relativePath = page.getByRole("textbox", { name: "Relative report path" });
     await relativePath.fill("../outside.report.json");
     await expect(page.getByRole("button", { name: "Link report" })).toBeDisabled();
@@ -206,8 +211,8 @@ test("native Layers keeps batch style atomic around a content lock through undo 
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-content-lock-"));
   try {
     await openInvoice(page, folder);
-    const title = page.getByRole("button", { name: "text · el-title", exact: true });
-    const subtitle = page.getByRole("button", { name: "text · el-subtitle", exact: true });
+    const title = page.locator(".rs-left").getByTitle("text · el-title", { exact: true });
+    const subtitle = page.locator(".rs-left").getByTitle("text · el-subtitle", { exact: true });
     const locked = page.getByRole("checkbox", { name: "Lock contents and styling in Design" });
     const snapshot = async () => await page.locator('.rs-el[data-id="el-title"],.rs-el[data-id="el-subtitle"]')
       .evaluateAll(elements => elements.map(element => window.getComputedStyle(element).fontSize));
@@ -216,7 +221,7 @@ test("native Layers keeps batch style atomic around a content lock through undo 
     await locked.check();
     await subtitle.click({ modifiers: ["Shift"] });
     await expect(page.getByText(/2 objects selected/)).toBeVisible();
-    await page.locator(".rs-right .rs-style-chips").getByRole("button", { name: "Heading 1" }).press("Enter");
+    await page.locator(".rs-right").getByRole("combobox", { name: "Style", exact: true }).selectOption({ label: "Heading 1" });
     await expect(page.getByText("Unlock contents before editing this object.", { exact: true })).toBeVisible();
     expect(await snapshot()).toEqual(before);
 
@@ -230,7 +235,9 @@ test("native Layers keeps batch style atomic around a content lock through undo 
       const saved = JSON.parse(await readFile(path.join(folder, "invoice.report.json"), "utf8"));
       return saved.bands[0].elements.find((element: { id: string }) => element.id === "el-title").props.contentLocked;
     }).toBe(true);
+    await openTab(page, "left", "Files");
     await page.locator(".rs-files button").filter({ hasText: "invoice.report.json" }).click();
+    await openTab(page, "left", "Layers");
     await title.click();
     await expect(locked).toBeChecked();
   } finally {
@@ -242,6 +249,7 @@ test("native image crop previews, undoes and saves the new image without changin
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-crop-image-"));
   try {
     await openInvoice(page, folder);
+    await openTab(page, "left", "Add");
     await page.getByRole("button", { name: "Add image", exact: true }).click();
     const source = await page.evaluate(() => {
       const canvas = document.createElement("canvas");
@@ -297,6 +305,7 @@ test("editable PDF import keeps the direction of rotated left-to-right text", as
     const pdf = exportReport(source, "pdf");
     expect(pdf.warnings.join("\n")).not.toMatch(/rotation/i);
     expect(Buffer.from(pdf.bytes).toString("latin1")).toMatch(/q 0\.0000000 -1\.0000000 1\.0000000 0\.0000000 [-\d. ]+ cm/);
+    await openTab(page, "left", "Add");
     await page.locator('input[accept=".pdf,application/pdf"]').setInputFiles({
       name: "rotated.pdf", mimeType: pdf.mime, buffer: Buffer.from(pdf.bytes),
     });
@@ -317,6 +326,7 @@ test("PDF pages, subreport sections, and QR stay in the draft until Save", async
   const file = path.join(folder, "invoice.report.json");
   try {
     await openInvoice(page, folder);
+    await openTab(page, "left", "Add");
     await page.getByRole("button", { name: "Add barcode" }).click();
     await page.getByRole("combobox", { name: "Barcode format" }).selectOption("qrcode");
     await expect(page.getByRole("img", { name: "QR Code", exact: true })).toBeVisible();

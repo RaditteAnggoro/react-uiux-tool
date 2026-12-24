@@ -3,11 +3,12 @@ import { randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { diffLines } from "diff";
 import { analyzeProject, parseErrors, parseSource } from "./analyzer.js";
-import { applyPatch, createMultiStylePatch, createPatch, InstalledPatchError, undoPatch, unifiedDiff } from "./patches.js";
+import { applyPatch, createMultiRemovePatch, createMultiStylePatch, createPatch, InstalledPatchError, undoPatch, unifiedDiff } from "./patches.js";
 import { hashSource, readProjectFile, resolveProjectPath, withSourceOverlay } from "./safety.js";
 import type { AnalysisReport, Checkpoint, PatchRequest, SourcePatch } from "./types.js";
 
 type StyleItem = Parameters<typeof createMultiStylePatch>[1][number];
+type RemoveItem = Parameters<typeof createMultiRemovePatch>[1][number];
 type Step = { before: string; after: string; patch: SourcePatch };
 type DraftFile = { original: string; text: string };
 
@@ -127,6 +128,10 @@ export class SourceDraft {
   async editGroup(items: StyleItem[]): Promise<{ patch: SourcePatch; analysis: AnalysisReport }> {
     if (!items.length) throw new Error("Choose items to edit.");
     return this.stage(items[0]!.file, () => createMultiStylePatch(this.root, items));
+  }
+  async removeGroup(items: RemoveItem[]): Promise<{ patch: SourcePatch; analysis: AnalysisReport }> {
+    if (!items.length) throw new Error("Choose items to delete.");
+    return this.stage(items[0]!.file, () => createMultiRemovePatch(this.root, items));
   }
   async undo(): Promise<AnalysisReport> {
     const step = this.past.at(-1);

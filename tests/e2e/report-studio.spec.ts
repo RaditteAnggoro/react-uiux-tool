@@ -1,4 +1,5 @@
 import { test, expect } from "./studio-fixture.js";
+import { openSection, openTab } from "./panels.js";
 import { cp, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -27,6 +28,7 @@ async function openYrfFile(page: import("@playwright/test").Page, file: string) 
   if (await startDialog.isVisible().catch(() => false)) {
     await startDialog.getByRole("button", { name: /Open existing report/i }).click();
   }
+  await openTab(page, "left", "Files");
   const entry = page.locator(".rs-files button").filter({ hasText: path.basename(file) }).first();
   await expect(entry).toBeVisible({ timeout: 15_000 });
   await entry.click();
@@ -38,6 +40,11 @@ async function setReportFolder(page: import("@playwright/test").Page, folder: st
   const startDialog = page.getByRole("dialog", { name: "How do you want to start?" });
   if (await startDialog.isVisible().catch(() => false)) {
     await startDialog.getByRole("button", { name: flow === "create" ? "Create new report" : "Open existing report" }).click();
+  }
+  const newReport = page.getByRole("dialog", { name: "New report" });
+  if (flow === "create" && !(await newReport.isVisible())) {
+    await openTab(page, "left", "Files");
+    await page.getByRole("button", { name: "New report", exact: true }).click();
   }
   const folderInput = page.getByPlaceholder("/path/to/reports");
   await folderInput.fill(folder);
@@ -52,11 +59,16 @@ async function pickReportAfterLaunch(page: import("@playwright/test").Page, name
   await page.getByRole("button", { name }).click();
 }
 
+/** The row of an object in the YRF Layers tab, with every section unfolded. */
+async function yrfLayer(page: import("@playwright/test").Page, title: string) {
+  await openTab(page, "left", "Layers");
+  const folded = page.locator('.yrf-left .ui-tree-toggle[aria-expanded="false"]');
+  while (await folded.count()) await folded.first().click();
+  return page.locator(".yrf-left").getByTitle(title, { exact: true });
+}
+
 async function selectYrfTreeObject(page: import("@playwright/test").Page, text: string, additive = false) {
-  const object = page.locator(".yrf-tree button").filter({ hasText: text });
-  const band = page.locator(".yrf-band-tree").filter({ has: page.locator("button").filter({ hasText: text }) });
-  if (!(await band.evaluate((element) => (element as HTMLDetailsElement).open))) await band.locator("summary").click();
-  await object.click(additive ? { modifiers: ["Shift"] } : {});
+  await (await yrfLayer(page, text)).click(additive ? { modifiers: ["Shift"] } : {});
 }
 
 test("native layout lock and moving a group to another section survive Save", async ({ page }) => {
@@ -164,7 +176,7 @@ test("Report Studio creates, edits, saves and previews a native report", async (
     await page.goto("/");
     await page.getByRole("button", { name: /Report Studio/ }).click();
 
-    await expect(page.locator(".rs-brand strong")).toHaveText("Report Studio");
+    await expect(page.locator(".rs-brand")).toHaveText("Report Studio");
     await setReportFolder(page, folder);
 
     await page.getByRole("button", { name: "Create report" }).click();
@@ -206,12 +218,12 @@ test("report guide and structure groups work in native and YRF workspaces", asyn
   try {
     await page.goto("/");
     await page.getByRole("button", { name: /Report Studio/ }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Create new report" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Open existing report" }).click();
     await page.getByRole("button", { name: "Report guide" }).click();
     await expect(page.getByRole("dialog", { name: "Report guide" })).toContainText("Sample data");
     await expect(page.getByRole("dialog", { name: "Report guide" }).locator('a[href$=".md"]')).toHaveCount(0);
     await page.getByRole("navigation", { name: "Guide topics" }).getByRole("button", { name: /Images and styling/ }).click();
-    await expect(page.getByRole("dialog", { name: "Report guide" })).toContainText("choose an image file");
+    await expect(page.getByRole("dialog", { name: "Report guide" })).toContainText("choose its file in the right panel");
     await page.getByRole("dialog").getByRole("button", { name: "Next" }).click();
     await expect(page.getByRole("dialog", { name: "Report guide" })).toContainText("Import data");
     await page.setViewportSize({ width: 390, height: 740 });
@@ -221,7 +233,7 @@ test("report guide and structure groups work in native and YRF workspaces", asyn
     await page.setViewportSize({ width: 1280, height: 800 });
     await setReportFolder(page, folder);
     await page.getByRole("button", { name: "Create report" }).click();
-    const band = page.locator(".rs-tree > li > button").first();
+    const band = page.locator(".rs-left .ui-tree-toggle").first();
     await expect(band).toBeVisible();
     const wasOpen = (await band.getAttribute("aria-expanded")) === "true";
     await band.click();
@@ -229,14 +241,18 @@ test("report guide and structure groups work in native and YRF workspaces", asyn
     await band.click();
     await expect(band).toHaveAttribute("aria-expanded", String(wasOpen));
     await openYrfFile(page, file);
-    await expect(page.locator(".yrf-band-tree").first()).toBeVisible();
-    await expect.poll(() => page.locator(".yrf-band-tree[open]").count()).toBe(1);
-    const index = await page.locator(".yrf-band-tree[open]").first().evaluate((element) => [...element.parentElement!.parentElement!.children].indexOf(element.parentElement!));
-    const first = page.locator(".yrf-band-tree").nth(index);
-    await first.locator("summary").click();
-    await expect(first).not.toHaveAttribute("open", "");
-    await first.locator("summary").click();
-    await expect(first).toHaveAttribute("open", "");
+    const bands = page.locator(".yrf-left .ui-tree-toggle");
+    await expect(bands.first()).toBeVisible();
+    const open = page.locator('.yrf-left .ui-tree-toggle[aria-expanded="true"]');
+    await expect.poll(() => open.count()).toBe(1);
+    const first = page.getByRole("button", { name: (await open.getAttribute("aria-label"))!, exact: true });
+    const objects = page.locator(".yrf-left .ui-tree ul");
+    await first.click();
+    await expect(first).toHaveAttribute("aria-expanded", "false");
+    await expect(objects).toHaveCount(0);
+    await first.click();
+    await expect(first).toHaveAttribute("aria-expanded", "true");
+    await expect(objects).toHaveCount(1);
     await page.getByRole("button", { name: "Report guide" }).click();
     await expect(page.getByRole("dialog", { name: "Report guide" })).toContainText("Save");
     await page.keyboard.press("Escape");
@@ -257,7 +273,8 @@ test("Report Studio keeps unsupported formats out of the create flow", async ({
 
     await page.getByLabel("File name").fill("legacy.yrf");
     await page.getByRole("button", { name: "Create report" }).click();
-    await expect(page.locator(".rs-status")).toContainText(/Problems|Masalah/);
+    await expect(page.getByRole("dialog", { name: "New report" }).getByRole("alert")).toContainText(".report.json");
+    expect(await readdir(folder)).toEqual([]);
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
@@ -389,7 +406,8 @@ test("YRF creation needs an explicit acknowledgement and produces an inspectable
     await create.click();
 
     await expect(page.getByText(/Created:/)).toBeVisible();
-    await expect(page.getByText("pageHeader ·")).toBeVisible();
+    await openTab(page, "left", "Layers");
+    await expect(page.locator(".yrf-left .ui-tree-name").filter({ hasText: "pageHeader" })).toBeVisible();
     const produced = await readFile(file, "utf8");
     expect(produced).toContain('"waiReportForm"');
     expect(produced).toContain('"layout"');
@@ -410,8 +428,8 @@ test("report list opens native and yrf files without typing a file path", async 
     await page.getByRole("button", { name: /Report Studio/ }).click();
     await setReportFolder(page, folder, "open");
 
-    await expect(page.getByRole("button", { name: /NATIVE.*invoice\.report\.json/ })).toBeVisible();
-    const yrfRow = page.getByRole("button", { name: /YRF.*sample\.yrf/ });
+    await expect(page.getByRole("button", { name: /invoice\.report\.json\s*JSON/ })).toBeVisible();
+    const yrfRow = page.getByRole("button", { name: /sample\.yrf\s*YRF/ });
     await expect(yrfRow).toBeVisible();
 
     await yrfRow.click();
@@ -423,7 +441,7 @@ test("report list opens native and yrf files without typing a file path", async 
 });
 
 
-test("project sidebar keeps report and history actions on the home screen", async ({ page }) => {
+test("project workspace keeps report and history actions on the home screen", async ({ page }) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-project-report-"));
   await cp(path.resolve("fixtures/demo"), root, { recursive: true });
   try {
@@ -438,11 +456,13 @@ test("project sidebar keeps report and history actions on the home screen", asyn
     await page.getByLabel("Project directory").fill(root);
     await page.getByRole("button", { name: "Analyze project" }).click();
     await page.getByRole("button", { name: "Start local preview" }).click();
-    await expect(page.locator(".icon-rail")).toBeVisible({ timeout: 30_000 });
-    await expect(page.locator(".rail-exit")).toHaveCount(1);
+    const leave = page.getByRole("button", { name: "Leave project workspace" });
+    await expect(leave).toBeVisible({ timeout: 30_000 });
+    await expect(leave).toHaveCount(1);
 
-    await expect(page.locator(".icon-rail").getByRole("button", { name: "Report Studio" })).toHaveCount(0);
-    await expect(page.locator(".icon-rail").getByRole("button", { name: "Change history" })).toHaveCount(0);
+    // Also not inside a closed menu.
+    for (const name of ["Report Studio", "Change history"])
+      await expect(page.getByRole("button", { name, includeHidden: true })).toHaveCount(0);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -522,7 +542,7 @@ test("YRF code tab is inert and read-only while design keeps its selection", asy
     await expect(page.getByText(/Selected object · line \d+/)).toBeVisible();
 
     await page.getByRole("button", { name: "Design (approximate)" }).click();
-    await expect(page.locator(".yrf-tree").getByRole("button", { name: /^label · pf$/ })).toHaveClass(/on/);
+    await expect(await yrfLayer(page, "label · pf")).toHaveAttribute("aria-pressed", "true");
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
@@ -536,6 +556,12 @@ async function createInvoice(page: import("@playwright/test").Page, folder: stri
   const create = page.getByRole("button", { name: "Create report", exact: true });
   await create.click();
   await expect(page.locator(".rs-page")).toBeVisible();
+}
+
+/** Reports open at the zoom that fits their width, which depends on the window. */
+async function actualSize(page: import("@playwright/test").Page) {
+  const zoomIn = page.getByRole("button", { name: "Zoom in", exact: true });
+  while (!(await page.getByText("100%", { exact: true }).isVisible())) await zoomIn.click();
 }
 
 async function elementWidth(page: import("@playwright/test").Page, id: string) {
@@ -607,6 +633,7 @@ test("palette adds elements by click and by drag onto a band", async ({ page }) 
   try {
     await createInvoice(page, folder);
     const before = await page.locator(".rs-el").count();
+    await openTab(page, "left", "Add");
     await page.getByRole("button", { name: "Add text" }).click();
     await expect(page.locator(".rs-el")).toHaveCount(before + 1);
 
@@ -711,7 +738,9 @@ test("image import, CSV sample data and style controls update the draft", async 
     await page.getByLabel("Image fit").selectOption("cover");
     await expect(page.locator('.rs-el[data-id="el-logo"] img')).toHaveCSS("object-fit", "cover");
     await page.getByLabel("Image position horizontal (%)").fill("20");
+    await page.getByLabel("Image position horizontal (%)").press("Enter");
     await page.getByLabel("Image position vertical (%)").fill("80");
+    await page.getByLabel("Image position vertical (%)").press("Enter");
     await expect(page.locator('.rs-el[data-id="el-logo"] img')).toHaveCSS("object-position", "20% 80%");
     const image = page.locator('.rs-el[data-id="el-logo"] img');
     const uploaded = await image.getAttribute("src");
@@ -733,7 +762,9 @@ test("image import, CSV sample data and style controls update the draft", async 
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await expect(image).toHaveAttribute("src", uploaded!);
     await page.locator(".rs-right").getByLabel("W", { exact: true }).fill("40");
+    await page.locator(".rs-right").getByLabel("W", { exact: true }).press("Enter");
 
+    await openTab(page, "left", "Data");
     await page.getByRole("button", { name: "Import data (CSV/JSON)" }).click();
     await page.locator('input[type=file][accept*="csv"]').setInputFiles(csvPath);
     await expect(page.getByText(/Sample schema/)).toContainText("lines (2)");
@@ -749,8 +780,8 @@ test("image import, CSV sample data and style controls update the draft", async 
 
     await page.locator('.rs-el[data-id="el-title"]').click();
     await page.getByLabel("Font weight").selectOption("700");
-    await page.getByRole("checkbox", { name: "Italic" }).check();
-    await page.locator('input[type="color"]').last().fill("#112233");
+    await page.getByRole("button", { name: "Italic", exact: true }).click();
+    await page.locator(".rs-right").getByLabel("Background", { exact: true }).fill("#112233");
     await page.getByRole("button", { name: "Save" }).click();
     await expect(page.getByText("Saved", { exact: true }).first()).toBeVisible();
     const saved = await readFile(path.join(folder, "invoice.report.json"), "utf8");
@@ -809,6 +840,7 @@ test("JSON data import is labelled data-only and reaches the table", async ({ pa
   );
   try {
     await createInvoice(page, folder);
+    await openTab(page, "left", "Data");
     await page.getByRole("button", { name: "Import data (CSV/JSON)" }).click();
     await page.locator('input[type=file][accept*="csv"]').setInputFiles(jsonPath);
 
@@ -826,6 +858,7 @@ test("invalid sample data blocks preview and export instead of producing empty o
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-invalid-data-"));
   try {
     await createInvoice(page, folder);
+    await openTab(page, "left", "Data");
     await page.locator(".rs-data").fill("{ broken json");
     await page.getByRole("button", { name: "Export" }).click();
     await expect(page.getByText(/Fix the sample data before previewing or exporting/)).toBeVisible();
@@ -850,6 +883,7 @@ test("importing data merges datasets and nested reports open from the list", asy
   await writeFile(jsonPath, JSON.stringify({ invoice: { number: "INV-9", total: 1000 } }));
   try {
     await createInvoice(page, folder);
+    await openTab(page, "left", "Data");
     await page.getByRole("button", { name: "Import data (CSV/JSON)" }).click();
     await page.locator('input[type=file][accept*="csv"]').setInputFiles(csvPath);
     await expect(page.getByText(/Sample schema/)).toContainText("lines (1)");
@@ -860,7 +894,8 @@ test("importing data merges datasets and nested reports open from the list", asy
     await expect(schema).toContainText("lines (1)");
     await expect(schema).toContainText("invoice");
 
-    await page.getByRole("button", { name: /NATIVE.*sub\/nested\.report\.json/ }).click();
+    await openTab(page, "left", "Files");
+    await page.getByRole("button", { name: /sub\/nested\.report\.json\s*JSON/ }).click();
     await expect(page.getByRole("textbox", { name: "Report title" })).toHaveValue("Invoice / Faktur");
   } finally {
     await rm(folder, { recursive: true, force: true });
@@ -872,7 +907,8 @@ test("unsaved draft blocks opening another report from the list", async ({ page 
   try {
     await createInvoice(page, folder);
     await page.getByRole("textbox", { name: "Report title" }).fill("Belum disimpan");
-    await page.getByRole("button", { name: /NATIVE.*invoice\.report\.json/ }).click();
+    await openTab(page, "left", "Files");
+    await page.getByRole("button", { name: /invoice\.report\.json\s*JSON/ }).click();
     const dialog = page.getByRole("dialog", { name: "Unsaved changes" });
     await expect(dialog).toBeVisible();
     await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -946,21 +982,21 @@ test("landing offers open or create and the report list is searchable with a sma
     await setReportFolder(page, folder, "open");
     await expect(page.getByText(/2 report\(s\) found/)).toBeVisible();
 
-    const badge = page.locator(".rs-badge").first();
+    const badge = page.locator(".rs-files small").first();
     const box = await badge.boundingBox();
     expect(box!.width).toBeLessThan(80);
     expect(box!.height).toBeLessThan(30);
 
     await page.getByLabel("Search reports").fill("sample");
     await expect(page.getByText(/1 report\(s\) found/)).toBeVisible();
-    await expect(page.getByRole("button", { name: /YRF.*sample\.yrf/ })).toBeVisible();
-    await expect(page.getByRole("button", { name: /NATIVE.*invoice\.report\.json/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /sample\.yrf\s*YRF/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /invoice\.report\.json\s*JSON/ })).toHaveCount(0);
 
     await page.getByLabel("Search reports").fill("");
     await page.getByRole("button", { name: "Refresh" }).click();
     await expect(page.getByText(/2 report\(s\) found/)).toBeVisible();
 
-    await page.getByRole("button", { name: /NATIVE.*invoice\.report\.json/ }).click();
+    await page.getByRole("button", { name: /invoice\.report\.json\s*JSON/ }).click();
     await expect(page.getByRole("textbox", { name: "Report title" })).toHaveValue("Invoice / Faktur");
   } finally {
     await rm(folder, { recursive: true, force: true });
@@ -992,6 +1028,7 @@ test("palette adds field, table and form and the result persists after reopen", 
   try {
     await createInvoice(page, folder);
     const before = await page.locator(".rs-el").count();
+    await openTab(page, "left", "Add");
     await page.getByRole("button", { name: "Field", exact: true }).click();
     await expect(page.locator(".rs-el")).toHaveCount(before + 1);
     await page.getByRole("button", { name: "Table", exact: true }).click();
@@ -1004,7 +1041,7 @@ test("palette adds field, table and form and the result persists after reopen", 
 
     await page.reload();
     await page.getByRole("button", { name: /Report Studio/ }).click();
-    await pickReportAfterLaunch(page, /NATIVE.*invoice\.report\.json/);
+    await pickReportAfterLaunch(page, /invoice\.report\.json\s*JSON/);
     await expect(page.locator(".rs-el")).toHaveCount(before + 4);
   } finally {
     await rm(folder, { recursive: true, force: true });
@@ -1015,6 +1052,7 @@ test("box fill and border color appear in the design canvas", async ({ page }) =
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-report-colors-"));
   try {
     await createInvoice(page, folder);
+    await openTab(page, "left", "Add");
     await page.getByRole("button", { name: "Add box", exact: true }).click();
     await page.getByLabel("Background", { exact: true }).fill("#aabbcc");
     await page.getByLabel("Border color", { exact: true }).fill("#123456");
@@ -1034,6 +1072,7 @@ test("A4 workspace zoom, grid and ruler are visual-only", async ({ page }) => {
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-report-ruler-"));
   try {
     await createInvoice(page, folder);
+    await actualSize(page);
     const paper = page.locator(".rs-page");
     await expect(page.locator(".rs-toolbar")).toContainText("A4 · 210 × 297 mm");
     const initial = await paper.evaluate((element) => element.getBoundingClientRect().width);
@@ -1085,21 +1124,26 @@ test("table column configuration and dataset binding survive save and reopen", a
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-table-columns-"));
   try {
     await createInvoice(page, folder);
+    await openTab(page, "left", "Add");
     await page.getByRole("button", { name: "Table", exact: true }).click();
-    const panel = page.locator(".rs-table-columns");
+    const panel = page.locator(".rs-right");
+    const column = (index: number) => panel.locator(".rs-column-list button").nth(index - 1).click();
     await panel.getByLabel("Data field 1").fill("description");
     await panel.getByLabel("Column heading 1").fill("Description");
     await panel.getByLabel("Header group (optional) 1").fill("Details");
-    await panel.getByLabel("Header group (optional) 2").fill("Details");
     await panel.getByLabel("Column width 1").fill("80");
+    await panel.getByLabel("Column width 1").press("Enter");
+    await column(2);
+    await panel.getByLabel("Header group (optional) 2").fill("Details");
     await panel.getByLabel("Header background").fill("#334455");
-    await panel.getByLabel("Table border color").fill("#123456");
+    await panel.getByLabel("Table border color", { exact: true }).fill("#123456");
     await expect(page.locator(".rs-el.on .rs-table-row.header").last()).toHaveCSS("background-color", "rgb(51, 68, 85)");
     await expect(page.locator(".rs-el.on .rs-table-row.header").last().locator("span").first()).toHaveCSS("border-top-color", "rgb(18, 52, 86)");
     await panel.getByLabel("Number format 2").selectOption("currency");
     await panel.getByRole("button", { name: "Add column" }).click();
     await panel.getByLabel("Column heading 3").fill("Total");
     await panel.getByRole("button", { name: "Remove column 3" }).click();
+    await openSection(page, "Advanced");
     await panel.getByRole("button", { name: "Add row", exact: true }).click();
     await panel.getByLabel("Static rows (when no binding path) 1 description").fill("Synthetic item");
     await panel.getByLabel("Binding path", { exact: true }).fill("lines");
@@ -1118,8 +1162,9 @@ test("table column configuration and dataset binding survive save and reopen", a
     expect(table.props.rowCondition).toMatchObject({ when: "row.amount < 0", background: "#aabbcc" });
     await page.reload();
     await page.getByRole("button", { name: /Report Studio/ }).click();
-    await pickReportAfterLaunch(page, /NATIVE.*invoice\.report\.json/);
+    await pickReportAfterLaunch(page, /invoice\.report\.json\s*JSON/);
     await expect(page.locator(".rs-table-row.header", { hasText: "Description" })).toBeVisible();
+    await openTab(page, "left", "Data");
     await page.locator(".rs-data").fill('{"lines":[{"description":"Negative row","amount":-1}]}');
     await page.getByRole("button", { name: "Preview", exact: true }).click();
     await expect(page.frameLocator("iframe").locator('th[colspan="2"]', { hasText: "Details" })).toBeVisible();
@@ -1131,10 +1176,12 @@ test("advanced table headings, merges and multiple rules persist and appear in p
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-table-advanced-"));
   try {
     await createInvoice(page, folder);
+    await openTab(page, "left", "Add");
     await page.getByRole("button", { name: "Table", exact: true }).click();
-    const panel = page.locator(".rs-table-columns");
+    const panel = page.locator(".rs-right");
     await panel.getByLabel("Binding path", { exact: true }).fill("lines");
     await panel.getByLabel("Data field 1").fill("description");
+    await openSection(page, "Advanced");
     await panel.getByRole("button", { name: "Edit header rows" }).click();
     await panel.getByLabel("Header 1.1", { exact: true }).fill("Group");
     await panel.getByLabel("Column span 1.1").fill("2");
@@ -1155,7 +1202,8 @@ test("advanced table headings, merges and multiple rules persist and appear in p
     expect(table.props.rowRules.map((rule: any) => rule.when)).toEqual(["row.amount < 0", "row.amount > 0"]);
     await page.reload();
     await page.getByRole("button", { name: /Report Studio/ }).click();
-    await pickReportAfterLaunch(page, /NATIVE.*invoice\.report\.json/);
+    await pickReportAfterLaunch(page, /invoice\.report\.json\s*JSON/);
+    await openTab(page, "left", "Data");
     await page.locator(".rs-data").fill('{"lines":[{"description":"Merged value","amount":1}]}');
     await page.getByRole("button", { name: "Preview", exact: true }).click();
     await expect(page.frameLocator("iframe").locator('th[colspan="2"]', { hasText: "Group" })).toBeVisible();
@@ -1167,8 +1215,11 @@ test("total builder creates a validated formula and previews the calculated tota
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-total-builder-"));
   try {
     await createInvoice(page, folder);
+    await openTab(page, "left", "Data");
     await page.locator(".rs-data").fill('{"lines":[{"amount":"10.10"},{"amount":"2.20"}]}');
+    await openTab(page, "left", "Add");
     await page.getByRole("button", { name: "Field", exact: true }).click();
+    await openSection(page, "Advanced");
     const input = page.getByLabel("Dataset and field for total");
     await input.fill("lines.amount + 1");
     await expect(page.getByRole("button", { name: "Use total formula" })).toBeDisabled();
@@ -1184,6 +1235,7 @@ test("multi-page table preview keeps every row visible without overlapping bands
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-paged-table-"));
   try {
     await createInvoice(page, folder);
+    await openTab(page, "left", "Data");
     await page.locator(".rs-data").fill(JSON.stringify({ lines: Array.from({ length: 90 }, (_, i) => ({ description: `Row ${i + 1}`, quantity: 1, unitPrice: 1, amount: 1 })) }));
     await page.getByRole("button", { name: "Preview", exact: true }).click();
     const frame = page.frameLocator("iframe");
@@ -1201,9 +1253,12 @@ test("conditional colors can be configured and rendered with sample data", async
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-report-condition-"));
   try {
     await createInvoice(page, folder);
+    await openTab(page, "left", "Data");
     await page.locator(".rs-data").fill('{"invoice":{"total":150}}');
+    await openTab(page, "left", "Add");
     await page.getByRole("button", { name: "Add text", exact: true }).click();
     await page.locator(".rs-right textarea").first().fill("Condition marker");
+    await openSection(page, "Advanced");
     await page.getByLabel("Condition expression").fill("invoice.total > 100");
     await page.getByLabel("Conditional fill color").fill("#aabbcc");
     await page.getByRole("button", { name: "Preview", exact: true }).click();
@@ -1215,6 +1270,7 @@ test("a narrative section flows over multiple report pages", async ({ page }) =>
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-report-narrative-"));
   try {
     await createInvoice(page, folder);
+    await openTab(page, "left", "Add");
     await page.getByRole("button", { name: "Add flowing text section" }).click();
     const words = Array.from({ length: 800 }, (_, i) => `WORD${i.toString().padStart(4, "0")}`);
     await page.locator(".rs-right textarea").first().fill(words.join(" "));
@@ -1234,19 +1290,22 @@ test("narrow viewport can reopen the reports and properties panels", async ({ pa
   try {
     await page.setViewportSize({ width: 900, height: 900 });
     await createInvoice(page, folder);
-    const left = page.locator(".rs-left");
+    const left = page.locator(".rs-left").getByRole("tabpanel");
     const right = page.locator(".rs-right");
-    if (await left.isVisible().catch(() => false)) {
-      await page.getByRole("button", { name: "Toggle reports panel" }).click();
-    }
+    const toggle = page.getByRole("button", { name: "Toggle left panel" });
+    if (await left.isVisible().catch(() => false)) await toggle.click();
     await expect(left).toBeHidden();
-    await page.getByRole("button", { name: "Toggle reports panel" }).click();
+    await toggle.click();
     await expect(left).toBeVisible();
-    await page.getByRole("button", { name: "Toggle reports panel" }).click();
+    await toggle.click();
     await expect(left).toBeHidden();
+    // Folded, the tabs stay as icons that open the panel.
+    await openTab(page, "left", "Files");
+    await expect(left).toBeVisible();
 
     await page.getByRole("button", { name: "Toggle properties panel" }).click();
     await expect(right).toBeVisible();
+    await expect(left).toBeHidden();
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
@@ -1303,14 +1362,15 @@ test("YRF switches design pages and saves local properties without altering the 
     await expect(canvas.getByRole("status")).toContainText("exceed the paper height");
     await expect(canvas.getByText("detail.yrf", { exact: true })).toBeVisible();
     await canvas.getByRole("button", { name: "Second page text" }).click();
+    await openSection(page, "Advanced");
     const data = page.getByRole("textbox", { name: "data", exact: true });
     await data.fill("Changed Ω");
     await data.press("Tab");
     await expect(canvas.getByRole("button", { name: "Changed Ω" })).toBeVisible();
     await canvas.getByRole("button", { name: "AR.Barcode" }).click();
     await expect(page.getByRole("textbox", { name: "text", exact: true })).toBeDisabled();
-    await page.getByRole("spinbutton", { name: "left", exact: true }).fill("110");
-    await page.getByRole("spinbutton", { name: "left", exact: true }).press("Tab");
+    await page.locator(".yrf-right").getByLabel("X", { exact: true }).fill("110");
+    await page.locator(".yrf-right").getByLabel("X", { exact: true }).press("Tab");
     await page.getByLabel("Design page").selectOption("0");
     await expect(canvas.getByRole("status")).toHaveCount(0);
     expect(await readFile(file, "utf8")).toBe(source);
@@ -1350,6 +1410,7 @@ test("YRF previews formatted text and explicit symbols and guards linked-report 
     await expect(canvas.getByRole("img", { name: "QR Code", exact: true })).toBeVisible();
     await expect(canvas.getByText("Bold note", { exact: true })).toHaveCSS("font-weight", "700");
     await canvas.locator("button.kind-barcode").click();
+    await openSection(page, "Advanced");
     const value = page.getByRole("textbox", { name: "value", exact: true });
     await value.fill("STOCK-NEW-BATCH");
     await value.press("Tab");
@@ -1366,7 +1427,7 @@ test("YRF previews formatted text and explicit symbols and guards linked-report 
   } finally { await rm(folder, { recursive: true, force: true }); }
 });
 
-test("YRF Design opens the whole page without stacked sections and edits a group of objects", async ({ page }) => {
+test("YRF Design opens at full width, fits the whole page and edits a group of objects", async ({ page }) => {
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-yrf-canvas-"));
   const file = path.join(folder, "sample.yrf");
   try {
@@ -1388,10 +1449,14 @@ test("YRF Design opens the whole page without stacked sections and edits a group
     const box = async (name: string) => (await object(name).boundingBox())!;
     const paper = page.locator(".yrf-page");
 
-    // The full landscape page is visible on open and the growing header pushes the detail down.
-    const visible = await page.locator(".yrf-canvas-scroll").evaluate((element) => ({ overflowX: element.scrollWidth - element.clientWidth, overflowY: element.scrollHeight - element.clientHeight }));
-    expect(visible.overflowX).toBeLessThanOrEqual(0);
-    expect(visible.overflowY).toBeLessThanOrEqual(0);
+    // The full width of the landscape page is visible on open and Fit page shows all of it.
+    const overflow = () => page.locator(".yrf-canvas-scroll").evaluate((element) => ({ x: Math.max(0, element.scrollWidth - element.clientWidth), y: Math.max(0, element.scrollHeight - element.clientHeight) }));
+    await expect(page.getByRole("button", { name: "Fit width" })).toHaveAttribute("aria-pressed", "true");
+    expect((await overflow()).x).toBe(0);
+    await page.getByRole("button", { name: "Fit page" }).click();
+    await expect.poll(overflow).toEqual({ x: 0, y: 0 });
+
+    // The growing header pushes the detail down.
     const sheet = (await paper.boundingBox())!;
     expect(sheet.width).toBeGreaterThan(sheet.height);
     const gamma = await box("Gamma");
@@ -1491,8 +1556,9 @@ test("unsupported YRF objects do not advertise moving or resizing", async ({ pag
       await selectYrfTreeObject(page, `${kind} · unsupported${index}`);
       await expect(object).not.toHaveCSS("cursor", "move");
       await expect(page.locator(".yrf-handle")).toHaveCount(0);
-      await expect(page.locator(".yrf-style-controls button").first()).toBeDisabled();
+      await expect(page.getByRole("group", { name: "Style", exact: true }).getByRole("button").first()).toBeDisabled();
       await expect(page.getByRole("button", { name: "Remove object" })).toBeDisabled();
+      await openSection(page, "Advanced");
       await expect(page.getByLabel("style", { exact: true })).toBeDisabled();
       await expect(page.getByLabel("script", { exact: true })).toHaveCount(0);
     }
@@ -1507,6 +1573,7 @@ test("parameters and band repeat persist after save", async ({ page }) => {
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-params-"));
   try {
     await createInvoice(page, folder);
+    await openTab(page, "left", "Data");
     await page.getByRole("button", { name: "Add parameter" }).click();
     await page.getByLabel("Parameter name parameter-1").fill("customer");
     await page.getByRole("checkbox", { name: "Required", exact: true }).check();
@@ -1514,9 +1581,9 @@ test("parameters and band repeat persist after save", async ({ page }) => {
     await expect(page.getByText(/Required parameter customer has no value/)).toBeVisible();
     await page.getByRole("button", { name: "Design", exact: true }).click();
     await page.getByLabel("Default value customer").fill("Example customer");
-    const header = page.locator(".rs-tree > li").filter({ hasText: "pageHeader" });
-    if (await header.locator("button").first().getAttribute("aria-expanded") !== "true") await header.locator("button").first().click();
-    await header.getByRole("checkbox", { name: "Repeat" }).uncheck();
+    await openTab(page, "left", "Layers");
+    await page.locator('.rs-left [data-band="band-header"] > .ui-tree-row .ui-tree-name').click();
+    await page.locator(".rs-right").getByRole("checkbox", { name: "Repeat", exact: true }).uncheck();
     await page.getByRole("button", { name: "Save" }).click();
     await expect(page.getByText("Saved", { exact: true }).first()).toBeVisible();
     const saved = JSON.parse(await readFile(path.join(folder, "invoice.report.json"), "utf8"));
@@ -1650,7 +1717,9 @@ test("formatting palette, borders, rotation and grouping persist", async ({ page
     await page.getByRole("button", { name: "Strikethrough" }).click();
     await page.getByRole("button", { name: "Numbered list" }).click();
     await page.getByLabel("Border width").fill("0.6");
+    await page.getByLabel("Border width").press("Enter");
     await page.getByLabel("Rotation").fill("5");
+    await page.getByLabel("Rotation").press("Enter");
     await expect(page.locator('.rs-el[data-id="el-title"]')).toHaveCSS(
       "text-decoration-line",
       /underline line-through|underline/,
@@ -1716,7 +1785,8 @@ test("YRF preview and the saved original use the same typed value after a drag",
     const box = (await object.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down(); await page.mouse.move(box.x + box.width / 2 + 30, box.y + box.height / 2, { steps: 5 }); await page.mouse.up();
-    await page.getByLabel("left", { exact: true }).fill("250");
+    // Save is pressed while the number is still being typed.
+    await page.locator(".yrf-right").getByLabel("X", { exact: true }).fill("250");
     await page.getByRole("button", { name: "Save", exact: true }).last().click();
     const saved = await page.getByText(/Original updated/).textContent();
     const copy = JSON.parse(await readFile(saved!.split(":").slice(1).join(":").trim(), "utf8"));
@@ -1728,12 +1798,14 @@ test("native report typography affects the design canvas", async ({ page }) => {
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-type-"));
   try {
     await createInvoice(page, folder);
+    await actualSize(page);
     const title = page.locator('.rs-el[data-id="el-title"]');
     await title.click();
     await page.getByLabel("Font family").fill("Georgia");
     await page.getByLabel("Font weight").selectOption("700");
-    await page.getByRole("checkbox", { name: "Italic" }).check();
+    await page.getByRole("button", { name: "Italic", exact: true }).click();
     await page.getByLabel("Line height").fill("1.8");
+    await page.getByLabel("Line height").press("Enter");
     await expect(title).toHaveCSS("font-family", /Georgia/);
     await expect(title).toHaveCSS("font-weight", "700");
     await expect(title).toHaveCSS("font-style", "italic");
@@ -1826,7 +1898,8 @@ test("YRF palette adds and drags objects before a single Save", async ({ page })
     await page.goto("/");
     await page.getByRole("button", { name: /Report Studio/ }).click();
     await openYrfFile(page, file);
-    await expect(page.getByRole("heading", { name: "Palette" })).toBeVisible();
+    await openTab(page, "left", "Add");
+    await expect(page.getByRole("heading", { name: "Text and data" })).toBeVisible();
     await page.locator(".yrf-palette").getByRole("button", { name: "Text" }).click();
     await page.getByLabel("Caption").fill("New report text");
     const band = page.locator(".yrf-band").nth(1);
@@ -1852,10 +1925,12 @@ test("YRF image and static table and form layouts save to the opened report", as
     await page.goto("/");
     await page.getByRole("button", { name: /Report Studio/ }).click();
     await openYrfFile(page, file);
+    await openTab(page, "left", "Add");
     await page.locator(".yrf-palette").getByRole("button", { name: "Image" }).click();
     await page.getByLabel("Import image").setInputFiles({ name: "pixel.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aWQAAAAASUVORK5CYII=", "base64") });
     await expect(page.locator(".yrf-object.kind-image img")).toBeVisible();
-    await page.locator(".yrf-right").getByLabel("width", { exact: true }).fill("650");
+    await page.locator(".yrf-right").getByLabel("W", { exact: true }).fill("650");
+    await page.locator(".yrf-right").getByLabel("W", { exact: true }).press("Enter");
     await page.locator(".yrf-palette").getByRole("button", { name: "Table layout" }).click();
     await page.locator(".yrf-palette").getByRole("button", { name: "Form layout" }).dragTo(page.locator(".yrf-band").first());
     expect(await readFile(file, "utf8")).toBe(original);
@@ -1887,20 +1962,21 @@ test("YRF zoom and raw ruler are visual while colors persist on Save", async ({ 
     await expect(paper).toHaveCSS("background-image", /linear-gradient/);
     await page.getByRole("button", { name: "Ruler", exact: true }).click();
     await expect(paper.locator(".report-rulers")).toContainText("raw units");
+    await openTab(page, "left", "Add");
     await page.locator(".yrf-palette").getByRole("button", { name: "Box", exact: true }).click();
     await page.getByLabel("Fill color").fill("#aabbcc");
     await page.getByLabel("Border color").fill("#123456");
     const box = page.locator(".yrf-object.kind-shape.on");
     await expect(box).toHaveCSS("background-color", "rgb(170, 187, 204)");
     await expect(box).toHaveCSS("border-top-color", "rgb(18, 52, 86)");
-    const beforeLeft = Number(await page.getByLabel("left", { exact: true }).inputValue());
+    const beforeLeft = Number(await page.locator(".yrf-right").getByLabel("X", { exact: true }).inputValue());
     const bounds = await box.boundingBox();
     expect(bounds).not.toBeNull();
     await page.mouse.move(bounds!.x + bounds!.width / 2, bounds!.y + bounds!.height / 2);
     await page.mouse.down();
     await page.mouse.move(bounds!.x + bounds!.width / 2 + 25, bounds!.y + bounds!.height / 2, { steps: 4 });
     await page.mouse.up();
-    await expect.poll(async () => Number(await page.getByLabel("left", { exact: true }).inputValue())).toBeGreaterThan(beforeLeft);
+    await expect.poll(async () => Number(await page.locator(".yrf-right").getByLabel("X", { exact: true }).inputValue())).toBeGreaterThan(beforeLeft);
     expect(await readFile(file, "utf8")).toBe(original);
     await page.getByRole("button", { name: "Save", exact: true }).last().click();
     const saved = await page.getByText(/Original updated/).textContent();
@@ -1924,8 +2000,11 @@ test("YRF endpoint lines move and existing scalar values can be edited", async (
     await page.getByRole("button", { name: /Report Studio/ }).click();
     await openYrfFile(page, file);
     await selectYrfTreeObject(page, "line · ln");
-    await expect(page.getByLabel("left", { exact: true })).toBeEnabled();
-    await page.getByLabel("left", { exact: true }).fill("100");
+    const x = page.locator(".yrf-right").getByLabel("X", { exact: true });
+    await expect(x).toBeEnabled();
+    await x.fill("100");
+    await x.press("Enter");
+    await openSection(page, "Advanced");
     await page.getByLabel("style", { exact: true }).fill("color:red");
     await page.getByLabel("style", { exact: true }).blur();
     await page.getByLabel("visible", { exact: true }).selectOption("false");
@@ -1950,7 +2029,7 @@ test("YRF can remove an existing object and save the original", async ({ page })
     await openYrfFile(page, file);
     await selectYrfTreeObject(page, "textbox · tb");
     await page.getByRole("button", { name: "Remove object" }).click();
-    await expect(page.locator(".yrf-tree button").filter({ hasText: "textbox · tb" })).toHaveCount(0);
+    await expect(await yrfLayer(page, "textbox · tb")).toHaveCount(0);
     expect(await readFile(file, "utf8")).toBe(original);
     await page.getByRole("button", { name: "Save", exact: true }).last().click();
     const saved = await page.getByText(/Original updated/).textContent();
@@ -1978,24 +2057,26 @@ test("YRF exit protects unsaved changes", async ({ page }) => {
 });
 
 
-test("palette is grouped with icons, remove is red and exit is available", async ({ page }) => {
+test("palette is grouped with icons, remove sits with the object and Back leaves the editor", async ({ page }) => {
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-ui-"));
   try {
     await createInvoice(page, folder);
-    await expect(page.getByText("Text & data")).toBeVisible();
-    await expect(page.getByText("Layout", { exact: true })).toBeVisible();
-    await expect(page.getByText("Tables", { exact: true })).toBeVisible();
+    await openTab(page, "left", "Add");
+    for (const name of ["Text & data", "Layout", "Tables"])
+      await expect(page.locator(".rs-left").getByRole("heading", { name, exact: true })).toBeVisible();
     expect(await page.locator(".rs-palette svg").count()).toBeGreaterThanOrEqual(7);
 
-    await page.locator('.rs-el[data-id="el-title"]').click();
+    // Remove is a rare action: a small button in the head of the object, with its shortcut as a hint.
     const remove = page.getByRole("button", { name: "Remove element" });
-    await expect(remove).toBeVisible();
-    const background = await remove.evaluate((element) => getComputedStyle(element).backgroundColor);
-    const channels = background.match(/\d+/g)?.map(Number) ?? [0, 0, 0];
-    expect(channels[0]).toBeGreaterThan(120);
-    expect(channels[1]).toBeLessThan(120);
+    await expect(remove).toHaveCount(0);
+    await page.locator('.rs-el[data-id="el-title"]').click();
+    await expect(page.locator(".rs-right .ui-object-head").getByRole("button", { name: "Remove element" })).toBeVisible();
+    await expect(remove).toHaveAttribute("title", "Remove element (Delete)");
+    const box = (await remove.boundingBox())!;
+    expect(box.width).toBeLessThan(48);
+    expect(box.height).toBeGreaterThanOrEqual(24);
 
-    await page.getByRole("button", { name: "Exit" }).click();
+    await page.getByRole("button", { name: "Back to home" }).click();
     await expect(page.getByRole("button", { name: /Report Studio/ })).toBeVisible();
   } finally {
     await rm(folder, { recursive: true, force: true });
@@ -2030,7 +2111,7 @@ test("existing YRF style reflects on canvas and in the saved original", async ({
 
     const object = page.locator(".yrf-object.on");
     await expect(object).toHaveCSS("font-weight", "700");
-    await page.locator(".yrf-style-chips").getByRole("button", { name: "Italic" }).click();
+    await page.getByRole("group", { name: "Style", exact: true }).getByRole("button", { name: "Italic" }).click();
     await expect(object).toHaveCSS("font-style", "italic");
 
     await page.getByRole("button", { name: "Save", exact: true }).last().click();
@@ -2078,9 +2159,11 @@ test("structure sections can be reordered and persist", async ({ page }) => {
   const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-reorder-"));
   try {
     await createInvoice(page, folder);
-    await page.getByRole("button", { name: "Move section down: reportTitle" }).click();
-    await page.locator(".rs-tree > li > button").first().click();
-    await page.getByRole("checkbox", { name: "Page break before" }).first().check();
+    const bands = page.locator(".rs-left [data-band] > .ui-tree-row .ui-tree-name");
+    await bands.filter({ hasText: "reportTitle" }).click();
+    await page.getByRole("button", { name: "Move section down", exact: true }).click();
+    await bands.first().click();
+    await page.getByRole("checkbox", { name: "Page break before" }).check();
     await page.getByRole("button", { name: "Save" }).click();
     await expect(page.getByText("Saved", { exact: true }).first()).toBeVisible();
     const saved = JSON.parse(await readFile(path.join(folder, "invoice.report.json"), "utf8"));
@@ -2099,16 +2182,17 @@ test("native Layers reorder the selected section as a draft and persist on Save"
     const file = path.join(folder, "invoice.report.json");
     const original = await readFile(file, "utf8");
     await page.locator('.rs-el[data-id="el-title"]').click();
-    const layers = page.locator(".rs-layers");
-    await expect(layers.getByRole("button", { name: /text · el-title/ })).toHaveAttribute("aria-pressed", "true");
-    await layers.getByRole("button", { name: "Send to Back: el-title" }).click();
+    const layers = page.locator(".rs-left");
+    const objects = layers.locator('[data-band="band-title"] [data-layer]');
+    await expect(layers.getByTitle("text · el-title", { exact: true })).toHaveAttribute("aria-pressed", "true");
+    await layers.getByRole("button", { name: "Send to Back" }).click();
     expect(await readFile(file, "utf8")).toBe(original);
-    await expect(layers.locator(".rs-layer-list > li").last()).toContainText("el-title");
+    await expect(objects.last()).toHaveAttribute("data-layer", "el-title");
     const modifier = process.platform === "darwin" ? "Meta" : "Control";
     await page.keyboard.press(`${modifier}+z`);
-    await expect(layers.locator(".rs-layer-list > li").last()).not.toContainText("el-title");
+    await expect(objects.last()).not.toHaveAttribute("data-layer", "el-title");
     await page.keyboard.press(`${modifier}+Shift+z`);
-    await expect(layers.locator(".rs-layer-list > li").last()).toContainText("el-title");
+    await expect(objects.last()).toHaveAttribute("data-layer", "el-title");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("Saved", { exact: true }).first()).toBeVisible();
     const before = JSON.parse(original), saved = JSON.parse(await readFile(file, "utf8"));
@@ -2130,6 +2214,7 @@ test("vehicle collateral form creates a native report and previews the supplied 
     await expect(page.locator(".rs-page")).toBeVisible();
     const saved = JSON.parse(await readFile(path.join(folder, "vehicleCollateral.report.json"), "utf8"));
     expect(saved.datasets[0].schema.fields).toContain("chassisNumber");
+    await openTab(page, "left", "Data");
     await page.locator(".rs-data").fill('{"collateral":{"applicationNumber":"APP-001","chassisNumber":"FRAME-TEST-001"}}');
     await page.getByRole("button", { name: "Preview", exact: true }).click();
     const preview = page.frameLocator("iframe");
@@ -2189,7 +2274,7 @@ test("marquee selection styles multiple report objects together", async ({ page 
     await page.mouse.move(right, bottom, { steps: 6 });
     await page.mouse.up();
     await expect(page.getByText(/\d+ objects selected/)).toBeVisible();
-    await page.locator(".rs-right .rs-style-chips").getByRole("button", { name: "Heading 1" }).click();
+    await page.locator(".rs-right").getByRole("combobox", { name: "Style", exact: true }).selectOption({ label: "Heading 1" });
     await expect(page.locator('.rs-el[data-id="el-title"]')).toHaveCSS("font-weight", "700");
     await page.getByRole("button", { name: "Save" }).click();
     await expect(page.getByText("Saved", { exact: true }).first()).toBeVisible();
@@ -2231,10 +2316,13 @@ test("YRF Code Save and Save copy share protection and keep the original path", 
     expect(copy).toBeDefined();
     expect(await readFile(path.join(folder, copy!), "utf8")).toContain("Kop Halaman Salinan");
     expect(await readFile(file)).toEqual(original);
+    await page.getByRole("button", { name: "Design (approximate)" }).click();
+    await openTab(page, "left", "Files");
     await page.getByRole("textbox", { name: "YRF file path" }).fill(file);
     const reopen = page.waitForResponse(response => response.url().endsWith("/api/reports/yrf/open") && response.ok());
     await page.getByRole("button", { name: "Open .yrf" }).click();
     await reopen;
+    await openTab(page, "left", "Files");
     await expect(page.getByRole("textbox", { name: "YRF file path" })).toHaveValue(await realpath(file));
     await page.getByRole("button", { name: "Code", exact: true }).click();
     await page.getByRole("button", { name: "Edit source" }).click();
@@ -2255,7 +2343,7 @@ test("report panels resize with pointer and keyboard and persist the preference"
     await createInvoice(page, folder);
     const left = page.locator(".rs-left");
     const before = (await left.boundingBox())!.width;
-    const separator = page.getByRole("separator", { name: "Resize report list panel" });
+    const separator = page.getByRole("separator", { name: "Resize left panel" });
     const box = (await separator.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + 40);
     await page.mouse.down();
@@ -2266,14 +2354,315 @@ test("report panels resize with pointer and keyboard and persist the preference"
     await separator.focus();
     await separator.press("ArrowLeft");
     expect((await left.boundingBox())!.width).toBeLessThan(after);
-    expect(await page.evaluate(() => localStorage.getItem("uiux-report-left-width"))).not.toBeNull();
-    const toggle = page.getByRole("button", { name: "Toggle reports panel" });
+    expect(await page.evaluate(() => localStorage.getItem("uiux-panel-left"))).not.toBeNull();
+    const toggle = page.getByRole("button", { name: "Toggle left panel" });
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
     await toggle.click();
-    await expect(left).toBeHidden();
+    await expect(left.getByRole("tabpanel")).toBeHidden();
     await toggle.click();
-    await expect(left).toBeVisible();
+    await expect(left.getByRole("tabpanel")).toBeVisible();
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
+});
+
+test("left tabs are remembered, work with arrow keys and stay reachable while the panel is folded", async ({ page }) => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-tabs-"));
+  try {
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: /Report Studio/ }).click();
+    await setReportFolder(page, folder);
+    // Without a report there is nothing to list or add.
+    const tabs = page.locator(".rs-left .ui-tabs");
+    await expect(tabs.getByRole("tab", { includeHidden: true })).toHaveText(["Files"]);
+    await page.getByRole("button", { name: "Create report", exact: true }).click();
+    await expect(tabs.getByRole("tab")).toHaveText(["Layers", "Add", "Files", "Data"]);
+    await expect(tabs.getByRole("tab", { name: "Layers" })).toHaveAttribute("aria-selected", "true");
+
+    await tabs.getByRole("tab", { name: "Layers" }).press("ArrowLeft");
+    await expect(tabs.getByRole("tab", { name: "Data" })).toBeFocused();
+    await expect(page.getByRole("tabpanel", { name: "Data" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Sample data" })).toBeVisible();
+
+    await page.reload();
+    await page.getByRole("button", { name: /Report Studio/ }).click();
+    await pickReportAfterLaunch(page, /invoice\.report\.json\s*JSON/);
+    await expect(tabs.getByRole("tab", { name: "Data" })).toHaveAttribute("aria-selected", "true");
+
+    const toggle = page.getByRole("button", { name: "Toggle left panel" });
+    const canvas = page.locator(".rs-canvas-wrap");
+    const before = (await canvas.boundingBox())!.width;
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByRole("tabpanel")).toHaveCount(0);
+    await expect(page.getByRole("separator", { name: "Resize left panel" })).toHaveCount(0);
+    expect((await canvas.boundingBox())!.width).toBeGreaterThan(before + 100);
+    await expect(tabs.getByRole("button")).toHaveCount(4);
+    await tabs.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("tabpanel", { name: "Add" })).toBeVisible();
+  } finally { await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
+
+test("a number is applied by Enter, arrows or leaving the field and restored by Escape", async ({ page }) => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-number-"));
+  try {
+    await createInvoice(page, folder);
+    const file = path.join(folder, "invoice.report.json");
+    const box = (id: string) => async () => {
+      const bands = JSON.parse(await readFile(file, "utf8")).bands as Array<{ elements: Array<{ id: string; box: { width: number } }> }>;
+      return bands.flatMap((band) => band.elements).find((element) => element.id === id)!.box.width;
+    };
+    const subtitleWidth = await box("el-subtitle")();
+    const title = page.locator('.rs-el[data-id="el-title"]');
+    await title.click();
+    const width = page.locator(".rs-right").getByLabel("W", { exact: true });
+    const original = await elementWidth(page, "el-title");
+
+    await width.fill("50");
+    expect(await elementWidth(page, "el-title"), "typing alone changes nothing").toBe(original);
+    await width.press("Enter");
+    const at50 = await elementWidth(page, "el-title");
+    expect(at50).not.toBe(original);
+    await expect(width).toBeFocused();
+
+    await width.fill("77");
+    await width.press("Escape");
+    await expect(width).toHaveValue("50");
+    await expect(title).toHaveClass(/on/);
+    expect(await elementWidth(page, "el-title")).toBe(at50);
+    await width.fill("");
+    await width.press("Enter");
+    await expect(width).toHaveValue("50");
+
+    await width.press("ArrowUp");
+    await expect(width).toHaveValue("51");
+    await width.press("Shift+ArrowUp");
+    await expect(width).toHaveValue("61");
+    await width.press("ArrowDown");
+    await expect(width).toHaveValue("60");
+    expect(await elementWidth(page, "el-title")).toBeCloseTo(at50 * 60 / 50, 0);
+
+    await width.fill("45");
+    await width.press("Tab");
+    await expect(width).not.toBeFocused();
+    await expect(width).toHaveValue("45");
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(width).toHaveValue("60");
+
+    // Pressing another object applies the number to the object it was typed for.
+    await width.fill("48");
+    await page.locator('.rs-el[data-id="el-subtitle"]').click();
+    await expect(width).toHaveValue(String(subtitleWidth));
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(box("el-title")).toBe(48);
+    expect(await box("el-subtitle")()).toBe(subtitleWidth);
+
+    // Ctrl/Cmd+S includes the number that is still being typed.
+    await width.fill("52");
+    await width.press("ControlOrMeta+s");
+    await expect.poll(box("el-subtitle")).toBe(52);
+  } finally { await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
+
+test("different values of several objects show as Mixed and one change applies to all of them", async ({ page }) => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-mixed-"));
+  try {
+    await createInvoice(page, folder);
+    const file = path.join(folder, "invoice.report.json");
+    const ids = ["el-title", "el-subtitle"];
+    const props = async () => {
+      const bands = JSON.parse(await readFile(file, "utf8")).bands as Array<{ elements: Array<{ id: string; props: Record<string, unknown> }> }>;
+      return ids.map((id) => bands.flatMap((band) => band.elements).find((element) => element.id === id)!.props);
+    };
+    const sizes = () => page.locator(ids.map((id) => `.rs-el[data-id="${id}"]`).join(",")).evaluateAll((elements) => elements.map((element) => getComputedStyle(element).fontSize));
+    await page.locator('.rs-el[data-id="el-title"]').click();
+    await page.locator('.rs-el[data-id="el-subtitle"]').click({ modifiers: ["Shift"] });
+    await expect(page.getByText("2 objects selected")).toBeVisible();
+    const right = page.locator(".rs-right");
+    const size = right.getByLabel("Font size", { exact: true });
+    const before = await sizes();
+    expect(new Set(before).size).toBe(2);
+    await expect(size).toHaveValue("");
+    await expect(size).toHaveAttribute("placeholder", "Mixed");
+    // Leaving a mixed field without typing keeps the differences.
+    await size.focus();
+    await size.press("Tab");
+    expect(await sizes()).toEqual(before);
+
+    await size.fill("13");
+    await size.press("Enter");
+    await expect(size).toHaveValue("13");
+    expect(new Set(await sizes()).size).toBe(1);
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect.poll(sizes).toEqual(before);
+    await expect(size).toHaveAttribute("placeholder", "Mixed");
+    await page.getByRole("button", { name: "Redo", exact: true }).click();
+    await expect(size).toHaveValue("13");
+
+    await right.getByLabel("Color", { exact: true }).fill("#112233");
+    await right.getByLabel("Font weight").selectOption("600");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(props).toEqual(ids.map(() => expect.objectContaining({ fontSize: 13, color: "#112233", fontWeight: 600 })));
+    const [title, subtitle] = await props();
+    expect(title!.text, "the text is not shared").not.toBe(subtitle!.text);
+  } finally { await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
+
+test("the New report dialog opens over a report, guards the draft and creates the chosen template", async ({ page }) => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-newdialog-"));
+  try {
+    await createInvoice(page, folder);
+    await page.getByRole("textbox", { name: "Report title" }).fill("Draft in progress");
+    await openTab(page, "left", "Files");
+    const trigger = page.getByRole("button", { name: "New report", exact: true });
+    const dialog = page.getByRole("dialog", { name: "New report" });
+    await trigger.click();
+    await expect(dialog.getByRole("heading", { name: "Templates" })).toBeVisible();
+    await expect(dialog.getByRole("textbox", { name: "Report folder" })).toHaveValue(await realpath(folder));
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(await readdir(folder)).toEqual(["invoice.report.json"]);
+
+    await trigger.click();
+    await dialog.getByRole("button", { name: /Vehicle collateral form/ }).click();
+    await expect(dialog.getByLabel("File name")).toHaveValue("vehicleCollateral.report.json");
+    await dialog.getByLabel("Style family").selectOption("minimalMono");
+    await dialog.getByRole("button", { name: "Create report", exact: true }).click();
+    const guard = page.getByRole("dialog", { name: "Unsaved changes" });
+    await guard.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("textbox", { name: "Report title", includeHidden: true })).toHaveValue("Draft in progress");
+    expect(await readdir(folder)).toEqual(["invoice.report.json"]);
+    await dialog.getByRole("button", { name: "Create report", exact: true }).click();
+    await guard.getByRole("button", { name: "Discard changes" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("tab", { name: "Layers" })).toHaveAttribute("aria-selected", "true");
+    await expect.poll(async () => (await readdir(folder)).sort()).toEqual(["invoice.report.json", "vehicleCollateral.report.json"]);
+    await openTab(page, "left", "Files");
+    await expect(page.locator('.rs-files [aria-current="true"]')).toHaveAttribute("title", "vehicleCollateral.report.json");
+  } finally { await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
+
+test("Tab hides the panels after a press on the canvas and moves focus everywhere else", async ({ page }) => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-tabkey-"));
+  const file = path.join(folder, "sample.yrf");
+  await copyFile(path.resolve("fixtures/reports/synthetic/yrf/minimal.yrf"), file);
+  try {
+    await createInvoice(page, folder);
+    const left = page.locator(".ui-panel.left").getByRole("tabpanel");
+    const right = page.locator(".ui-panel.right");
+    await page.locator('.rs-el[data-id="el-title"]').click();
+    await page.keyboard.press("Tab");
+    await expect(left).toBeHidden();
+    await expect(right).toBeHidden();
+    await expect(page.locator('.rs-el[data-id="el-title"]')).toHaveClass(/on/);
+    await page.keyboard.press("Tab");
+    await expect(left).toBeVisible();
+    await expect(right).toBeVisible();
+
+    const x = right.getByLabel("X", { exact: true });
+    await x.focus();
+    await page.keyboard.press("Tab");
+    await expect(right.getByLabel("Y", { exact: true })).toBeFocused();
+    await expect(left).toBeVisible();
+
+    // Reached with the keyboard, the canvas is not a trap.
+    const canvas = page.locator(".rs-canvas");
+    await canvas.focus();
+    await page.keyboard.press("Tab");
+    await expect(canvas).not.toBeFocused();
+    await expect(left).toBeVisible();
+    await expect(right).toBeVisible();
+
+    // Shift+Tab ends the mode that a press started.
+    await canvas.click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press("Shift+Tab");
+    await expect(canvas).not.toBeFocused();
+    await expect(left).toBeVisible();
+    await expect(right).toBeVisible();
+
+    await openYrfFile(page, file);
+    await page.locator(".yrf-object").filter({ hasText: "Kop Halaman" }).first().click();
+    const left0 = Number(await x.inputValue());
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(async () => Number(await x.inputValue())).toBeGreaterThan(left0);
+    await page.keyboard.press("Tab");
+    await expect(left).toBeHidden();
+    await expect(right).toBeHidden();
+    await page.locator(".yrf-canvas-scroll").click({ position: { x: 4, y: 4 } });
+    await page.keyboard.press("Tab");
+    await expect(left).toBeVisible();
+    await page.getByLabel("Caption").focus();
+    await page.keyboard.press("Tab");
+    await expect(page.getByLabel("Caption")).not.toBeFocused();
+    await expect(left).toBeVisible();
+    await expect(right).toBeVisible();
+  } finally { await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
+
+test("pressing another YRF object applies the property still being typed to the first one", async ({ page }) => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-yrf-leave-"));
+  const file = path.join(folder, "sample.yrf");
+  await copyFile(path.resolve("fixtures/reports/synthetic/yrf/minimal.yrf"), file);
+  try {
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: /Report Studio/ }).click();
+    await openYrfFile(page, file);
+    const before = JSON.parse(await readFile(file, "utf8"));
+    const first = page.locator(".yrf-object").filter({ hasText: "Kop Halaman" }).first();
+    await first.click();
+    await openSection(page, "Advanced");
+    await page.getByLabel("name", { exact: true }).fill("renamed");
+    await page.locator(".yrf-object").filter({ hasText: "Judul Sintetis" }).first().click();
+    await expect(page.getByLabel("name", { exact: true })).toHaveValue(before.layout.reportHeader.objects[0].name);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText(/Original updated/)).toBeVisible();
+    const expected = structuredClone(before);
+    expected.layout.pages[0].bands[0].objects[0].name = "renamed";
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual(expected);
+  } finally { await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
+
+test("zoom is remembered per file", async ({ page }) => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "uiux-e2e-zoomfile-"));
+  for (const name of ["first", "second"]) await copyFile(path.resolve("fixtures/reports/synthetic/invoice.report.json"), path.join(folder, `${name}.report.json`));
+  const yrf = path.join(folder, "sample.yrf");
+  await copyFile(path.resolve("fixtures/reports/synthetic/yrf/minimal.yrf"), yrf);
+  try {
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: /Report Studio/ }).click();
+    await setReportFolder(page, folder, "open");
+    const open = async (name: string) => {
+      await openTab(page, "left", "Files");
+      const entry = page.locator(".rs-files button").filter({ hasText: `${name}.report.json` });
+      await entry.click();
+      await expect(page.locator(".rs-toolbar")).toContainText(`${name}.report.json`);
+    };
+    const zoom = page.locator(".rs-toolbar label span");
+    await open("first");
+    const initial = (await zoom.textContent())!;
+    expect(initial).not.toBe("120%");
+    await page.locator('.rs-toolbar input[type="range"]').fill("1.2");
+    await expect(zoom).toHaveText("120%");
+    await open("second");
+    await expect(zoom).toHaveText(initial);
+    await open("first");
+    await expect(zoom).toHaveText("120%");
+
+    await openYrfFile(page, yrf);
+    const fitPage = page.getByRole("button", { name: "Fit page" });
+    await expect(fitPage).toHaveAttribute("aria-pressed", "false");
+    await fitPage.click();
+
+    await page.reload();
+    await page.getByRole("button", { name: /Report Studio/ }).click();
+    await pickReportAfterLaunch(page, /first\.report\.json/);
+    await expect(zoom).toHaveText("120%");
+    await openYrfFile(page, yrf);
+    await expect(fitPage).toHaveAttribute("aria-pressed", "true");
+  } finally { await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });

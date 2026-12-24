@@ -1,0 +1,111 @@
+/* Shared parts of the side panels in React Studio and Report Studio. */
+.ui-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--surface); font-size: 12px; }
+.ui-panel-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; }
+.ui-tabs { display: flex; flex: none; border-bottom: 1px solid var(--border); padding: 0 4px; }
+.ui-tabs > button { flex: 1 1 auto; min-height: 32px; padding: 0 6px; font-size: 12px; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
+.ui-tabs > button:hover { color: var(--text); }
+.ui-tabs > button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.ui-tabs.folded { flex-direction: column; width: 40px; padding: 4px; gap: 4px; border: 0; }
+.ui-tabs.folded > button { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius); }
+.ui-tabs.folded > button:hover { background: var(--bg); }
+
+.ui-section { border-bottom: 1px solid var(--border); }
+.ui-section-head { display: flex; align-items: center; gap: 4px; padding-right: 8px; }
+.ui-section-head h3 { flex: 1; margin: 0; min-width: 0; font-size: 13px; font-weight: 600; letter-spacing: 0; }
+.ui-section-head h3 > button { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 0 12px; font: inherit; text-align: left; color: var(--text); }
+.ui-section-head h3 > button:focus-visible { outline-offset: -2px; }
+.ui-caret { flex: none; width: 7px; height: 7px; margin-right: 1px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform 100ms; }
+[aria-expanded="true"] > .ui-caret { transform: translateY(-2px) rotate(45deg); }
+.ui-section-body { padding: 4px 12px 12px; }
+.ui-panel .ui-section > .ui-section-body > * + * { margin-top: 8px; }
+.ui-subhead { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0; color: var(--text); }
+.ui-hint { margin: 0; font-size: 12px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+
+.ui-panel input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), .ui-panel select, .ui-panel textarea {
+  min-width: 0; min-height: 28px; padding: 3px 7px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--field); color: var(--text); font: inherit;
+}
+.ui-panel :is(input, select, textarea):disabled { opacity: 0.55; cursor: not-allowed; }
+.ui-panel input[type="checkbox"], .ui-panel input[type="radio"] { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); }
+.ui-panel input[type="number"] { font-variant-numeric: tabular-nums; appearance: textfield; -moz-appearance: textfield; }
+.ui-panel input[type="number"]::-webkit-inner-spin-button, .ui-panel input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.ui-panel textarea { min-height: 48px; line-height: 1.45; }
+
+.ui-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
+.ui-row, .ui-number, .ui-color { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.ui-row > span:first-child, .ui-color > span:first-child { flex: 0 0 88px; overflow-wrap: anywhere; line-height: 1.25; }
+.ui-row > :is(input, select, textarea) { flex: 1; width: 0; }
+.ui-row > textarea { align-self: stretch; }
+.ui-number > span:first-child { flex: 0 0 auto; min-width: 14px; }
+.ui-number > input { flex: 1; width: 0; }
+.ui-number > small, .ui-color > small { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
+/* Longer names line up with the property rows around them. */
+.ui-fields { display: grid; gap: 6px; }
+.ui-fields > .ui-number > span:first-child { flex: 0 0 88px; line-height: 1.25; }
+.ui-fields > .ui-number > input { flex: 0 1 88px; }
+.ui-color > input[type="color"] { flex: none; width: 40px; height: 24px; min-height: 0; padding: 2px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--field); cursor: pointer; }
+.ui-color > input[data-empty] { opacity: 0.45; }
+.ui-stack { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.ui-stack > :is(input, select, textarea) { width: 100%; }
+.ui-check { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: 12px; color: var(--text); }
+
+.ui-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.ui-buttons > .gap { width: 8px; }
+.ui-icon-button, .ui-icon-check { position: relative; display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: var(--radius); background: none; color: var(--text); font-size: 13px; line-height: 1; cursor: pointer; }
+.ui-icon-button:hover:not(:disabled), .ui-icon-check:hover { background: var(--bg); }
+.ui-icon-button[aria-pressed="true"], .ui-icon-check:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.ui-icon-check > input[type="checkbox"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.ui-icon-check:has(input:focus-visible) { outline: 2px solid var(--accent); }
+
+.ui-object-head { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; padding: 8px 8px 8px 12px; border-bottom: 1px solid var(--border); }
+.ui-object-head > svg { flex: none; color: var(--muted); }
+.ui-object-name { flex: 1 1 100px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--text); }
+.ui-object-name small { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--muted); }
+
+.ui-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 28px; padding: 3px 10px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--field); color: var(--text); font-size: 12px; cursor: pointer; }
+.ui-button:hover:not(:disabled) { background: var(--surface2); }
+.ui-button.danger { border-color: var(--error); color: var(--error); }
+
+.ui-palette { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 4px; }
+.ui-palette > button { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 4px 8px; border: 1px solid transparent; border-radius: var(--radius); color: var(--text); font-size: 12px; text-align: left; cursor: grab; }
+.ui-palette > button > span { min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
+.ui-palette > button:hover { background: var(--bg); }
+.ui-palette > button svg { flex: none; color: var(--muted); }
+
+.ui-tree, .ui-tree ul { margin: 0; padding: 0; list-style: none; }
+.ui-tree-row { display: flex; align-items: center; min-height: 28px; padding-right: 4px; }
+.ui-tree-row:hover { background: var(--bg); }
+.ui-tree-row:has(> .ui-tree-name:is([aria-pressed="true"], [aria-current])) { background: var(--accent-soft); }
+.ui-tree-toggle { display: grid; place-items: center; flex: none; width: 24px; height: 28px; padding: 0; }
+.ui-tree-name { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; min-height: 28px; padding: 0 4px; font-size: 12px; text-align: left; color: var(--text); }
+.ui-tree-name > svg { flex: none; color: var(--muted); }
+.ui-tree-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-tree-name > small { flex: none; margin-left: auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ui-tree ul .ui-tree-name { padding-left: 24px; }
+.ui-tree-flags { display: flex; gap: 4px; flex: none; color: var(--muted); }
+/* A tree inside a section reaches both edges of the panel. */
+.ui-section-body > .ui-tree { margin-inline: -12px; }
+.ui-section-body > .ui-tree .ui-tree-name { padding-left: 12px; }
+.ui-tree-tools { position: sticky; top: 0; z-index: 2; display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.ui-tree-tools > input { width: 100%; }
+
+.ui-resizer { position: relative; width: 5px; border-inline: 2px solid var(--surface); background: var(--border); cursor: col-resize; touch-action: none; }
+.ui-resizer:hover, .ui-resizer:focus-visible { background: var(--accent); outline: none; }
+
+/* The frame around the canvas. `left` and `right` say which panels are open. */
+.ui-frame { position: relative; flex: 1; display: grid; min-height: 0; overflow: hidden; grid-template: minmax(0, 1fr) / auto auto minmax(0, 1fr) auto auto; }
+.ui-frame > .ui-panel.left { grid-column: 1; width: var(--ui-left); }
+.ui-frame > .ui-panel.left.folded { width: 41px; border-right: 1px solid var(--border); }
+.ui-frame > .ui-resizer-left { grid-column: 2; }
+.ui-frame > .ui-canvas { grid-column: 3; min-width: 0; min-height: 0; }
+.ui-frame > .ui-resizer-right { grid-column: 4; }
+.ui-frame > .ui-panel.right { grid-column: 5; width: var(--ui-right); }
+@media (max-width: 1099px) {
+  .ui-frame > .ui-resizer { display: none; }
+  .ui-frame > .ui-panel:not(.folded) { position: absolute; z-index: 20; grid-column: 1 / -1; top: 0; bottom: 0; width: min(320px, 100%); box-shadow: var(--float); }
+  .ui-frame > .ui-panel.left:not(.folded) { left: 0; border-right: 1px solid var(--border); }
+  .ui-frame > .ui-panel.right { right: 0; border-left: 1px solid var(--border); }
+  .ui-frame.left-open > .ui-canvas { margin-left: 41px; }
+}
+@media (pointer: coarse) {
+  .ui-tree-row, .ui-tree-name, .ui-tree-toggle, .ui-icon-button, .ui-icon-check { min-height: 32px; min-width: 32px; }
+}

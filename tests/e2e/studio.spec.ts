@@ -1,4 +1,5 @@
 import { test, expect } from "./studio-fixture.js";
+import { openSection, openTab } from "./panels.js";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -47,17 +48,18 @@ async function stopPreview(page: import("@playwright/test").Page) {
   await stop.click({ force: true });
 }
 
-test("Pages search and reusable Components search remain independent", async ({ page }) => {
+test("file search and component search remain independent", async ({ page }) => {
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await openFixtureProject(page);
+  await openTab(page, "left", "Files");
   await page.getByLabel("Search source files…").fill("not-a-component-name");
-  await page.locator(".icon-rail").getByRole("button", { name: "Components" }).click();
+  await openTab(page, "left", "Add");
   await expect(page.getByLabel("Search components…")).toHaveValue("");
   await expect(page.locator(".project-component-list").getByRole("button", { name: /Button/ })).toBeVisible();
   await page.getByLabel("Search components…").fill("Button");
-  await page.locator(".icon-rail").getByRole("button", { name: "Pages" }).click();
+  await openTab(page, "left", "Files");
   await expect(page.getByLabel("Search source files…")).toHaveValue("not-a-component-name");
-  await page.locator(".icon-rail").getByRole("button", { name: "Components" }).click();
+  await openTab(page, "left", "Add");
   await expect(page.getByLabel("Search components…")).toHaveValue("Button");
   await stopPreview(page);
 });
@@ -65,6 +67,7 @@ test("Pages search and reusable Components search remain independent", async ({ 
 test("expanding a source file keeps the editor in Design mode", async ({ page }) => {
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await openFixtureProject(page);
+  await openTab(page, "left", "Files");
   await page.getByLabel("Search source files…").fill("App.tsx");
   const file = page.locator(".source-explorer .file-row", { hasText: "App.tsx" });
   await expect(file).toHaveAttribute("aria-expanded", "false");
@@ -79,13 +82,14 @@ test("Props excludes code-owned and style properties from source edits", async (
   await openFixtureProject(page);
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await frame.locator("section.welcome-section").click({ position: { x: 5, y: 5 } });
+  await openTab(page, "right", "Props & events");
   const name = page.getByLabel("Property name", { exact: true });
   await expect(name).toBeVisible();
   await expect(page.locator('#prop-names option[value="children"]')).toHaveCount(0);
   await expect(page.locator('#prop-names option[value="style.display"]')).toHaveCount(0);
   for (const forbidden of ["children", "style.display"]) {
     await name.fill(forbidden);
-    await expect(page.locator(".inspector-section").filter({ has: name }).getByRole("button", { name: "Apply to draft" })).toBeDisabled();
+    await expect((await openSection(page, "Props")).getByRole("button", { name: "Apply to draft" })).toBeDisabled();
     await expect(page.getByText(/This property cannot be edited here/)).toBeVisible();
   }
   await stopPreview(page);
@@ -94,7 +98,7 @@ test("Props excludes code-owned and style properties from source edits", async (
 test("palette warns without a selected container and copies a button without an identity", async ({ page }) => {
   await page.goto("/");
   const root = await openFixtureProject(page);
-  await page.locator(".icon-rail").getByRole("button", { name: "Components" }).click();
+  await openTab(page, "left", "Add");
   await page.locator(".primitive-grid").getByRole("button", { name: "Button" }).click();
   await expect(page.locator(".selection-warning")).toContainText("Select the form or section");
   await page.locator(".selection-warning").getByRole("button").click();
@@ -103,8 +107,7 @@ test("palette warns without a selected container and copies a button without an 
   await page.locator(".selection-warning").getByRole("button").click();
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await frame.getByRole("button", { name: "Create project" }).click();
-  await page.getByRole("tab", { name: "Layout" }).click();
-  await page.getByRole("button", { name: "Duplicate directly" }).click();
+  await (await openSection(page, "Structure")).getByRole("button", { name: "Duplicate", exact: true }).click();
   await expect(frame.getByRole("button", { name: "Create project" })).toHaveCount(2);
   await commitDraft(page);
   expect((await readFile(path.join(root, "src/App.tsx"), "utf8")).match(/title="Create project"/g)).toHaveLength(2);
@@ -116,7 +119,7 @@ test("copies a button into another selected section", async ({ page }) => {
   const root = await openFixtureProject(page);
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await frame.getByRole("button", { name: "Create project" }).click();
-  await page.getByRole("tab", { name: "Layout" }).click();
+  await openSection(page, "Structure");
   await page.getByRole("button", { name: "Copy to another area" }).click();
   await frame.locator("section.stats-grid").click({ position: { x: 5, y: 5 } });
   await page.getByRole("button", { name: "Paste copied component inside" }).click();
@@ -131,7 +134,7 @@ test("basic button reuses a consistent existing project class", async ({ page })
   await openFixtureProject(page);
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await frame.locator("section.welcome-section").click({ position: { x: 5, y: 5 } });
-  await page.locator(".icon-rail").getByRole("button", { name: "Components" }).click();
+  await openTab(page, "left", "Add");
   await page.locator(".primitive-grid").getByRole("button", { name: "Button" }).click();
   const button = frame.getByRole("button", { name: "New button" });
   await expect(button).toHaveClass("primary-button");
@@ -151,14 +154,16 @@ test("delete targets the selected project button and keeps sibling handlers", as
   await page.getByLabel("Project directory").fill(root);
   await page.getByRole("button", { name: "Analyze project" }).click();
   await page.getByRole("button", { name: "Start local preview" }).click();
-  const explorer = page.locator(".source-explorer");
+  const explorer = page.locator(".source-explorer, .layer-tree");
+  await openTab(page, "left", "Files");
   await explorer.getByRole("treeitem", { name: "src" }).click();
   await explorer.getByRole("treeitem", { name: /App\.tsx/ }).click();
   await explorer.locator(".component-row", { hasText: "App" }).click();
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await expect(frame.getByRole("button", { name: "New button" })).toBeVisible();
   await frame.getByRole("button", { name: "New button" }).click();
-  await expect(page.locator(".inspector-panel")).toContainText("New button");
+  await openTab(page, "right", "Props & events");
+  await expect(page.getByLabel("label", { exact: true })).toHaveValue("New button");
   await frame.getByRole("button", { name: "New button" }).press("Delete");
   await expect(page.locator('.studio-header:not([data-draft-count="0"])')).toHaveCount(1, { timeout: 10_000 });
   await commitDraft(page);
@@ -194,7 +199,8 @@ test("ambiguous repeated component labels do not delete a guessed instance", asy
   await page.getByLabel("Project directory").fill(root);
   await page.getByRole("button", { name: "Analyze project" }).click();
   await page.getByRole("button", { name: "Start local preview" }).click();
-  const explorer = page.locator(".source-explorer");
+  const explorer = page.locator(".source-explorer, .layer-tree");
+  await openTab(page, "left", "Files");
   await explorer.getByRole("treeitem", { name: "src" }).click();
   await explorer.getByRole("treeitem", { name: /App\.tsx/ }).click();
   await explorer.locator(".component-row", { hasText: "App" }).click();
@@ -218,15 +224,15 @@ test("basic paragraph starts with editable visible text", async ({ page }) => {
   const root = await openFixtureProject(page);
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await frame.locator("section.welcome-section").click({ position: { x: 5, y: 5 } });
-  await page.locator(".icon-rail").getByRole("button", { name: "Components" }).click();
+  await openTab(page, "left", "Add");
   await page.locator(".primitive-grid").getByRole("button", { name: "Paragraph" }).click();
   await expect(frame.getByText("New paragraph")).toBeVisible();
-  await expect(page.locator(".selected-heading").getByRole("heading", { name: "p", exact: true })).toBeVisible();
+  await expect(page.locator(".ui-object-name").getByText("p", { exact: true })).toBeVisible();
   await commitDraft(page);
   expect(await readFile(path.join(root, "src/App.tsx"), "utf8")).toContain("New paragraph");
   await frame.getByText("New paragraph").click();
   await page.getByLabel("Text content").fill("Edited paragraph");
-  await page.locator(".inspector-section").filter({ has: page.getByRole("heading", { name: "Text content" }) }).getByRole("button", { name: "Apply to draft" }).click();
+  await page.getByLabel("Text content").press("Control+Enter");
   await expect(page.locator('.studio-header[data-draft-count="1"]')).toHaveCount(1);
   await expect(frame.getByText("Edited paragraph")).toBeVisible();
   await commitDraft(page);
@@ -247,16 +253,18 @@ test("declared untyped JavaScript prop can be added and edited in the inspector"
   await page.getByRole("button", { name: "Start local preview" }).click();
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await expect(frame.getByRole("button", { name: "Empty" })).toBeVisible();
-  const explorer = page.locator(".source-explorer");
+  const explorer = page.locator(".source-explorer, .layer-tree");
+  await openTab(page, "left", "Files");
   await explorer.getByRole("treeitem", { name: "src" }).click();
   await explorer.getByRole("treeitem", { name: /App\.tsx/ }).click();
   await explorer.locator(".component-row", { hasText: "App" }).click();
   await explorer.locator(".explorer-name", { hasText: /^main$/ }).first().locator("..").click();
   await explorer.locator(".explorer-name", { hasText: /^Button$/ }).first().locator("..").click();
-  await page.getByRole("tab", { name: "Props" }).click();
+  await openTab(page, "right", "Props & events");
+  await openTab(page, "right", "Props & events");
   await page.getByLabel("Property name").fill("label");
   await page.getByLabel("Literal value").fill("Search");
-  await page.locator(".inspector-section").filter({ has: page.getByRole("heading", { name: "Props" }) }).getByRole("button", { name: "Apply to draft" }).click();
+  await (await openSection(page, "Props")).getByRole("button", { name: "Apply to draft" }).click();
   await expect(frame.getByRole("button", { name: "Search" })).toBeVisible();
   await commitDraft(page);
   expect(await readFile(path.join(root, "src/App.tsx"), "utf8")).toContain('label="Search"');
@@ -277,7 +285,7 @@ test("insert then edit props and event keeps the inserted element", async ({ pag
   await page.getByRole("button", { name: "Start local preview" }).click();
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await frame.locator("section").click();
-  await page.locator(".icon-rail").getByRole("button", { name: "Components" }).click();
+  await openTab(page, "left", "Add");
   await page.locator(".primitive-grid").getByRole("button", { name: "Paragraph" }).click();
   await expect(page.locator('.studio-header:not([data-draft-count="0"])')).toHaveCount(1, { timeout: 15_000 });
   expect(await readFile(sourcePath, "utf8")).toBe(original);
@@ -286,13 +294,14 @@ test("insert then edit props and event keeps the inserted element", async ({ pag
   await expect(page.getByText("Working…", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Draft preview", { exact: true })).toBeVisible();
   await frame.getByText("New paragraph").click();
+  await openTab(page, "right", "Props & events");
   await page.getByLabel("Property name").fill("title");
   await page.getByLabel("Literal value").fill("Example");
   await expect(page.getByLabel("Property name")).toHaveValue("title");
-  await page.locator(".inspector-section").filter({ has: page.getByRole("heading", { name: "Props" }) }).getByRole("button", { name: "Apply to draft" }).click();
+  await (await openSection(page, "Props")).getByRole("button", { name: "Apply to draft" }).click();
   await expect(page.locator('.studio-header[data-draft-count="2"]')).toHaveCount(1);
   expect(await readFile(sourcePath, "utf8")).toBe(original);
-  await page.getByRole("tab", { name: "Events" }).click();
+  await openTab(page, "right", "Props & events");
   await page.getByLabel("Event property").selectOption("onClick");
   await page.getByLabel("Existing function").fill("handleSearch");
   await page.getByRole("button", { name: "Add event to draft" }).click();
@@ -347,9 +356,10 @@ test("Build runs the project script and Save & Build writes the draft before bui
 
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await frame.locator("section.welcome-section").click({ position: { x: 5, y: 5 } });
+  await openTab(page, "right", "Props & events");
   await page.getByLabel("Property name", { exact: true }).fill("title");
   await page.getByLabel("Literal value").fill("Saved before build");
-  await page.locator(".inspector-section").filter({ has: page.getByLabel("Property name", { exact: true }) }).getByRole("button", { name: "Apply to draft" }).click();
+  await (await openSection(page, "Props")).getByRole("button", { name: "Apply to draft" }).click();
   expect(await readFile(source, "utf8")).toBe(original);
   await writeFile(source, original + "\n// External note kept by rebase\n");
   await runBuild("Save & Build");
@@ -359,9 +369,12 @@ test("Build runs the project script and Save & Build writes the draft before bui
 
   const built = await readFile(output, "utf8");
   await frame.locator("section.welcome-section").click({ position: { x: 5, y: 5 } });
+  await openTab(page, "right", "Props & events");
   await page.getByLabel("Property name", { exact: true }).fill("title");
   await page.getByLabel("Literal value").fill("Blocked draft");
-  await page.locator(".inspector-section").filter({ has: page.getByLabel("Property name", { exact: true }) }).getByRole("button", { name: "Apply to draft" }).click();
+  await (await openSection(page, "Props")).getByRole("button", { name: "Apply to draft" }).click();
+  // The other program writes after the edit has reached the draft.
+  await expect(page.locator('.studio-header[data-draft-count="1"]')).toHaveCount(1);
   await writeFile(source, built.replace("Saved before build", "External conflict"));
   const rejected = page.waitForResponse(response => response.url().endsWith("/api/draft/commit"));
   await toolbar.getByRole("button", { name: "Save & Build", exact: true }).click();
@@ -379,10 +392,11 @@ test("draft discard and conflict preserve the source and pending edit", async ({
   const original = await readFile(sourcePath, "utf8");
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await frame.locator("section.welcome-section").click({ position: { x: 5, y: 5 } });
+  await openTab(page, "right", "Props & events");
   await page.getByLabel("Property name", { exact: true }).fill("title");
   await page.getByLabel("Literal value").fill("Draft title");
   const staged = page.waitForResponse(response => response.url().endsWith("/api/draft/edit"));
-  await page.locator(".inspector-section").filter({ has: page.getByLabel("Property name", { exact: true }) }).getByRole("button", { name: "Apply to draft" }).click();
+  await (await openSection(page, "Props")).getByRole("button", { name: "Apply to draft" }).click();
   const { patch } = await (await staged).json();
   await expect(page.locator('.studio-header:not([data-draft-count="0"])')).toHaveCount(1, { timeout: 15_000 });
   expect(await readFile(sourcePath, "utf8")).toBe(original);
@@ -400,12 +414,12 @@ test("draft discard and conflict preserve the source and pending edit", async ({
   await stopPreview(page);
 });
 
-test("React Studio exposes only Pages and Components navigation", async ({ page }) => {
+test("React Studio shows the same three tabs on each side and no dead navigation", async ({ page }) => {
   await page.goto("/");
   await openFixtureProject(page);
-  await expect(page.locator(".icon-rail").getByRole("button", { name: "Boards" })).toHaveCount(0);
-  await expect(page.locator(".icon-rail").getByRole("button", { name: "Pages" })).toHaveCount(1);
-  await expect(page.locator(".icon-rail").getByRole("button", { name: "Components" })).toHaveCount(1);
+  await expect(page.locator(".ui-panel.left .ui-tabs").getByRole("tab")).toHaveText(["Layers", "Add", "Files"]);
+  await expect(page.locator(".ui-panel.right .ui-tabs").getByRole("tab")).toHaveText(["Style", "Props & events", "Info"]);
+  await expect(page.getByRole("button", { name: "Boards" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Interact" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Design" })).toHaveCount(1);
   await expect(page.getByRole("tab", { name: "Code" })).toHaveCount(1);
@@ -441,19 +455,21 @@ test("a failed design screen does not prevent opening another screen", async ({ 
   await page.getByLabel("Project directory").fill(root);
   await page.getByRole("button", { name: "Analyze project" }).click();
   await page.getByRole("button", { name: "Start local preview" }).click();
-  const explorer = page.locator(".source-explorer");
+  const explorer = page.locator(".source-explorer, .layer-tree");
+  await openTab(page, "left", "Files");
   await explorer.getByRole("treeitem", { name: "src" }).click();
   await explorer.getByRole("treeitem", { name: "views" }).click();
   await explorer.getByRole("treeitem", { name: /Bad\.jsx/ }).click();
   await explorer.locator(".component-row", { hasText: "Bad" }).click();
   await expect(page.frameLocator('iframe[title="Live preview"]').getByText(/Broken fixture screen/)).toBeVisible({ timeout: 15000 });
+  await openTab(page, "left", "Files");
   await explorer.getByRole("treeitem", { name: /Good\.jsx/ }).click();
   await explorer.locator(".component-row", { hasText: "Good" }).click();
   await expect(page.frameLocator('iframe[title="Live preview"]').getByRole("heading", { name: "Recovered screen" })).toBeVisible({ timeout: 15000 });
   await stopPreview(page);
 });
 
-test("inline style origin loads its property and value into the editor", async ({ page }) => {
+test("inline styles fill the style fields and can be edited there", async ({ page }) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "uiux-style-origin-"));
   fixtureRoots.add(root);
   await cp(path.resolve("fixtures/demo"), root, { recursive: true });
@@ -464,12 +480,20 @@ test("inline style origin loads its property and value into the editor", async (
   await page.getByRole("button", { name: "Analyze project" }).click();
   await page.getByRole("button", { name: "Start local preview" }).click();
   await page.frameLocator('iframe[title="Live preview"]').getByRole("button", { name: "Example" }).click();
-  await page.getByRole("tab", { name: "Style" }).click();
-  await page.getByRole("button", { name: "Edit this inline style" }).click();
-  await expect(page.getByLabel("CSS property")).toHaveValue("marginTop");
-  await expect(page.getByLabel("CSS value").last()).toHaveValue("12px");
+  const margin = page.getByLabel("Margin top");
+  await expect(margin).toHaveValue("12px");
+  await expect(page.getByLabel("Font size")).toHaveAttribute("placeholder", "From CSS");
+  await margin.press("Shift+ArrowUp");
+  await expect(page.locator('.studio-header[data-draft-count="1"]')).toHaveCount(1);
+  await expect(margin).toHaveValue("22px");
+  await openTab(page, "right", "Info");
+  await expect(await openSection(page, "Style origin")).toContainText("marginTop");
+  await openTab(page, "right", "Style");
   await page.getByLabel("Language").selectOption("id");
-  await expect(page.getByRole("option", { name: "Ukuran font" })).toBeAttached();
+  await expect(page.getByLabel("Ukuran font")).toBeVisible();
+  await page.getByLabel("Bahasa").selectOption("en");
+  await commitDraft(page);
+  expect(await readFile(path.join(root, "src/App.tsx"), "utf8")).toContain('marginTop: "22px"');
   await stopPreview(page);
 });
 
@@ -519,8 +543,8 @@ test("a global CSS token can be reviewed, saved and undone without rewriting its
   const loadedAt = await target.evaluate(() => performance.timeOrigin);
   const search = frame.getByRole("textbox", { name: "Search projects" });
   await search.evaluate(input => { (input as HTMLInputElement).value = "Keep this input"; });
-  await page.getByRole("tab", { name: "Style" }).click();
-  await page.getByText("Global design token", { exact: true }).click();
+  await openTab(page, "right", "Info");
+  await openSection(page, "Global design token");
   await page.getByLabel("CSS token name").selectOption("--brand-color");
   await page.getByLabel("New token value").fill("#123456");
   await page.getByRole("button", { name: "Review token change" }).click();
@@ -544,7 +568,7 @@ test("code search handles Ctrl+F and navigates source matches", async ({ page })
   await openFixtureProject(page);
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await frame.getByRole("button", { name: "Create project" }).click();
-  await page.locator(".source-location").click();
+  await page.getByRole("button", { name: "View source" }).click();
   await expect(page.getByRole("tab", { name: "Code" })).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Control+f");
   const search = page.getByRole("search").getByLabel("Find in code");
@@ -573,15 +597,15 @@ test("editing a shared implementation requires explicit confirmation", async ({ 
   await page.getByLabel("Project directory").fill(root);
   await page.getByRole("button", { name: "Analyze project" }).click();
   await page.getByRole("button", { name: "Start local preview" }).click();
-  const explorer = page.locator(".source-explorer");
+  const explorer = page.locator(".source-explorer, .layer-tree");
+  await openTab(page, "left", "Files");
   await explorer.getByRole("treeitem", { name: "src" }).click();
   await explorer.getByRole("treeitem", { name: "components" }).click();
   await explorer.getByRole("treeitem", { name: /Shared\.tsx/ }).click();
   await explorer.locator(".component-row", { hasText: "Shared" }).click();
   await explorer.locator(".explorer-name", { hasText: /^button$/ }).first().locator("..").click();
-  await page.getByRole("tab", { name: "Props" }).click();
   await page.getByLabel("Text content").fill("After");
-  await page.locator(".inspector-section").filter({ has: page.getByRole("heading", { name: "Text content" }) }).getByRole("button", { name: "Apply to draft" }).click();
+  await page.getByLabel("Text content").press("Control+Enter");
   await expect(page.locator('.studio-header:not([data-draft-count="0"])')).toHaveCount(1, { timeout: 30_000 });
   expect(await readFile(file, "utf8")).toBe(source);
   await commitDraft(page);
@@ -600,7 +624,7 @@ test("an existing event handler updates local data after binding", async ({ page
   await page.getByRole("button", { name: "Start local preview" }).click();
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await frame.getByRole("button", { name: "Increment" }).click();
-  await page.getByRole("tab", { name: "Events" }).click();
+  await openTab(page, "right", "Props & events");
   await page.getByLabel("Event property").selectOption("onClick");
   await page.getByLabel("Existing function").fill("increment");
   await page.getByRole("button", { name: "Add event to draft" }).click();
@@ -626,7 +650,7 @@ test("project palette button retains its CSS module styling", async ({ page }) =
   await page.getByRole("button", { name: "Start local preview" }).click();
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await frame.locator("section.welcome-section").click({ position: { x: 5, y: 5 } });
-  await page.locator(".icon-rail").getByRole("button", { name: "Components" }).click();
+  await openTab(page, "left", "Add");
   await page.locator(".project-component-list").getByRole("button", { name: /^Button/ }).click();
   const button = frame.getByRole("button", { name: "New button" });
   await expect(button).toHaveCSS("background-color", "rgb(80, 20, 120)");
@@ -653,13 +677,14 @@ test("project palette uses an observed compound wrapper for a non-button compone
   await page.getByLabel("Project directory").fill(root);
   await page.getByRole("button", { name: "Analyze project" }).click();
   await page.getByRole("button", { name: "Start local preview" }).click();
-  const explorer = page.locator(".source-explorer");
+  const explorer = page.locator(".source-explorer, .layer-tree");
+  await openTab(page, "left", "Files");
   await explorer.getByRole("treeitem", { name: "src" }).click();
   await explorer.getByRole("treeitem", { name: /App\.tsx/ }).click();
   await explorer.locator(".component-row", { hasText: "App" }).click();
   await explorer.locator(".explorer-name", { hasText: /^main$/ }).first().locator("..").click();
   await explorer.locator(".explorer-name", { hasText: /^Form$/ }).first().locator("..").click();
-  await page.locator(".icon-rail").getByRole("button", { name: "Components" }).click();
+  await openTab(page, "left", "Add");
   const frame = page.frameLocator('iframe[title="Live preview"]');
   const before = await frame.getByText("Widget", { exact: true }).first().boundingBox();
   await page.locator(".project-component-list").getByRole("button", { name: /^Widget/ }).click();
@@ -682,7 +707,7 @@ test("leaving the project without a draft needs no confirmation", async ({ page 
   await page.getByLabel("Project directory").fill(root);
   await page.getByRole("button", { name: "Analyze project" }).click();
   await page.getByRole("button", { name: "Start local preview" }).click();
-  const leave = page.locator(".icon-rail").getByRole("button", { name: "Leave project workspace" });
+  const leave = page.getByRole("button", { name: "Leave project workspace" });
   await leave.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: /Open Existing Project/ })).toBeVisible();
@@ -720,16 +745,16 @@ test("component palette scrolls with the footer open and inspector tabs fit", as
   await page.getByLabel("Project directory").fill(root);
   await page.getByRole("button", { name: "Analyze project" }).click();
   await page.getByRole("button", { name: "Start local preview" }).click();
-  const rail = page.locator(".icon-rail");
-  await expect(rail.getByRole("button", { name: "Assets" })).toHaveCount(0);
-  await rail.getByRole("button", { name: "Components" }).click();
-  const palette = page.locator(".component-palette");
+  await openTab(page, "left", "Add");
+  const palette = page.locator(".ui-panel.left .ui-panel-body");
+  // The basic elements come first and need no scrolling.
+  await expect(palette.getByRole("button", { name: "Text input" })).toBeInViewport({ ratio: 1 });
   const first = palette.getByRole("button", { name: /Item00/ });
   const last = palette.getByRole("button", { name: /Item29/ });
   await expect(first).toBeVisible();
   expect(await first.evaluate((element) => {
     const bounds = element.getBoundingClientRect();
-    const parent = element.closest(".component-palette")!.getBoundingClientRect();
+    const parent = element.closest(".ui-panel-body")!.getBoundingClientRect();
     return bounds.top >= parent.top && bounds.bottom <= parent.bottom;
   })).toBe(true);
   await last.scrollIntoViewIfNeeded();
@@ -737,7 +762,7 @@ test("component palette scrolls with the footer open and inspector tabs fit", as
   const primitive = palette.getByRole("button", { name: "Paragraph" });
   await primitive.scrollIntoViewIfNeeded();
   await expect(primitive).toBeVisible();
-  const tabs = page.locator(".inspector-tabs");
+  const tabs = page.locator(".ui-panel.right .ui-tabs");
   expect(await tabs.evaluate((element) => element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight)).toBe(true);
   await expect(tabs.getByRole("tab", { name: "Source" })).toHaveCount(0);
 });
@@ -753,7 +778,9 @@ test("narrow workspace exposes panels and source tree supports arrow keys", asyn
   await page.getByRole("button", { name: "Analyze project" }).click();
   await expect(page.getByRole("button", { name: "Start local preview" })).toBeVisible();
   await page.getByRole("button", { name: "Start local preview" }).click();
-  await page.getByRole("button", { name: "Pages", exact: true }).click();
+  const right = page.locator(".ui-panel.right");
+  await expect(right).toHaveCount(0);
+  await openTab(page, "left", "Files");
   const tree = page.getByRole("tree", { name: "Project source" });
   const project = tree.getByRole("treeitem").first();
   await project.focus();
@@ -762,11 +789,14 @@ test("narrow workspace exposes panels and source tree supports arrow keys", asyn
   await expect(src).toBeFocused();
   await src.press("ArrowRight");
   await expect(src).toHaveAttribute("aria-expanded", "true");
-  await page.getByRole("button", { name: "Property Inspector", exact: true }).click();
-  await expect(page.locator(".inspector-panel")).toBeVisible();
-  await page.getByRole("button", { name: "Canvas", exact: true }).click();
-  await expect(page.locator(".canvas-panel")).toBeVisible();
-  await expect(page.locator(".left-panel")).toBeHidden();
+  const toggleRight = page.getByRole("button", { name: "Toggle right panel" });
+  await toggleRight.click();
+  await expect(right).toBeVisible();
+  // Only one panel covers the canvas at a time.
+  await expect(page.locator(".ui-panel.left")).toHaveClass(/folded/);
+  await toggleRight.click();
+  await expect(right).toHaveCount(0);
+  await expect(page.locator(".canvas-panel")).toBeInViewport();
 });
 
 test("source explorer is lazy and the user guide is interactive", async ({
@@ -788,7 +818,7 @@ test("source explorer is lazy and the user guide is interactive", async ({
   await guide.getByRole("button", { name: "Next" }).click();
   await expect(
     guide.getByRole("heading", {
-      name: "Use Pages and Components for different jobs",
+      name: "Find your way around the side panels",
     }),
   ).toBeVisible();
   await guide.getByRole("button", { name: /Add a component with drag and drop/ }).click();
@@ -820,9 +850,9 @@ test("source explorer is lazy and the user guide is interactive", async ({
     .click();
 
   await openFixtureProject(page);
-  await expect(page.locator(".left-panel .panel-heading")).toContainText("Pages");
   await expect(page.locator(".project-component-list")).toHaveCount(0);
-  const explorer = page.locator(".source-explorer");
+  const explorer = page.locator(".source-explorer, .layer-tree");
+  await openTab(page, "left", "Files");
   await expect(explorer.getByRole("treeitem", { name: "src" })).toBeVisible();
   expect(await explorer.locator(".explorer-row").count()).toBeLessThan(30);
 
@@ -833,18 +863,16 @@ test("source explorer is lazy and the user guide is interactive", async ({
   const appComponent = explorer.locator(".component-row", { hasText: "App" });
   await expect(appComponent).toBeVisible();
   await appComponent.click();
-  const divRow = explorer
-    .locator(".explorer-name", { hasText: /^div$/ })
-    .first()
-    .locator("..");
-  await expect(divRow).toBeVisible();
-  await divRow.click();
+  await expect(page.getByRole("tree", { name: "Layers" })).toBeVisible();
   const mainRow = explorer
     .locator(".explorer-name", { hasText: /^main$/ })
     .first()
     .locator("..");
   await expect(mainRow).toBeVisible();
-  await mainRow.click();
+  // The arrow opens an element without selecting it.
+  await mainRow.locator(".explorer-chevron").click();
+  await expect(mainRow).toHaveAttribute("aria-expanded", "true");
+  await expect(mainRow).not.toHaveAttribute("aria-selected", "true");
   const sectionRow = explorer
     .locator(".explorer-name", { hasText: /^section$/ })
     .first()
@@ -852,8 +880,7 @@ test("source explorer is lazy and the user guide is interactive", async ({
   await expect(sectionRow).toBeVisible();
   await sectionRow.click();
 
-  await page.locator(".icon-rail").getByRole("button", { name: "Components" }).click();
-  await expect(page.locator(".left-panel .panel-heading")).toContainText("Components");
+  await openTab(page, "left", "Add");
   await expect(page.locator(".source-explorer")).toHaveCount(0);
   const dropTarget = page.locator(".component-drop-target.ready");
   await expect(dropTarget).toContainText("section");
@@ -874,12 +901,9 @@ test("source explorer is lazy and the user guide is interactive", async ({
     '[data-uiux-selection="primary"]',
   );
   await expect(selectionOutline).toBeVisible();
-  await expect(selectionOutline).toHaveCSS("border-top-width", "3px");
-  await expect(selectionOutline).toHaveCSS(
-    "background-color",
-    "rgba(91, 66, 255, 0.1)",
-  );
-  await page.getByRole("tab", { name: "Layout" }).click();
+  await expect(selectionOutline).toHaveCSS("border-top-color", "rgb(11, 98, 196)");
+  await expect(selectionOutline).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(selectionOutline).toHaveText("button");
   await expect(
     page.getByRole("button", { name: /Delete selected object/ }),
   ).toBeVisible();
@@ -892,13 +916,14 @@ test("source explorer is lazy and the user guide is interactive", async ({
     .getByRole("button", { name: "New button" })
     .locator("xpath=ancestor::section[1]")
     .click();
-  await page.getByRole("tab", { name: "Layout" }).click();
-  await page.getByLabel("Initial text").fill("Save draft");
-  await page.getByLabel("Property (optional)").fill("aria-label");
-  await page.getByLabel("Specific value").fill("Save a specific draft");
-  await page.getByLabel("Event (optional)").selectOption("onClick");
-  await page.getByLabel("Existing function").fill("setNotice");
-  await page.getByRole("button", { name: "Add inside" }).click();
+  await openTab(page, "left", "Add");
+  const insert = await openSection(page, "Element with settings");
+  await insert.getByLabel("Initial text").fill("Save draft");
+  await insert.getByLabel("Property (optional)").fill("aria-label");
+  await insert.getByLabel("Specific value").fill("Save a specific draft");
+  await insert.getByLabel("Event (optional)").selectOption("onClick");
+  await insert.getByLabel("Existing function").fill("setNotice");
+  await insert.getByRole("button", { name: "Add inside" }).click();
   await expect(
     frame.getByRole("button", { name: "Save a specific draft" }),
   ).toBeVisible();
@@ -927,7 +952,7 @@ test("fixture project supports direct mapped edit, undo and locked repeated JSX"
   await expect(page.getByText("Live", { exact: true })).toBeVisible();
   await frame.getByRole("button", { name: "Create project" }).click();
   await expect(
-    page.locator(".selected-heading").getByRole("heading", { name: "button" }),
+    page.locator(".ui-object-name").getByText("button", { exact: true }),
   ).toBeVisible();
   await expect(frame.getByRole("button", { name: "Create project" })).toHaveCSS("cursor", "move");
   await expect(page.locator(".source-location")).toContainText("src/App.tsx");
@@ -935,11 +960,7 @@ test("fixture project supports direct mapped edit, undo and locked repeated JSX"
   const textField = page.getByLabel("Text content");
   await expect(textField).toHaveValue("Create project");
   await textField.fill("Create workspace");
-  await page
-    .locator(".inspector-section")
-    .filter({ has: page.getByRole("heading", { name: "Text content" }) })
-    .getByRole("button", { name: "Apply to draft" })
-    .click();
+  await page.getByLabel("Text content").press("Control+Enter");
   await expect(
     frame.getByRole("button", { name: "Create workspace" }),
   ).toBeVisible();
@@ -959,12 +980,9 @@ test("fixture project supports direct mapped edit, undo and locked repeated JSX"
   await frame.getByText("Website redesign").click();
   await expect(page.getByText(/Repeated JSX shares one source/i)).toBeVisible();
   await expect(frame.getByText("Website redesign")).not.toHaveCSS("cursor", "move");
-  await expect(
-    page
-      .locator(".inspector-section")
-      .filter({ has: page.getByRole("heading", { name: "Text content" }) })
-      .getByRole("button", { name: "Apply to draft" }),
-  ).toBeDisabled();
+  await expect(page.getByLabel("Text content")).toHaveCount(0);
+  await expect(page.getByLabel("Font size")).toBeDisabled();
+  await expect(page.getByLabel("Preset")).toBeDisabled();
 });
 
 test("React Design cancels a touch move and stages only a completed gesture", async ({ page }) => {
@@ -1061,21 +1079,21 @@ test("project component drag and duplicate stage drafts that save together", asy
     await page.getByRole("button", { name: "Analyze project" }).click();
     await page.getByRole("button", { name: "Start local preview" }).click();
 
-    const explorer = page.locator(".source-explorer");
+    const explorer = page.locator(".source-explorer, .layer-tree");
+    await openTab(page, "left", "Files");
     await explorer.getByRole("treeitem", { name: "src" }).click();
     await explorer.getByRole("treeitem", { name: /App\.jsx/ }).click();
     await explorer.locator(".component-row", { hasText: "App" }).click();
-    await explorer.locator(".explorer-name", { hasText: /^main$/ }).first().locator("..").click();
-    await explorer.locator(".explorer-name", { hasText: /^section$/ }).first().locator("..").click();
+    await explorer.locator(".explorer-name", { hasText: /^section$/ }).first().locator("..").locator(".explorer-chevron").click();
     await explorer.locator(".explorer-name", { hasText: /^label$/ }).first().locator("..").click();
-    await page.getByRole("tab", { name: "Layout" }).click();
-    await page.getByLabel("New ID / name").fill("customerFieldCopy");
-    await page.getByRole("button", { name: "Duplicate directly" }).click();
+    const structure = await openSection(page, "Structure");
+    await structure.getByLabel("New ID / name").fill("customerFieldCopy");
+    await structure.getByRole("button", { name: "Duplicate", exact: true }).click();
 
     const frame = page.frameLocator('iframe[title="Live preview"]');
     await expect(frame.getByText("Customer")).toHaveCount(2);
     await explorer.locator(".explorer-name", { hasText: /^section$/ }).first().locator("..").click();
-    await page.locator(".icon-rail").getByRole("button", { name: "Components" }).click();
+    await openTab(page, "left", "Add");
     await expect(page.locator(".component-drop-target.ready")).toContainText("section");
     await page.locator(".project-component-list").getByRole("button", { name: /DateField/ }).dragTo(frame.locator("section"));
     await expect(frame.getByLabel("Project date field")).toHaveCount(2);
@@ -1148,7 +1166,8 @@ test("selecting a menu component opens an isolated provider-backed design instea
     await expect(
       frame.getByRole("heading", { name: "Login page" }),
     ).toBeVisible();
-    const explorer = page.locator(".source-explorer");
+    const explorer = page.locator(".source-explorer, .layer-tree");
+    await openTab(page, "left", "Files");
     await explorer.getByRole("treeitem", { name: "src" }).click();
     await explorer.getByRole("treeitem", { name: "views" }).click();
     await explorer.getByRole("treeitem", { name: /MenuView\.jsx/ }).click();
@@ -1164,12 +1183,9 @@ test("selecting a menu component opens an isolated provider-backed design instea
       element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     await expect(
-      page.locator(".selected-heading").getByRole("heading", { name: "Panel" }),
+      page.locator(".ui-object-name").getByText("Panel", { exact: true }),
     ).toBeVisible();
-    await page
-      .locator(".icon-rail")
-      .getByRole("button", { name: "Components" })
-      .click();
+    await openTab(page, "left", "Add");
     const reusableCatalog = page.locator(".project-component-list");
     await expect(
       reusableCatalog.getByRole("button", { name: /Panel/ }),
@@ -1234,18 +1250,27 @@ test("Next.js without installed dependencies offers static inspection", async ({
   }
 });
 
-test("React formatting palette writes a selected text style to source", async ({ page }) => {
+test("text style buttons and advanced CSS write to source", async ({ page }) => {
   await page.goto("/");
   const root = await openFixtureProject(page);
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await frame.getByRole("button", { name: "Create project" }).click();
-  await page.getByRole("tab", { name: "Style" }).click();
-  const palette = page.locator(".inspector-section").filter({ has: page.getByRole("heading", { name: "Formatting palette" }) });
-  await palette.getByLabel("Formatting property").selectOption("textDecorationLine");
-  await palette.getByLabel("CSS value").fill("underline");
-  await palette.getByRole("button", { name: "Apply to draft" }).click();
-  await expect(page.locator('.studio-header:not([data-draft-count="0"])')).toHaveCount(1, { timeout: 30_000 });
+  const underline = page.getByRole("button", { name: "Underline" });
+  await expect(underline).toHaveAttribute("aria-pressed", "false");
+  await underline.click();
+  await expect(underline).toHaveAttribute("aria-pressed", "true");
+  await openTab(page, "right", "Props & events");
+  const advanced = await openSection(page, "Advanced");
+  await advanced.getByLabel("CSS property").fill("textTransform");
+  await advanced.getByLabel("CSS value").fill("uppercase");
+  await expect(advanced.getByRole("button", { name: "Apply to draft" })).toBeDisabled();
+  await expect(advanced.getByRole("status")).toContainText("cannot be written here");
+  await advanced.getByLabel("CSS property").fill("maxWidth");
+  await advanced.getByLabel("CSS value").fill("240px");
+  await advanced.getByRole("button", { name: "Apply to draft" }).click();
+  await expect(page.locator('.studio-header[data-draft-count="2"]')).toHaveCount(1, { timeout: 30_000 });
   await commitDraft(page);
+  expect(await readFile(path.join(root, "src/App.tsx"), "utf8")).toContain('maxWidth: "240px"');
   expect(await readFile(path.join(root, "src/App.tsx"), "utf8")).toContain('textDecorationLine: "underline"');
   await stopPreview(page);
 });
@@ -1258,16 +1283,8 @@ test("style presets go to the draft and reach source on Save", async ({ page }) 
   const original = await source();
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await frame.getByRole("button", { name: "Create project" }).click();
-  await expect(page.locator(".selected-heading")).toBeVisible();
-  await page.getByRole("button", { name: "Components", exact: true }).click();
-  await page.locator(".style-presets > summary").click();
-
-  const heading = page
-    .locator(".style-preset-chips")
-    .getByRole("button", { name: "Heading", exact: true });
-  await expect(heading).toBeEnabled();
-  await expect(heading).toHaveAttribute("title", /to the draft/);
-  await heading.click();
+  await expect(page.locator(".ui-object-name")).toBeVisible();
+  await page.getByLabel("Preset").selectOption("heading");
   await expect(page.locator('.studio-header:not([data-draft-count="0"])')).toHaveCount(1);
   await expect(
     frame.getByRole("button", { name: "Create project" }),
@@ -1338,7 +1355,7 @@ test("a draft survives a page reload and can still be saved", async ({ page }) =
   const root = await openFixtureProject(page);
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await frame.locator("section.welcome-section").click({ position: { x: 5, y: 5 } });
-  await page.locator(".icon-rail").getByRole("button", { name: "Components" }).click();
+  await openTab(page, "left", "Add");
   await page.locator(".primitive-grid").getByRole("button", { name: "Paragraph" }).click();
   await expect(page.locator('.studio-header:not([data-draft-count="0"])')).toHaveCount(1, { timeout: 15_000 });
 
@@ -1371,24 +1388,22 @@ test("edits do not prompt and leaving offers save or discard", async ({ page }) 
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await frame.getByRole("button", { name: "Create project" }).click();
   await page.getByLabel("Text content").fill("Changed without prompt");
-  await page
-    .locator(".inspector-section")
-    .filter({ has: page.getByRole("heading", { name: "Text content" }) })
-    .getByRole("button", { name: "Apply to draft" })
-    .click();
+  await page.getByLabel("Text content").press("Control+Enter");
   await expect(page.locator('.studio-header:not([data-draft-count="0"])')).toHaveCount(1, { timeout: 15_000 });
   expect(dialogs).toBe(0);
+  // The buttons of the dialog are off for a moment while the canvas draws the edit.
+  await expect(frame.getByRole("button", { name: "Changed without prompt" })).toBeVisible();
 
-  await page.locator(".icon-rail").getByRole("button", { name: "Leave project workspace" }).click({ force: true });
+  await page.getByRole("button", { name: "Leave project workspace" }).click({ force: true });
   const dialog = page.getByRole("dialog", { name: "Leave this project workspace?" });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Save & leave" })).toBeVisible();
   await dialog.getByRole("button", { name: "Stay in project" }).click();
-  await page.locator(".studio-header .brand").click();
+  await page.locator(".project-switch").click();
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
-  await page.locator(".icon-rail").getByRole("button", { name: "Leave project workspace" }).click({ force: true });
+  await page.getByRole("button", { name: "Leave project workspace" }).click({ force: true });
   await dialog.getByRole("button", { name: "Discard & leave" }).click();
   await expect(page.getByRole("button", { name: /Open Existing Project/ })).toBeVisible();
   expect(dialogs).toBe(0);
@@ -1409,12 +1424,11 @@ test("one click starts the controlled preview with simplified chrome", async ({ 
   await page.getByRole("button", { name: "Analyze project" }).click();
   await expect(page.getByRole("button", { name: "Inspect only" })).toHaveCount(0);
   await page.getByRole("button", { name: "Start local preview" }).click();
-  await expect(page.locator(".icon-rail")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".studio-header")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("dialog", { name: "Approve local preview" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Design" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Code" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Interact" })).toHaveCount(0);
-  await expect(page.locator(".icon-rail").getByRole("button", { name: "Boards" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Help" })).toHaveCount(1);
   expect(dialogs).toBe(0);
   await stopPreview(page);
@@ -1456,13 +1470,9 @@ test("clicking a compound form control selects its logical Form.Field owner", as
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await expect(frame.getByLabel("Branch code")).toBeVisible({ timeout: 30_000 });
   await frame.getByLabel("Branch code").click();
-  await expect(page.locator(".selected-heading")).toContainText("Form.Field");
+  await expect(page.locator(".ui-object-name")).toContainText("Form.Field");
   await expect(frame.locator('[data-uiux-selection="primary"]')).toBeVisible();
-  await expect(frame.getByText("SELECTED")).toBeVisible();
-  await page.locator(".studio-header").getByLabel("Language").selectOption("id");
-  await expect(page.frameLocator("iframe").getByText("✓ DIPILIH")).toBeVisible();
-  await page.locator(".studio-header").getByLabel("Bahasa").selectOption("en");
-  await expect(frame.getByText("✓ SELECTED")).toBeVisible();
+  await expect(frame.locator('[data-uiux-selection="primary"]')).toHaveText("Form.Field");
   await expect(page.getByText(/exact component instance could not be determined/i)).toHaveCount(0);
   await expect(page.locator(".source-location")).toContainText("App.jsx");
   await stopPreview(page);
@@ -1499,7 +1509,7 @@ test("platform modifier adds a second logical form group to selection", async ({
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await expect(frame.getByLabel("Branch code")).toBeVisible({ timeout: 30_000 });
   await frame.getByLabel("Branch code").click();
-  await expect(page.locator(".selected-heading")).toContainText("Form.Field");
+  await expect(page.locator(".ui-object-name")).toContainText("Form.Field");
   const modifier = process.platform === "darwin" ? "Meta" : "Control";
   await frame.getByLabel("Period date").click({ modifiers: [modifier] });
   await expect(page.getByText(/2 objects selected/)).toBeVisible();
@@ -1631,18 +1641,20 @@ test("Code mode reveals the selected object source and console keeps errors", as
     .toHaveAttribute("href", /^vscode:\/\/file\/.*\/src\/App\.tsx:\d+:1$/);
   await page.getByRole("tab", { name: "Design" }).click();
   await page.getByLabel("Text content").fill("Conflict text");
-  await page
-    .locator(".inspector-section")
-    .filter({ has: page.getByRole("heading", { name: "Text content" }) })
-    .getByRole("button", { name: "Apply to draft" })
-    .click();
+  await page.getByLabel("Text content").press("Control+Enter");
   await expect(page.locator('.studio-header:not([data-draft-count="0"])')).toHaveCount(1);
   const sourcePath = path.join(root, "src/App.tsx");
   await writeFile(sourcePath, (await readFile(sourcePath, "utf8")).replace(">Create project</button>", ">External text</button>"));
   await page.locator(".canvas-actions").first().getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText(/Source conflict/i).first()).toBeVisible({ timeout: 10_000 });
   await page.locator(".bottom-toolbar").getByRole("tab", { name: /Console/ }).click();
-  await expect(page.locator(".console-output")).toContainText("[error]");
+  const output = page.locator(".console-output");
+  await expect(output).toContainText("[error]");
+  // The error stays after the server's own messages have been read again.
+  for (let poll = 0; poll < 2; poll += 1) await page.waitForResponse((response) => response.url().endsWith("/api/status"));
+  await expect(output).toContainText("Started approved instrumented Vite preview");
+  await expect(output).toContainText("[error]");
+  expect((await output.innerText()).match(/Started approved instrumented Vite preview/g)).toHaveLength(1);
 });
 
 test("component tabs synchronize preview and retain both files when a draft tab closes", async ({ page }) => {
@@ -1664,29 +1676,32 @@ test("component tabs synchronize preview and retain both files when a draft tab 
   const tabs = page.locator(".page-tabs");
   const view = (name: string) => frame.getByRole("heading", { name: `Fixture ${name}` });
   await expect(view("Home")).toBeVisible();
-  const tree = page.locator(".source-explorer");
+  const tree = page.locator(".source-explorer, .layer-tree");
+  await openTab(page, "left", "Files");
   await tree.locator('[data-tree-key="dir:src"]').click();
   await tree.locator('[data-tree-key="dir:src/views"]').click();
   for (const name of ["Alpha", "Beta"]) {
+    await openTab(page, "left", "Files");
     await tree.locator(`[data-tree-key="file:src/views/${name}.jsx"]`).click();
     await tree.locator(".component-row", { hasText: name }).click();
     await expect(view(name)).toBeVisible();
     // The preview can reload after a draft, which drops a click that lands on the old document.
     await expect(async () => {
       await view(name).click();
-      await expect(page.locator(".selected-heading")).toContainText("h1", { timeout: 2_000 });
+      await expect(page.locator(".ui-object-name")).toContainText("h1", { timeout: 2_000 });
     }).toPass({ timeout: 15_000 });
+    await openTab(page, "right", "Props & events");
     const field = page.getByLabel("Property name", { exact: true });
     await field.fill("title");
     await page.getByLabel("Literal value").fill(`Draft ${name}`);
-    await page.locator(".inspector-section").filter({ has: field }).getByRole("button", { name: "Apply to draft" }).click();
+    await (await openSection(page, "Props")).getByRole("button", { name: "Apply to draft" }).click();
     await expect(tabs.getByRole("tab", { name: new RegExp(name) }).locator(".tab-dirty")).toBeVisible();
   }
   await tabs.getByRole("tab", { name: "Home" }).click();
   await expect(view("Home")).toBeVisible();
   await tabs.getByRole("tab", { name: /Alpha/ }).click();
   await expect(view("Alpha")).toBeVisible();
-  await expect(page.locator(".selected-heading")).toContainText("h1");
+  await expect(page.locator(".ui-object-name")).toContainText("h1");
   let release = () => {};
   const held = new Promise<void>(resolve => { release = resolve; });
   let requestStarted = () => {};
@@ -1749,8 +1764,8 @@ test("a date-range component selects as one logical unit", async ({ page }) => {
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await expect(frame.getByLabel("Start date")).toBeVisible({ timeout: 30_000 });
   await frame.getByLabel("Start date").click();
-  await expect(page.locator(".selected-heading")).toContainText("DateRange");
+  await expect(page.locator(".ui-object-name")).toContainText("DateRange");
   await frame.getByLabel("Open calendar").click();
-  await expect(page.locator(".selected-heading")).toContainText("DateRange");
+  await expect(page.locator(".ui-object-name")).toContainText("DateRange");
   await stopPreview(page);
 });

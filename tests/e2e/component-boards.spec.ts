@@ -1,4 +1,5 @@
 import { test, expect } from "./studio-fixture.js";
+import { openTab } from "./panels.js";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -19,7 +20,8 @@ test("editing an isolated component preserves mounted React state through draft 
     await page.getByLabel("Project directory").fill(root);
     await page.getByRole("button", { name: "Analyze project" }).click();
     await page.getByRole("button", { name: "Start local preview" }).click();
-    const tree = page.locator(".source-explorer");
+    const tree = page.locator(".source-explorer, .layer-tree");
+    await openTab(page, "left", "Files");
     await tree.locator('[data-tree-key="dir:src"]').click();
     await tree.locator('[data-tree-key="file:src/StatefulCard.jsx"]').click();
     await tree.locator(".component-row", { hasText: "StatefulCard" }).click();
@@ -34,8 +36,7 @@ test("editing an isolated component preserves mounted React state through draft 
     await edited.fill("Updated heading");
     const refreshed = page.waitForResponse(response => response.url().endsWith("/api/draft/preview"));
     const before = await heading.evaluate(() => performance.timeOrigin);
-    await page.locator(".inspector-section").filter({ has: page.getByRole("heading", { name: "Text content" }) })
-      .getByRole("button", { name: "Apply to draft" }).click();
+    await page.getByLabel("Text content").press("Control+Enter");
     const scroll = await note.evaluate(element => {
       element.focus({ preventScroll: true });
       window.scrollTo(0, 65);
@@ -83,7 +84,8 @@ test("component boards use literal Storybook args and update the preview without
     await page.getByLabel("Project directory").fill(root);
     await page.getByRole("button", { name: "Analyze project" }).click();
     await page.getByRole("button", { name: "Start local preview" }).click();
-    const tree = page.locator(".source-explorer");
+    const tree = page.locator(".source-explorer, .layer-tree");
+    await openTab(page, "left", "Files");
     await tree.locator('[data-tree-key="dir:src"]').click();
     await tree.locator('[data-tree-key="file:src/Widget.tsx"]').click();
     await tree.locator(".component-row", { hasText: "Widget" }).click();
@@ -124,7 +126,7 @@ test("component boards use literal Storybook args and update the preview without
     await expect(preset.getByRole("option", { name: "Local board" })).toHaveCount(1);
     await page.getByRole("button", { name: "Apply props" }).click();
     await expect(heading).toHaveText("Custom widget");
-    await expect(frame.locator('[data-uiux-selection="primary"]')).toContainText("✓ SELECTED");
+    await expect(frame.locator('[data-uiux-selection="primary"]')).toHaveText(/^[A-Za-z]/);
     const boardsFile = page.locator('.component-boards input[type="file"]');
     const upload = {
       name: "component-boards.json", mimeType: "application/json",

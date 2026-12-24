@@ -458,7 +458,7 @@ test("blocks map/conditional/spread, expression and event editing", async () => 
   );
   try {
     const r = await analyzeProject(f.root);
-    for (const el of r.elements.filter((e) => e.dynamic))
+    for (const el of r.elements.filter((e) => e.dynamic && !e.conditional))
       await assert.rejects(
         createPatch(f.root, req(el, "prop", "bad", "title")),
         /expression|Repeated|Conditional|Spread/i,
@@ -481,6 +481,42 @@ test("blocks map/conditional/spread, expression and event editing", async () => 
       }),
       /Unknown/,
     );
+  } finally {
+    await f.cleanup();
+  }
+});
+test("conditional JSX: literal text and props are editable, everything else stays in code", async () => {
+  const source = `const Tag=({label,tone}:{label:string;tone?:"a"|"b"})=><b className={tone}>{label}</b>;
+export default function App(){const node = busy ? <i title="wait">Wait</i> : null;return <main>
+{open && <p title="t1" className={cls} style={{color:"red"}}>Open</p>}
+{tab === 1 ? <h2>One</h2> : (<><h3>Two</h3><Tag label="Three" tone="a" /></>)}
+{open && <p>Total {count}</p>}
+{open && <input value="x" {...rest} />}
+{open && rows.map(row => <em title="row">Row</em>)}
+{rows.map(row => row.on && <u title="on">On</u>)}
+{open && render(() => <s title="cb">Callback</s>)}
+{open && [<q title="list">List</q>]}
+<Card icon={open && <small title="slot">Slot</small>} /></main>}`;
+  const f = await fixture(source);
+  try {
+    const r = await analyzeProject(f.root);
+    const at = (tag: string, text?: string) => r.elements.find((e) => e.tag === tag && (text === undefined || e.text === text))!;
+    for (const [el, from, to] of [[at("p", "Open"), ">Open<", ">New<"], [at("h2"), ">One<", ">New<"], [at("h3"), ">Two<", ">New<"], [at("i"), ">Wait<", ">New<"]] as const) {
+      assert.equal(el.editability, "EDITABLE", el.tag);
+      assert.equal((await createPatch(f.root, req(el, "text", "New"))).after, source.replace(from, to));
+    }
+    assert.equal((await createPatch(f.root, req(at("p", "Open"), "prop", "t2", "title"))).after, source.replace('"t1"', '"t2"'));
+    const usage = r.elements.find((e) => e.tag === "Tag")!;
+    assert.equal((await createPatch(f.root, req(usage, "prop", "b", "tone"))).after, source.replace('tone="a"', 'tone="b"'));
+    await assert.rejects(createPatch(f.root, req(at("p", "Open"), "prop", "x", "className")), /Expression/);
+    for (const operation of ["remove", "duplicate", "move", "insert", "style", "event"] as const)
+      await assert.rejects(createPatch(f.root, { ...req(at("p", "Open"), operation, "blue", "color"), direction: "up" }), /condition in code|structurally/, operation);
+    // Text next to an expression, spreads, rows, callbacks, lists and slots stay read-only.
+    for (const el of [r.elements.find((e) => e.tag === "p" && e.text === null)!, at("input"), at("em"), at("u"), at("s"), at("q"), at("small")]) {
+      assert.equal(el.editability, "READ_ONLY", el.tag);
+      await assert.rejects(createPatch(f.root, req(el, "prop", "x", "title")), el.tag);
+      await assert.rejects(createPatch(f.root, req(el, "text", "x")), el.tag);
+    }
   } finally {
     await f.cleanup();
   }
@@ -1344,4 +1380,28 @@ test("compound member assignments resolve Form.Field as a component contract", a
   } finally {
     await f.cleanup();
   }
+});
+test("several objects are removed in one draft step and one undo restores them", async () => {
+  const source = 'export default function App(){return <main><p>One</p><section><p>Inner</p></section><p>Two</p><p>{Date.now()}</p></main>}';
+  const f = await fixture(source);
+  try {
+    const report = await analyzeProject(f.root);
+    const item = (element: (typeof report.elements)[number]) => ({
+      file: element.source.file, elementId: element.id, expectedHash: element.hash, scope: "instance" as const,
+    });
+    const one = report.elements.find((element) => element.text === "One")!;
+    const inner = report.elements.find((element) => element.text === "Inner")!;
+    const section = report.elements.find((element) => element.tag === "section")!;
+    const draft = new SourceDraft(f.root);
+    // The nested paragraph goes with its section instead of being removed twice.
+    const result = await draft.removeGroup([item(one), item(section), item(inner)]);
+    assert.equal(result.patch.after, source.replace("<p>One</p>", "").replace("<section><p>Inner</p></section>", ""));
+    assert.equal(draft.count, 1);
+    await draft.undo();
+    assert.equal(draft.sources.size, 0);
+    await assert.rejects(draft.removeGroup([{ ...item(one), expectedHash: "stale" }, item(section)]), /changed externally/);
+    const root = report.elements.find((element) => element.tag === "main")!;
+    await assert.rejects(draft.removeGroup([item(one), item(root)]), /cannot be removed/);
+    assert.equal(draft.count, 0);
+  } finally { await f.cleanup(); }
 });

@@ -5,6 +5,57 @@ authoritative history; entries describe user-visible behavior.
 
 ## Unreleased
 
+- Use the same side panels for React, native reports and `.yrf`. The left one has Layers, Add and
+  Files, plus Data for native reports. The right one keeps its sections in one order, and each
+  section folds and stays folded. Press Tab on the canvas to hide or show both panels.
+- Show the current position, size, font, colours and spacing of a React object in fields that
+  can be edited. Enter or leaving a field applies it, Escape restores it, and the arrow keys step
+  a number by 1, or by 10 with Shift. One field changes every selected object; **Mixed** marks
+  values that differ.
+- Keep every edit made quickly after another, and the object selected meanwhile. Save includes a
+  value that is still being typed.
+- Mark the selection with a thin blue outline and the object's name instead of a coloured fill,
+  so the object's own colours stay visible.
+- Replace the separate Pages and Components views, the icon rail, the Formatting palette and the
+  Style, Layout, Events, Data and A11y tabs with these panels. The Advanced section lists the CSS
+  properties it can write.
+- Use larger text and click targets, neutral colours and one accent colour in both editors.
+- Create a native report from the New report dialog, also while another report is open. The zoom
+  of each report file is remembered.
+- Use the arrow and Tab keys right after pressing a `.yrf` object. A property that is still being
+  typed is applied to its own object before another one is selected.
+- Return to the top of the canvas in Design after scrolling in Code.
+- Draw an edit that is made while the canvas is still loading, and keep an object selected when it
+  is clicked just as the previous edit finishes. Interact takes clicks right after an edit.
+- Keep error messages in the Console instead of dropping them a few seconds later.
+
+- Keep several selected report objects together. Dragging no longer stops halfway, spacing
+  stays the same at the page edge, and objects stay inside the printable width. Dropping on
+  another section moves them there, or returns them with a reason when they do not fit.
+- Duplicate every selected report object. Copies of grouped objects form their own group.
+  Undo inside a text field no longer changes the canvas.
+- Add a React palette item to the container under the pointer instead of the selected one.
+  A selection box starts on empty page areas and picks only the objects it encloses.
+- Delete several React objects in one step. Objects controlled by code refuse a drag at once
+  and no longer hold back the rest of the selection.
+- Move `.yrf` objects with the arrow keys. Open native reports at the zoom that fits their
+  width, and leave them with one **Back** button.
+- List the keyboard shortcuts for React, native reports and `.yrf` in both user guides and
+  in the application's guides.
+- Open screens in Design with the context providers that they and their components need, also
+  when the context and its provider are in different files. These screens stopped with an error.
+- Show a popup that opens through a property such as `open` or `isOpen`. A component that shows
+  nothing with its current props says so instead of stopping with an error.
+- Edit text and simple literal properties of content that appears under a condition in code, such as
+  `open && …` or a tab panel. The condition, position and structure stay in code.
+- Switch tabs and open menus in Design with **Interact** above the canvas, then edit what is shown.
+  The open tab stays open after an edit.
+- Select a component from its disabled button when its text is unique on the screen.
+- Preview a new Tailwind project before its dependencies are installed.
+- Select the object that was clicked while an edit is still being applied; that click was lost.
+  Redo also works while the canvas has the focus.
+- Analyze large projects about twice as fast, and apply edits to them about three times as fast.
+
 - Show on the React canvas what Save writes. Drag, arrow keys and alignment measure the
   real result in the page and save those margins. Up to 100 objects move together, a
   nested child moves once, and a component that ignores its position returns with a warning.

@@ -42,7 +42,7 @@ flowchart LR
   Folder --> New[Pick a template]
   Open --> Design[Design: select, drag and resize]
   New --> Design
-  Design --> Palette[Palette + alignment/layers/properties]
+  Design --> Palette[Add objects, then change them on the right]
   Palette --> Save[Single Save in place]
   Save --> Check[Preview and check output]
 ```
@@ -51,10 +51,10 @@ flowchart LR
 
 ```text
 ┌─────────────────┬──────────────────────────┬────────────────────┐
-│ Reports/Palette │ Design · Code · Preview  │ Properties         │
-│ Choose report   │                          │ Text, size, color  │
-│ Text / Field    │     Report page          │ Data binding       │
-│ Box / Line      │     select and drag      │ Save / Remove      │
+│ Layers · Add    │ Design · Code · Preview  │ Selected object    │
+│ Files · Data    │                          │ Transform, content │
+│ Text / Field    │     Report page          │ Text, appearance   │
+│ Box / Line      │     select and drag      │ Layout, advanced   │
 └─────────────────┴──────────────────────────┴────────────────────┘
 ```
 
@@ -65,8 +65,8 @@ flowchart LR
    pick a report from the list. For **Create new report**, use **Choose report folder**
    in the sidebar to change the destination, then choose a template. The initial
    location is the last folder you chose or `Documents/React UIUX Reports`.
-3. In **Design**, select an object. Use the left palette to add objects by click or
-   drag-and-drop, and the right inspector to change supported values and dimensions.
+3. In **Design**, select an object. Use **Add** on the left to add objects by click or
+   drag-and-drop, and the panel on the right to change supported values and dimensions.
 4. Use **Code** to inspect or edit supported source, and **Preview** to check native
    output with sample data. Save your changes before leaving.
 5. For native reports, choose **Save** and optionally export PDF, HTML, CSV, XLSX,
@@ -106,11 +106,11 @@ that ignores its position returns to its place with a warning.
   Shift+click or a marquee selects several objects, and up to 100 move in one step.
 - Adds, copies, moves, aligns, edits, and deletes supported visual objects.
 - Applies ready-made styles (Heading, Body text, Muted, Accent, Card, Danger) from
-  **Components → Styles** to the selected objects. They go to the draft like other edits.
+  **Preset** in the right panel to the selected objects. They go to the draft like other edits.
 - Collects changes in a draft with Undo/Redo and crash recovery, then saves them to
   normal JSX/TSX. Edits made elsewhere on separate lines are kept; overlaps show a conflict.
 - Tries component states with Boards: literal props, Storybook args and local providers.
-- Keeps business screens in Pages and shows only reusable visual items in Components.
+- Keeps business screens in **Files** and offers only reusable visual items in **Add**.
 - Works locally with no cloud sign-in or automatic Git push.
 
 ```mermaid
@@ -162,10 +162,10 @@ node dist/cli.js --help
 
 1. Choose English or Bahasa Indonesia, then open a trusted existing React project.
 2. Review the project report and explicitly start the local preview.
-3. Select a fixed element in Design mode. In Props, change a supported value and
-   choose **Apply to draft**. The source file is unchanged until you choose **Save**.
-4. Select a container in Pages, then add a reusable component or basic visual element
-   from Components. You can also drag it directly onto the picture.
+3. Select a fixed element in Design mode. Change its text, size or colour on the right and
+   press Enter. The change is a draft; the source file is unchanged until you choose **Save**.
+4. Select a container on the canvas or in **Layers**, then add a reusable component or basic
+   visual element from **Add**. You can also drag it directly onto the picture.
 5. Drag selected objects, use the alignment icons, or press an arrow key for 1 px
    (Command/Ctrl+Arrow for 8 px). Delete/Backspace removes an object.
    Command/Ctrl+Z undoes a draft change; add Shift, or press Command/Ctrl+Y, to redo.
@@ -208,13 +208,13 @@ Visual source selection and draft overlays use the Vite adapter. See the
   existing in-scope event function; it never invents handler business logic. Hooks
   and unrelated comments/imports stay source-owned.
 - Supported fixed structures allow insertion, movement, alignment, and removal, with
-  keyboard alternatives. Dynamic, conditional, repeated, or unclear objects are
-  locked rather than rewritten speculatively.
-- Only reusable visual project components appear in Components; business views,
-  pages, screens, and routes remain in Pages. Dragging a reusable component into a
+  keyboard alternatives. Dynamic, repeated, or unclear objects are
+  locked rather than rewritten speculatively. Conditional objects accept text and simple property changes.
+- Only reusable visual project components appear in **Add**; business views,
+  pages, screens, and routes remain in **Files**. Dragging a reusable component into a
   supported container adds its JSX and import. A selected JSX section can be copied while
   changing a literal `id`, `name`, `fromName`, `toName`, or `*Id` value.
-- The inspector derives safe component contracts from TypeScript props and JavaScript
+- The right panel derives safe component contracts from TypeScript props and JavaScript
   destructuring defaults. It can add literal string/number/boolean props, constrain
   union values, and bind declared callback events to existing in-scope functions.
   React methods and new handler logic remain source-owned.
@@ -224,10 +224,10 @@ Visual source selection and draft overlays use the Vite adapter. See the
   the project build. Review the resulting files with Git before pushing; no commit or
   push is automatic.
 - A CSS custom property declared once in a top-level `:root` can be changed under
-  **Style → Global design token**. This is the exception to the draft: it is written
+  **Info → Global design token**. This is the exception to the draft: it is written
   when you apply the reviewed diff.
-- Menus and tabs inside your application cannot be operated in Design. Open the screen
-  from the Pages tree instead.
+- Turn on **Interact** above the canvas to open a menu or switch a tab of your application,
+  then edit what it shows. A screen can also be opened from **Files**.
 
 ![Reusable project components and friendly visual elements](docs/screenshots/component-palette.png)
 
@@ -284,7 +284,7 @@ earlier milestones.
 Planned work, not shipped claims:
 
 - One layout engine for report Design, HTML and PDF, with rows that grow and embedded fonts.
-- Text editing on the canvas, a visual style inspector, and Command/Ctrl+S in the React editor.
+- Text editing on the canvas and Command/Ctrl+S in the React editor.
 - Preview through the project's own dev server, including Tailwind, with separate approval.
 - Tailwind class editing, broader component-library schemas, and visual regression.
 - Report rendering from the command line.

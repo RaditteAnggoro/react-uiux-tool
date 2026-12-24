@@ -1,4 +1,5 @@
 import { test, expect } from "./studio-fixture.js";
+import { openTab } from "./panels.js";
 import { copyFile, mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -136,6 +137,7 @@ test("changing report folder keeps the draft and saves only to the original path
     await page.locator(".rs-files button").filter({ hasText: name }).click();
     const title = page.getByRole("textbox", { name: "Report title" });
     await title.fill("Original report updated");
+    await openTab(page, "left", "Files");
     await folder.fill(other);
     await use.click();
     await expect(use).toBeDisabled();
@@ -170,6 +172,7 @@ test("sample data is restored per report and malformed imports preserve it", asy
     const first = page.locator(".rs-files button").filter({ hasText: "first.report.json" });
     const second = page.locator(".rs-files button").filter({ hasText: "second.report.json" });
     await first.click();
+    await openTab(page, "left", "Data");
     const sample = page.getByRole("textbox", { name: "Sample data" });
     const dataset = page.getByRole("combobox", { name: "Import dataset" });
     await dataset.selectOption("lines");
@@ -180,14 +183,19 @@ test("sample data is restored per report and malformed imports preserve it", asy
     await input.setInputFiles({ name: "bad.csv", mimeType: "text/csv", buffer: Buffer.from("description,description\nA,B") });
     await expect(page.getByText("CSV contains duplicate header names")).toBeVisible();
     await expect(sample).toHaveValue(original);
+    await openTab(page, "left", "Files");
     await second.click();
+    await openTab(page, "left", "Data");
     await expect(sample).toHaveValue("");
+    await openTab(page, "left", "Files");
     await first.click();
+    await openTab(page, "left", "Data");
     await expect(sample).toHaveValue(original);
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "Report Studio" }).click();
     await page.getByRole("button", { name: "Open existing report" }).click();
     await first.click();
+    await openTab(page, "left", "Data");
     await expect(sample).toHaveValue(original);
   } finally {
     await rm(folder, { recursive: true, force: true });
@@ -206,6 +214,7 @@ test("native and YRF dialogs retain keyboard focus and guard draft navigation", 
     await page.locator(".rs-files button").filter({ hasText: "invoice.report.json" }).click();
     const title = page.getByRole("textbox", { name: "Report title" });
     await title.fill("Draft title");
+    await openTab(page, "left", "Files");
     const yrf = page.locator(".rs-files button").filter({ hasText: "sample.yrf" });
     await yrf.click();
     const nativeDialog = page.getByRole("dialog", { name: "Unsaved changes" });
@@ -222,10 +231,16 @@ test("native and YRF dialogs retain keyboard focus and guard draft navigation", 
 
     await page.getByLabel("Caption").fill("YRF draft title");
     await page.setViewportSize({ width: 360, height: 900 });
-    const panels = page.getByRole("navigation", { name: "Editor panels" });
-    await panels.getByRole("button", { name: "Properties" }).click();
+    const properties = page.locator(".yrf-right");
+    await expect(properties).toBeHidden();
+    await page.getByRole("button", { name: "Toggle right panel" }).click();
     await expect(page.getByLabel("Caption")).toHaveValue("YRF draft title");
-    await expect(page.locator(".yrf-canvas-wrap")).toBeHidden();
+    // The panel covers the page it belongs to.
+    expect(await properties.evaluate(panel => {
+      const box = panel.getBoundingClientRect(), canvas = document.querySelector(".yrf-canvas-wrap")!.getBoundingClientRect();
+      const top = document.elementFromPoint(canvas.left + canvas.width / 2, canvas.top + canvas.height / 2);
+      return { covers: panel.contains(top), inside: box.left >= 0 && box.right <= innerWidth };
+    })).toEqual({ covers: true, inside: true });
     const exit = page.getByRole("button", { name: "Exit", exact: true });
     await exit.click();
     const yrfDialog = page.getByRole("dialog", { name: "Unsaved YRF changes" });
@@ -253,6 +268,7 @@ test("Report Studio create flow writes a native report to the default folder", a
   await expect(page.getByRole("button", { name: "Choose report folder" })).toBeFocused();
   await page.getByRole("button", { name: "Create report", exact: true }).click();
   await expect(page.locator(".rs-page")).toBeVisible({ timeout: 20_000 });
+  await openTab(page, "left", "Files");
   const files = await readdir(await folder.inputValue());
   expect(files.some((name) => name.endsWith(".report.json"))).toBe(true);
   expect(pickerCalls).toBe(0);
@@ -274,7 +290,7 @@ test("YRF one Save updates the opened original without a backup", async ({ page 
     await page.getByRole("dialog").getByRole("button", { name: "Open existing report" }).click();
     await page.locator(".rs-files button").filter({ hasText: "sample.yrf" }).click();
     await expect(page.locator(".yrf")).toBeVisible({ timeout: 20_000 });
-    await page.locator(".yrf-tree button").filter({ hasText: "label · ph" }).click();
+    await page.locator('.yrf-left [title="label · ph"]').click();
     await page.getByLabel("Caption").fill("Smoke caption");
     await page.getByRole("button", { name: "Save", exact: true }).last().click();
     await expect(page.getByText(/Original updated/)).toBeVisible();
@@ -342,6 +358,7 @@ test("PDF export asks before downloading changes to content and invalid data sta
     await page.getByPlaceholder("/path/to/reports").fill(folder);
     await page.getByRole("button", { name: "Use folder" }).click();
     await page.locator(".rs-files button").filter({ hasText: "invoice.report.json" }).click();
+    await openTab(page, "left", "Data");
     const data = page.locator(".rs-data");
     const exporter = page.getByRole("button", { name: "Export", exact: true });
     await data.fill("{ incomplete");

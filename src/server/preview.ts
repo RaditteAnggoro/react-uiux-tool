@@ -21,7 +21,12 @@ type DesignTarget = {
   componentName: string;
   defaultExported: boolean;
   providerIds?: readonly string[];
+  /** Boolean props that open a popup. Without them its design would be an empty page. */
+  openProps?: string[];
 };
+const TAILWIND_IMPORT = /@import\s+(?:url\(\s*)?(["'])tailwindcss(?:\/[^"']*)?\1[^;]*;/g;
+/** Names dialogs, drawers and menus commonly use for "is it open?". */
+const OPEN_PROP = /^(?:(?:is)?(?:open|opened|visible|shown)|show)$/i;
 
 /** Vite uses forward-slash module IDs on every platform. */
 export function designModulePath(root: string): string {
@@ -75,14 +80,13 @@ export function bridgeSource(parentOrigin: string): string {
     const outline = document.createElement('div');
     outline.setAttribute('aria-hidden', 'true');
     outline.dataset.uiuxSelection='primary';
-    Object.assign(outline.style, {position:'fixed',pointerEvents:'none',zIndex:'2147483647',border:'3px solid #5B42FF',borderRadius:'4px',background:'rgba(91,66,255,.10)',boxShadow:'0 0 0 3px rgba(91,66,255,.22),0 3px 12px rgba(38,24,110,.22)',display:'none',boxSizing:'border-box'});
+    Object.assign(outline.style, {position:'fixed',pointerEvents:'none',zIndex:'2147483647',border:'1px solid #0b62c4',boxShadow:'0 0 0 1px #fff',display:'none',boxSizing:'border-box'});
     const selectionLabel=document.createElement('span');
-    selectionLabel.textContent='✓ SELECTED';
-    Object.assign(selectionLabel.style,{position:'absolute',left:'-3px',top:'-24px',padding:'3px 7px',borderRadius:'4px 4px 0 0',background:'#5B42FF',color:'#fff',font:'600 10px/15px system-ui,sans-serif',letterSpacing:'.04em',whiteSpace:'nowrap'});
+    Object.assign(selectionLabel.style,{position:'absolute',left:'-1px',top:'-20px',padding:'1px 5px',background:'#0b62c4',color:'#fff',font:'12px/16px system-ui,sans-serif',whiteSpace:'nowrap'});
     outline.append(selectionLabel);
     const hoverOutline=document.createElement('div');
     hoverOutline.setAttribute('aria-hidden','true');hoverOutline.dataset.uiuxSelection='hover';
-    Object.assign(hoverOutline.style,{position:'fixed',pointerEvents:'none',zIndex:'2147483645',border:'2px dotted #8B7CFF',borderRadius:'3px',display:'none',boxSizing:'border-box'});
+    Object.assign(hoverOutline.style,{position:'fixed',pointerEvents:'none',zIndex:'2147483645',border:'1px solid #0b62c4',boxShadow:'0 0 0 1px rgba(255,255,255,.6)',display:'none',boxSizing:'border-box'});
     let hovered=null;
     const visualGroup = el => {
       let node = el;
@@ -98,7 +102,9 @@ export function bridgeSource(parentOrigin: string): string {
       return best;
     };
     // A host element is edited as itself. A component usage is edited through the element it renders.
-    let hosts=new Map(), canvasScale=1;
+    let hosts=new Map(), names=new Map(), canvasScale=1;
+    // Lines keep their thickness on screen when the canvas is zoomed out.
+    const lineWidth=()=>Math.max(1,1/canvasScale)+'px';
     const hostOf=el=>hosts.get(el)||el;
     const resolveHost=(item,el=findPosition(item))=>{
       if(!el||!item.component)return el;
@@ -111,14 +117,15 @@ export function bridgeSource(parentOrigin: string): string {
       attach();
       if (!el || mode !== 'design') { outline.style.display='none'; return; }
       const r=hostOf(el).getBoundingClientRect();
-      const labelRoom=26/canvasScale,roomAbove=r.top>=labelRoom;
+      const labelRoom=20/canvasScale,roomAbove=r.top>=labelRoom;
+      selectionLabel.textContent=names.get(el)||el.tagName.toLowerCase();
       selectionLabel.style.transform=canvasScale<1?'scale('+1/canvasScale+')':'';
       selectionLabel.style.transformOrigin=roomAbove?'left bottom':'left top';
-      selectionLabel.style.top=roomAbove?'-24px':'calc(100% + 3px)';
+      selectionLabel.style.top=roomAbove?'-20px':'calc(100% + 2px)';
       selectionLabel.style.visibility=roomAbove||r.bottom+labelRoom<=innerHeight?'visible':'hidden';
-      Object.assign(outline.style,{display:'block',left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'});
+      Object.assign(outline.style,{display:'block',borderWidth:lineWidth(),left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'});
     };
-    const showHover = el => {attach();hovered=el;if(!el||el===selected||mode!=='design'){hoverOutline.style.display='none';return;}const r=hostOf(el).getBoundingClientRect();Object.assign(hoverOutline.style,{display:'block',left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'});};
+    const showHover = el => {attach();hovered=el;if(!el||el===selected||mode!=='design'){hoverOutline.style.display='none';return;}const r=hostOf(el).getBoundingClientRect();Object.assign(hoverOutline.style,{display:'block',borderWidth:lineWidth(),left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'});};
     let multiOutlines=[];
     const showMany = () => {
       multiOutlines.forEach(item=>item.remove());multiOutlines=[];
@@ -128,7 +135,7 @@ export function bridgeSource(parentOrigin: string): string {
         marker.setAttribute('aria-hidden','true');
         const r=hostOf(el).getBoundingClientRect();
         marker.dataset.uiuxSelection='additional';
-        Object.assign(marker.style,{position:'fixed',pointerEvents:'none',zIndex:'2147483646',border:'2px dashed #8B5CF6',borderRadius:'3px',background:'rgba(139,92,246,.06)',boxSizing:'border-box',left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'});
+        Object.assign(marker.style,{position:'fixed',pointerEvents:'none',zIndex:'2147483646',border:lineWidth()+' solid #0b62c4',boxShadow:'0 0 0 1px #fff',boxSizing:'border-box',left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'});
         document.documentElement.append(marker);multiOutlines.push(marker);
       });
     };
@@ -156,12 +163,22 @@ export function bridgeSource(parentOrigin: string): string {
       show(selected);showMany();
       parent.postMessage({type:'uiux:select',...sourcePosition(el),additive,selected:isSelected},parentOrigin);
     };
+    const containerTags=new Set(['DIV','SECTION','ARTICLE','ASIDE','HEADER','FOOTER','MAIN','NAV','FORM','FIELDSET','LI','TD']);
+    // Dropping on a heading or button adds next to it, inside the container that holds it.
+    const dropContainer = node => {
+      const first=node.closest?.('[data-uiux-id]')||null;
+      for(let el=first;el;el=el.parentElement?.closest('[data-uiux-id]'))if(containerTags.has(el.tagName))return el;
+      return first;
+    };
+    // The empty part of a wrapper counts as page background until that wrapper is selected.
+    const isBackground = (el,event) => event.target===el&&event.pointerType!=='touch'&&!selectedMany.includes(el)&&containerTags.has(el.tagName)&&
+      el.childElementCount>0&&!Array.from(el.childNodes).some(node=>node.nodeType===3&&node.data.trim());
     let marquee = null;
-    const startMarquee = event => {
+    const startMarquee = (event,target) => {
       const box = document.createElement('div');
-      box.style.cssText = 'position:fixed;border:1px dashed #635bff;background:rgba(99,91,255,.12);pointer-events:none;z-index:2147483646;left:0;top:0;width:0;height:0';
+      box.style.cssText = 'position:fixed;border:1px solid #0b62c4;background:rgba(11,98,196,.12);pointer-events:none;z-index:2147483646;left:0;top:0;width:0;height:0';
       document.body.appendChild(box);
-      marquee = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, box, additive: event.ctrlKey || event.metaKey || event.shiftKey };
+      marquee = { pointerId: event.pointerId, target, x: event.clientX, y: event.clientY, box, additive: event.ctrlKey || event.metaKey || event.shiftKey };
       event.preventDefault();
     };
     const updateMarquee = event => {
@@ -176,11 +193,13 @@ export function bridgeSource(parentOrigin: string): string {
       const state = marquee; marquee = null; state.box.remove();
       const left = Math.min(state.x, event.clientX), top = Math.min(state.y, event.clientY);
       const right = Math.max(state.x, event.clientX), bottom = Math.max(state.y, event.clientY);
-      if (right - left < 4 || bottom - top < 4) return;
-      const items = Array.from(document.querySelectorAll('[data-uiux-id]')).filter(el => {
+      if (right - left < 4 && bottom - top < 4) { choose(state.target, state.additive); return; }
+      const enclosed = Array.from(document.querySelectorAll('[data-uiux-id]')).filter(el => {
         const rect = el.getBoundingClientRect();
-        return rect.left < right && rect.right > left && rect.top < bottom && rect.bottom > top;
-      }).map(el => ({ ...sourcePosition(el), additive: state.additive, selected: true }));
+        return rect.width > 0 && rect.height > 0 && rect.left >= left && rect.right <= right && rect.top >= top && rect.bottom <= bottom;
+      });
+      // Elements are nested, so an enclosed object already stands for everything inside it.
+      const items = enclosed.filter(el => !enclosed.some(other => other !== el && other.contains(el))).map(el => ({ ...sourcePosition(el), additive: state.additive, selected: true }));
       if (items.length) parent.postMessage({ type: 'uiux:marquee', items, additive: state.additive }, parentOrigin);
     };
     const beginDrag = (event,el) => {
@@ -193,9 +212,13 @@ export function bridgeSource(parentOrigin: string): string {
       if(pendingMove)return;
       dragState={pointerId:event.pointerId,x:event.clientX,y:event.clientY,items:[],moved:false,keepGroup,target:el};
     };
+    // Studio reports which selected objects can move. Unknown ones are checked when the drop is saved.
+    let movability=new Map();
+    const blockedStyle=document.createElement('style');
+    blockedStyle.textContent='*{cursor:not-allowed!important}';
     // Resolved at the first movement, when Studio has confirmed which objects the selection edits.
     const dragItems = target => {
-      const elements=[...new Set((selectedMany.includes(target)?selectedMany:[target]).filter(Boolean).map(hostOf))];
+      const elements=[...new Set((selectedMany.includes(target)?selectedMany:[target]).filter(el=>el&&movability.get(el)!==false).map(hostOf))];
       return elements.filter(el=>!elements.some(other=>other!==el&&other.contains(el)))
         .map(el=>({el,transform:el.style.transform,transition:el.style.transition}));
     };
@@ -314,6 +337,7 @@ export function bridgeSource(parentOrigin: string): string {
       step();
     };
     const cancelGesture = pointerId => {
+      blockedStyle.remove();
       if(marquee && (pointerId===undefined || marquee.pointerId===pointerId)){
         marquee.box.remove();marquee=null;
       }
@@ -331,7 +355,7 @@ export function bridgeSource(parentOrigin: string): string {
         const target=event.target.closest?.('[data-uiux-id]');
         if(!target&&event.pointerType==='touch')return;
         try {event.target.setPointerCapture?.(event.pointerId);} catch {}
-        if(target) beginDrag(event,target); else startMarquee(event);
+        if(target&&!isBackground(target,event)) beginDrag(event,target); else startMarquee(event,target);
       }
       if(event.type==='keydown'&&event.key==='Escape'){
         if(dragState||marquee)cancelGesture();
@@ -339,6 +363,10 @@ export function bridgeSource(parentOrigin: string): string {
       }
     };
     ['click','dblclick','pointerdown','mousedown','mouseup','touchstart','submit','beforeinput','change','keydown'].forEach(type=>window.addEventListener(type,block,true));
+    // While a component is being operated, a link or form must not replace the page being designed.
+    ['click','submit'].forEach(type=>window.addEventListener(type,event=>{
+      if(mode==='interact'&&!event.defaultPrevented&&(type==='submit'||event.target.closest?.('a[href]')))event.preventDefault();
+    }));
     window.addEventListener('pointermove',event=>{
       if(mode!=='design')return;
       if(marquee&&marquee.pointerId===event.pointerId){ updateMarquee(event); return; }
@@ -346,11 +374,17 @@ export function bridgeSource(parentOrigin: string): string {
       const dx=Math.round(event.clientX-dragState.x),dy=Math.round(event.clientY-dragState.y);
       if(!dragState.moved&&Math.abs(dx)+Math.abs(dy)<4)return;
       event.preventDefault();event.stopImmediatePropagation();
+      if(!dragState.moved&&movability.get(dragState.target)===false){
+        parent.postMessage({type:'uiux:move-blocked'},parentOrigin);
+        dragState=null;document.head.append(blockedStyle);
+        return;
+      }
       if(!dragState.moved){dragState.items=dragItems(dragState.target);dragState.moved=true;}
       dragState.items.forEach(item=>{item.el.style.transition='none';item.el.style.transform=(item.transform?item.transform+' ':'')+'translate('+dx+'px,'+dy+'px)';});
       show(selected);showMany();
     },true);
     window.addEventListener('pointerup',event=>{
+      blockedStyle.remove();
       if(marquee&&marquee.pointerId===event.pointerId){ finishMarquee(event); return; }
       if(!dragState||dragState.pointerId!==event.pointerId)return;
       const state=dragState;dragState=null;
@@ -372,6 +406,10 @@ export function bridgeSource(parentOrigin: string): string {
         event.preventDefault();event.stopImmediatePropagation();
         parent.postMessage({type:'uiux:undo'},parentOrigin);return;
       }
+      if((event.ctrlKey||event.metaKey)&&(event.key.toLowerCase()==='y'&&!event.shiftKey||event.key.toLowerCase()==='z'&&event.shiftKey)){
+        event.preventDefault();event.stopImmediatePropagation();
+        parent.postMessage({type:'uiux:redo'},parentOrigin);return;
+      }
       if(selected&&!event.repeat&&['Delete','Backspace'].includes(event.key)){
         event.preventDefault();event.stopImmediatePropagation();
         parent.postMessage({type:'uiux:delete',...sourcePosition(selected)},parentOrigin);return;
@@ -385,9 +423,16 @@ export function bridgeSource(parentOrigin: string): string {
     window.addEventListener('mouseout',()=>showHover(null),true);
     window.addEventListener('scroll',()=>{show(selected);showMany();showHover(hovered);},true);
     window.addEventListener('resize',()=>{show(selected);showMany();showHover(hovered);});
+    const dropInto=(target,tag,componentId)=>{
+      showHover(null);
+      selected=target;
+      selectedMany=[target];
+      show(selected);showMany();
+      parent.postMessage({type:'uiux:drop',elementId:target.getAttribute('data-uiux-id'),tag,componentId},parentOrigin);
+    };
     window.addEventListener('dragover',event=>{
       if(mode!=='design')return;
-      const target=event.target.closest?.('[data-uiux-id]');
+      const target=dropContainer(event.target);
       if(!target)return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -396,7 +441,7 @@ export function bridgeSource(parentOrigin: string): string {
     },true);
     window.addEventListener('drop',event=>{
       if(mode!=='design')return;
-      const target=event.target.closest?.('[data-uiux-id]');
+      const target=dropContainer(event.target);
       if(!target)return;
       const transfer=event.dataTransfer;
       let tag=transfer?.getData('uiux/tag')||'';
@@ -411,14 +456,23 @@ export function bridgeSource(parentOrigin: string): string {
       if(!tag&&!componentId)return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      selected=target;
-      selectedMany=[target];
-      show(selected);showMany();
-      parent.postMessage({type:'uiux:drop',elementId:target.getAttribute('data-uiux-id'),tag,componentId},parentOrigin);
+      dropInto(target,tag,componentId);
     },true);
     window.addEventListener('message',event=>{
       if(event.origin!==parentOrigin||event.source!==parent)return;
       if(event.data?.type==='uiux:mode'){const next=event.data.mode==='interact'?'interact':'design';if(next!==mode)cancelGesture();mode=next;show(selected);showMany();showHover(null);updateCursors();}
+      // Browsers keep a drag out of an isolated frame, so Studio reports where the pointer is.
+      if(mode==='design'&&event.data?.type==='uiux:pick-at'){
+        const el=document.elementFromPoint(Number(event.data.x),Number(event.data.y))?.closest('[data-uiux-id]');
+        if(el)choose(el,event.data.additive===true);
+      }
+      if(mode==='design'&&(event.data?.type==='uiux:drag-over'||event.data?.type==='uiux:drop-at')){
+        const under=Number.isFinite(event.data.x)&&Number.isFinite(event.data.y)?document.elementFromPoint(event.data.x,event.data.y):null;
+        const target=under&&dropContainer(under);
+        if(event.data.type==='uiux:drag-over')showHover(target);
+        else if(target)dropInto(target,String(event.data.tag||''),String(event.data.componentId||''));
+        else {showHover(null);parent.postMessage({type:'uiux:drop-missed'},parentOrigin);}
+      }
       if(event.data?.type==='uiux:place')placeObjects(event.data);
       if(event.data?.type==='uiux:place-cancel'){settleMove();undoPlacement(event.data.token);show(selected);showMany();}
       if(event.data?.type==='uiux:verify')requestAnimationFrame(()=>requestAnimationFrame(()=>{
@@ -430,10 +484,11 @@ export function bridgeSource(parentOrigin: string): string {
       }));
       if(event.data?.type==='uiux:select'){selected=findPosition(event.data);selectedMany=selected?[selected]:[];show(selected);showMany();}
       if(event.data?.type==='uiux:select-many'){
-        selectionLabel.textContent=event.data.language==='id'?'✓ DIPILIH':'✓ SELECTED';
         selectedMany=(Array.isArray(event.data.selections)?event.data.selections:[]).map(findPosition).filter(Boolean);
         selected=findPosition(event.data.primary)||selectedMany.at(-1)||null;
         hosts=new Map((Array.isArray(event.data.selections)?event.data.selections:[]).flatMap(item=>{const el=findPosition(item);return el?[[el,resolveHost(item,el)]]:[];}));
+        names=new Map((Array.isArray(event.data.selections)?event.data.selections:[]).flatMap(item=>{const el=findPosition(item);return el&&typeof item.name==='string'?[[el,item.name.slice(0,80)]]:[];}));
+        movability=new Map((Array.isArray(event.data.selections)?event.data.selections:[]).flatMap(item=>{const el=findPosition(item);return el?[[el,item.movable===true]]:[];}));
         const scale=Number(event.data.scale);canvasScale=scale>0?scale:1;
         show(selected);showMany();
         movablePositions=(Array.isArray(event.data.selections)?event.data.selections:[]).filter(value=>value?.movable===true);updateCursors();
@@ -446,11 +501,17 @@ export function bridgeSource(parentOrigin: string): string {
     window.addEventListener('error',event=>{if(event.error||event.message)reportError(event.error||event.message);});
     window.addEventListener('unhandledrejection',event=>reportError(event.reason));
     const started = performance.now();
+    let emptySince;
     const verifyRender = () => {
       if(failed)return;
       const rendered = document.querySelector('[data-uiux-id]');
       const overlay = document.querySelector('vite-error-overlay');
       if(rendered&&!overlay){parent.postMessage({type:'uiux:ready'},parentOrigin);return;}
+      // A component may show nothing until its props change. That is a state to design from, not a failure.
+      if(!overlay&&document.documentElement.dataset.uiuxDesign==='mounted'&&!document.getElementById('root')?.childElementCount){
+        emptySince??=performance.now();
+        if(performance.now()-emptySince>1500){parent.postMessage({type:'uiux:ready',empty:true},parentOrigin);return;}
+      }
       if(overlay||performance.now()-started>8000){reportError(overlay?.shadowRoot?.textContent||'No instrumented React elements rendered. Inspect the preview and project entry point.');return;}
       requestAnimationFrame(verifyRender);
     };
@@ -530,18 +591,65 @@ export class ProjectPreview {
         return { file: provider.source.file, name: provider.name, defaultExported: !!provider.defaultExported };
       });
     }
-    const providers: { file: string; name: string; defaultExported: boolean }[] = [];
-    const visited = new Set<string>();
-    const added = new Set<string>();
-    const inspect = async (file: string): Promise<void> => {
-      if (visited.has(file)) return;
-      visited.add(file);
-      const analyzed = this.report!.files.find((item) => item.file === file);
-      if (!analyzed) return;
-      for (const imported of analyzed.imports) {
-        if (/^use[A-Z]/.test(imported.name) && imported.resolved) await inspect(imported.resolved);
-      }
-      const source = parseSource(file, await readProjectFile(this.root, file));
+    const files = new Map(this.report.files.map((item) => [item.file, item]));
+    type Provider = AnalysisReport["components"][number];
+    /** Local files reached from here: every import, or only the hooks a component calls itself. */
+    const reach = (start: string, hooksOnly: boolean) => {
+      const seen = new Set([start]);
+      for (const file of seen)
+        for (const imported of files.get(file)?.imports ?? [])
+          if (imported.resolved && files.has(imported.resolved) && (!hooksOnly || /^use[A-Z]/.test(imported.name))) seen.add(imported.resolved);
+      return [...seen];
+    };
+    const needs = async (start: string, hooksOnly: boolean) => {
+      const found = new Set<Provider>();
+      for (const file of reach(start, hooksOnly))
+        for (const context of await this.contextsUsed(file)) {
+          // The context may be created in this file, or in one that only holds the context value.
+          const contextFile = files.get(file)!.imports.find((item) => item.name === context && item.resolved)?.resolved ?? file;
+          const candidates = this.report!.components.filter((component) =>
+            isBoardProvider(component, `${target.file}#${target.componentName}`) && (component.source.file === contextFile ||
+              files.get(component.source.file)?.imports.some((item) => item.name === context && item.resolved === contextFile)));
+          const provider = candidates.find((component) => component.name === context.replace(/Context$/, "Provider")) ??
+            (candidates.length === 1 ? candidates[0] : undefined);
+          if (provider) found.add(provider);
+        }
+      return found;
+    };
+    // What a provider calls itself must be mounted around it; what its children use only should be, when possible.
+    const own = new Map<Provider, Set<Provider>>();
+    const inner = new Map<Provider, Set<Provider>>();
+    const all = await needs(target.file, false);
+    for (const provider of all) {
+      own.set(provider, await needs(provider.source.file, true));
+      inner.set(provider, await needs(provider.source.file, false));
+      for (const next of [...own.get(provider)!, ...inner.get(provider)!]) all.add(next);
+    }
+    const requires = (from: Provider, to: Provider, seen = new Set<Provider>()): boolean =>
+      [...(own.get(from) ?? [])].some((next) => next !== from && (next === to || (!seen.has(next) && requires(next, to, seen.add(next)))));
+    const ordered = new Set<Provider>();
+    const open = new Set<Provider>();
+    const add = (provider: Provider) => {
+      if (ordered.has(provider) || open.has(provider)) return;
+      open.add(provider);
+      own.get(provider)!.forEach(add);
+      for (const next of inner.get(provider)!) if (!requires(next, provider)) add(next);
+      ordered.add(provider);
+    };
+    all.forEach(add);
+    return [...ordered].map((provider) => ({ file: provider.source.file, name: provider.name, defaultExported: !!provider.defaultExported }));
+  }
+  private contexts = new Map<string, string[]>();
+  /** Names of the contexts a file reads with useContext or use. */
+  private async contextsUsed(file: string): Promise<string[]> {
+    const key = `${file}:${this.report?.files.find((item) => item.file === file)?.hash}`;
+    const known = this.contexts.get(key);
+    if (known) return known;
+    const contexts = new Set<string>();
+    // A file the tool cannot read safely (for example one that is not UTF-8) simply adds no provider.
+    const text = await readProjectFile(this.root, file).catch(() => "");
+    if (/\buse(?:Context)?\s*\(/.test(text)) {
+      const source = parseSource(file, text);
       const reactNames = new Set<string>();
       const hooks = new Set<string>();
       for (const statement of source.statements) {
@@ -551,15 +659,14 @@ export class ProjectPreview {
         const bindings = clause?.namedBindings;
         if (bindings && ts.isNamespaceImport(bindings)) reactNames.add(bindings.name.text);
         if (bindings && ts.isNamedImports(bindings)) for (const binding of bindings.elements) {
-          if ((binding.propertyName ?? binding.name).text === "useContext") hooks.add(binding.name.text);
+          if (["useContext", "use"].includes((binding.propertyName ?? binding.name).text)) hooks.add(binding.name.text);
         }
       }
-      const contexts = new Set<string>();
       const findContexts = (node: ts.Node) => {
         if (ts.isCallExpression(node) && node.arguments[0] && ts.isIdentifier(node.arguments[0])) {
           const callee = node.expression;
           if ((ts.isIdentifier(callee) && hooks.has(callee.text)) ||
-              (ts.isPropertyAccessExpression(callee) && callee.name.text === "useContext" &&
+              (ts.isPropertyAccessExpression(callee) && ["useContext", "use"].includes(callee.name.text) &&
                 ts.isIdentifier(callee.expression) && reactNames.has(callee.expression.text))) {
             contexts.add(node.arguments[0].text);
           }
@@ -567,24 +674,9 @@ export class ProjectPreview {
         ts.forEachChild(node, findContexts);
       };
       findContexts(source);
-      for (const contextName of contexts) {
-        const contextFile = analyzed.imports.find(item => item.name === contextName && item.resolved)?.resolved;
-        if (!contextFile) continue;
-        const expected = contextName.replace(/Context$/, "Provider");
-        const candidates = this.report!.components.filter(component =>
-          component.source.file === contextFile && component.exported && component.name.endsWith("Provider"),
-        );
-        const provider = candidates.find(component => component.name === expected) ??
-          (candidates.length === 1 ? candidates[0] : undefined);
-        if (!provider || added.has(provider.id)) continue;
-        await inspect(provider.source.file);
-        if (added.has(provider.id)) continue;
-        added.add(provider.id);
-        providers.push({ file: provider.source.file, name: provider.name, defaultExported: !!provider.defaultExported });
-      }
-    };
-    await inspect(target.file);
-    return providers;
+    }
+    this.contexts.set(key, [...contexts]);
+    return [...contexts];
   }
   private async designSideEffects() {
     if (!this.report) return [];
@@ -644,8 +736,13 @@ class DesignBoundary extends React.Component {
   render(){return this.state.error ? <pre style={{padding:24,color:"#b42318",whiteSpace:"pre-wrap"}}>{String(this.state.error?.stack||this.state.error)}</pre> : this.props.children;}
 }
 const root = createRoot(document.getElementById("root"));
+const opened = ${JSON.stringify(Object.fromEntries((target.openProps ?? []).map((name) => [name, true])))};
+function Mounted() {
+  React.useEffect(() => { document.documentElement.dataset.uiuxDesign = "mounted"; }, []);
+  return null;
+}
 function render(props = {}) {
-  root.render(<DesignBoundary>${open}<Target viewCd=${JSON.stringify(target.componentName)} {...props} />${close}</DesignBoundary>);
+  root.render(<DesignBoundary><Mounted />${open}<Target viewCd=${JSON.stringify(target.componentName)} {...opened} {...props} />${close}</DesignBoundary>);
 }
 window.addEventListener("message", event => {
   if (event.source !== window.parent || event.origin !== ${JSON.stringify(studioOrigin)} ||
@@ -740,6 +837,8 @@ render();`;
     this.cacheDirectory = await fs.mkdtemp(
       path.join(os.tmpdir(), "react-uiux-preview-"),
     );
+    let tailwindInstalled = true;
+    try { projectRequire.resolve("tailwindcss/package.json"); } catch { tailwindInstalled = false; }
     const plugin: Plugin = {
       name: "react-uiux-dev-source-map",
       enforce: "pre",
@@ -806,6 +905,9 @@ render();`;
       },
       async transform(code, id) {
         const absolute = id.split("?")[0];
+        // Tailwind is not compiled here. Importing it from a project that is not installed yet would stop the page.
+        if (/\.(?:css|pcss|postcss)$/.test(absolute) && !tailwindInstalled)
+          return { code: code.replace(TAILWIND_IMPORT, (rule) => `/*${rule.replace(/\*\//g, "")}*/`), map: null };
         if (!/\.[jt]sx$/.test(absolute) || absolute.includes("/node_modules/"))
           return null;
         const file = path
@@ -827,6 +929,8 @@ render();`;
         plugins: [plugin, react({ exclude: [/[/\\]node_modules[/\\]/, /[/\\]__uiux_design\.jsx$/] })],
         resolve: { alias: aliases },
         css: { postcss: { plugins: [] } },
+        // The app has one entry; other HTML files in public/ are not part of it.
+        optimizeDeps: { entries: ["index.html"] },
         server: {
           host: "127.0.0.1",
           port: 0,
@@ -950,6 +1054,9 @@ render();`;
         componentName: component.name,
         defaultExported: !!component.defaultExported,
         providerIds,
+        openProps: component.props
+          .filter((prop) => OPEN_PROP.test(prop.name) && !prop.options && !["string", "number"].includes(prop.type.trim()))
+          .map((prop) => prop.name),
       };
       const providers = await this.designProviders(nextTarget);
       this.designTarget = nextTarget;

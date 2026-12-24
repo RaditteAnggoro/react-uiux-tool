@@ -1,12 +1,20 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { inspectYrf, yrfPageLayout, yrfPageSize, type YrfInspection, type YrfObjectRef } from "../../../../src/reports/formats/yrf/inspect";
 import { appendYrfObject, applyYrfChanges, moveYrfObject, parseYrfPath, removeYrfObject, setYrfObjectScalar, valueAtPath, type YrfChange } from "../../../../src/reports/formats/yrf/patch";
-import { hasYrfScriptField, isYrfLocalField } from "../../../../src/reports/formats/yrf/capabilities";
+import { hasYrfScriptField } from "../../../../src/reports/formats/yrf/capabilities";
 import "./yrf-inspector.css";
 import ReportHelp from "./ReportHelp";
 import CanvasRulers from "./CanvasRulers";
+import { clampOffset, groupOffsetRange } from "../../canvas/geometry";
 import ReportDialog from "./ReportDialog";
 import { revealJsonObject } from "./code-location";
+import YrfProperties, { yrfCaption, yrfIcon } from "./YrfProperties";
+import type { AlignMode } from "./ReportProperties";
+import LayerTree from "../../ui/layer-tree";
+import { Icon } from "../../ui/icons";
+import { rememberedZoom, rememberZoom, useCanvasTab } from "../../ui/canvas";
+import { IconButton, PanelResizer, PanelTabs, PropertyRow, Section, usePanels, usePanelWidth, useStoredChoice } from "../../ui/panel";
 
 const BarcodePreview = lazy(() => import("./BarcodePreview"));
 
@@ -37,12 +45,6 @@ interface OpenResult {
   hash: string;
   inspection: YrfInspection;
   source?: string;
-}
-
-interface ChangeView {
-  path: string;
-  before: string | number;
-  after: string | number;
 }
 
 function dedupeChanges<T extends { objectPath: string; field: string }>(list: T[]): T[] {
@@ -142,6 +144,8 @@ function findObject(inspection: YrfInspection, path: string): YrfObjectRef | nul
   return null;
 }
 
+type ScalarEdit = [path: string, field: string, value: string | number | boolean];
+
 const dict = {
   en: {
     title: "WaiReport (.yrf)",
@@ -159,7 +163,7 @@ const dict = {
     warnings: "Warnings",
     structure: "Structure",
     noObjects: "No objects",
-    geometry: "Geometry (raw units, unverified)",
+    geometry: "Raw .yrf units, unverified",
     caption: "Caption",
     dataField: "Data field",
     selectHint: "Click an object on the page or in Structure to edit it. Drag to move; use the handles to resize.",
@@ -232,7 +236,6 @@ const dict = {
     saveToOriginal: "Save original",
     resizeLeftPanel: "Resize .yrf structure panel",
     resizeRightPanel: "Resize .yrf properties panel",
-    overwriteConfirm: "Overwrite the original .yrf file? A timestamped .bak file is written beside it.",
     updatedOriginal: "Original updated",
     savedOriginal: "Saved original",
     saveOriginalLimited: "This save path supports scalar edits only.",
@@ -266,6 +269,37 @@ const dict = {
     barcodeValueMissing: "Barcode value unavailable in Design",
     pageOverflow: "Sections exceed the paper height in this preview.",
     noChanges: "No changes to save",
+    mixed: "Mixed",
+    notSet: "Not set",
+    toolsPanel: "Report panel",
+    tabLayers: "Layers",
+    tabAdd: "Add",
+    tabFiles: "Files",
+    searchLayers: "Search layers",
+    showObjects: "Show objects in",
+    objectOrder: "Object order",
+    transform: "Transform",
+    contentAndData: "Content and data",
+    textSection: "Text",
+    appearance: "Appearance",
+    advanced: "Advanced",
+    page: "Page",
+    stylePreset: "Style",
+    chooseStyle: "Apply a style…",
+    textLeft: "Left",
+    textCenter: "Center",
+    textRight: "Right",
+    positionX: "Distance from the left",
+    positionY: "Distance from the top of the band",
+    width: "Width",
+    height: "Height",
+    widthShort: "W",
+    heightShort: "H",
+    files: "Files",
+    unsaved: "Unsaved changes",
+    toggleLeftPanel: "Toggle left panel",
+    toggleRightPanel: "Toggle right panel",
+    properties: "Properties",
   },
   id: {
     title: "WaiReport (.yrf)",
@@ -283,7 +317,7 @@ const dict = {
     warnings: "Peringatan",
     structure: "Struktur",
     noObjects: "Tidak ada objek",
-    geometry: "Geometri (unit mentah, belum terverifikasi)",
+    geometry: "Satuan mentah .yrf, belum terverifikasi",
     caption: "Teks",
     dataField: "Field data",
     selectHint: "Klik objek pada halaman atau Struktur untuk mengedit. Tarik untuk memindahkan; tarik handle untuk mengubah ukuran.",
@@ -356,7 +390,6 @@ const dict = {
     saveToOriginal: "Simpan ke asli",
     resizeLeftPanel: "Ubah lebar panel struktur .yrf",
     resizeRightPanel: "Ubah lebar panel properti .yrf",
-    overwriteConfirm: "Timpa file .yrf asli? File .bak bertanda waktu akan ditulis di sampingnya.",
     updatedOriginal: "File asli diperbarui",
     savedOriginal: "File asli tersimpan",
     saveOriginalLimited: "Jalur simpan ini hanya mendukung edit nilai skalar.",
@@ -390,8 +423,41 @@ const dict = {
     barcodeValueMissing: "Nilai barcode belum tersedia di Desain",
     pageOverflow: "Bagian laporan melebihi tinggi kertas pada pratinjau ini.",
     noChanges: "Tidak ada perubahan untuk disimpan",
+    mixed: "Campuran",
+    notSet: "Belum diatur",
+    toolsPanel: "Panel laporan",
+    tabLayers: "Layer",
+    tabAdd: "Tambah",
+    tabFiles: "File",
+    searchLayers: "Cari layer",
+    showObjects: "Tampilkan objek di",
+    objectOrder: "Urutan objek",
+    transform: "Transform",
+    contentAndData: "Isi dan data",
+    textSection: "Teks",
+    appearance: "Tampilan",
+    advanced: "Lanjutan",
+    page: "Halaman",
+    stylePreset: "Gaya",
+    chooseStyle: "Terapkan gaya…",
+    textLeft: "Kiri",
+    textCenter: "Tengah",
+    textRight: "Kanan",
+    positionX: "Jarak dari kiri",
+    positionY: "Jarak dari atas band",
+    width: "Lebar",
+    height: "Tinggi",
+    widthShort: "L",
+    heightShort: "T",
+    files: "File",
+    unsaved: "Perubahan belum disimpan",
+    toggleLeftPanel: "Buka/tutup panel kiri",
+    toggleRightPanel: "Buka/tutup panel kanan",
+    properties: "Properti",
   },
 } as const;
+export type YrfText = Record<keyof (typeof dict)["en"], string>;
+
 
 async function post<T>(token: string, path: string, body: unknown): Promise<T> {
   const response = await fetch(`/api/${path}`, {
@@ -412,7 +478,7 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
   const tr = dict[language];
   const [filePath, setFilePath] = useState("");
   const [report, setReport] = useState<OpenResult | null>(null);
-  const [zoomMode, setZoomMode] = useState<number | "page" | "width">("page");
+  const [zoomMode, setZoomMode] = useState<number | "page" | "width">("width");
   const [canvasElement, setCanvasElement] = useState<HTMLDivElement | null>(null);
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
@@ -428,44 +494,15 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     return () => observer.disconnect();
   }, [canvasElement]);
   const [showHidden, setShowHidden] = useState(false);
-  const [narrowPanel, setNarrowPanel] = useState<"canvas" | "palette" | "properties">("canvas");
   const [showGrid, setShowGrid] = useState(false);
   const [showRuler, setShowRuler] = useState(false);
   const [selected, setSelected] = useState<YrfObjectRef | null>(null);
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
-  const [leftWidth, setLeftWidth] = useState(() => {
-    const saved = Number(localStorage.getItem("uiux-yrf-left-width"));
-    return saved >= 230 && saved <= 520 ? saved : 290;
-  });
-  const [rightWidth, setRightWidth] = useState(() => {
-    const saved = Number(localStorage.getItem("uiux-yrf-right-width"));
-    return saved >= 230 && saved <= 520 ? saved : 280;
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem("uiux-yrf-left-width", String(leftWidth));
-      localStorage.setItem("uiux-yrf-right-width", String(rightWidth));
-    } catch {
-      // Width preferences are best-effort.
-    }
-  }, [leftWidth, rightWidth]);
-  const startPanelResize = (side: "left" | "right", event: React.PointerEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = side === "left" ? leftWidth : rightWidth;
-    const move = (moveEvent: PointerEvent) => {
-      const delta = side === "left" ? moveEvent.clientX - startX : startX - moveEvent.clientX;
-      const next = Math.max(230, Math.min(520, startWidth + delta));
-      if (side === "left") setLeftWidth(next);
-      else setRightWidth(next);
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
+  const panels = usePanels();
+  const [leftWidth, setLeftWidth] = usePanelWidth("left", 280);
+  const [rightWidth, setRightWidth] = usePanelWidth("right", 290);
+  const [leftTab, setLeftTab] = useStoredChoice("uiux-tab-yrf", ["layers", "add", "files"], "layers");
+  const canvasTab = useCanvasTab(panels.toggleAll);
   const [pageIndex, setPageIndex] = useState(0);
   const [expandedBands, setExpandedBands] = useState<Set<string>>(new Set());
 
@@ -480,7 +517,6 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
   const [dataField, setDataField] = useState("");
   const captionRef = useRef<HTMLTextAreaElement>(null);
   const [geometry, setGeometry] = useState({ left: 0, top: 0, width: 0, height: 0 });
-  const [pending, setPending] = useState<ChangeView[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -543,7 +579,6 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     setDraftChanges(state.draftChanges);
     setGeometryChanges(state.geometryChanges);
     setStructuralDraft(state.structuralDraft);
-    setPending([]);
     setError("");
     setMessage("");
   };
@@ -630,6 +665,9 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
       resetHistory();
       setReport(result);
       setFilePath(result.file);
+      setZoomMode(rememberedZoom(result.file) ?? "width");
+      setLeftTab((current) => current === "files" ? "layers" : current);
+      panels.revealCanvas();
       const firstPage = result.inspection.pages[0]?.bands ?? [];
       const printed = yrfPageLayout(result.inspection, 0).placements.filter(({ hidden }) => !hidden).map(({ band }) => band);
       const onPage = (object: YrfObjectRef) => object.editableCaption && object.visible;
@@ -642,7 +680,6 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
       setCaption(first?.caption ?? "");
       setDataField(first?.dataField ?? "");
       setGeometry({ left: first?.box.x ?? 0, top: first?.box.y ?? 0, width: first?.box.width ?? 0, height: first?.box.height ?? 0 });
-      setPending([]);
       setCreating(false);
       setCodeDraft(null);
       setCodeEditing(false);
@@ -681,7 +718,6 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     setCaption(String(value(target.textField ?? "caption", target.caption ?? "")));
     setDataField(String(value("dataField", target.dataField ?? "")));
     setGeometry({ left: Number(value("left", box.x)), top: Number(value("top", box.y)), width: Number(value("width", box.width)), height: Number(value("height", box.height)) });
-    setPending([]);
     setMessage("");
   };
 
@@ -707,7 +743,6 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     // Choosing a hidden object in Structure or Layers has to make it visible on the page.
     if (selectedIsHidden) setShowHidden(true);
   }, [selectedIsHidden, selected?.path]);
-  const layerGroups = bands.filter(band => band.objects.length > 0);
   useEffect(() => { setPageIndex(0); }, [report?.file]);
 
   const changes = useMemo(() => {
@@ -728,47 +763,6 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     }
     return list;
   }, [caption, dataField, geometry, selected, draftChanges, geometryChanges]);
-
-  const preview = async () => {
-    if (!report || !selected) return;
-    if (pendingAll.length === 0 && !structuralDraft) {
-      setError(tr.noChanges);
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      if (structuralDraft) {
-        const result = pendingAll.length ? applyYrfChanges(structuralDraft, pendingAll as YrfChange[]) : null;
-        if (result && !result.ok) throw new Error(result.error);
-        const before = inspectYrf(report.source ?? "").inspection;
-        const after = inspectYrf(result?.ok ? result.text : structuralDraft).inspection;
-        if (!before || !after) throw new Error("Unable to compare report structure");
-        const bands = (inspection: YrfInspection) => [...inspection.pages.flatMap((page) => page.bands), ...inspection.sideBands];
-        const describe = (object: YrfObjectRef) => `${object.kind} · ${object.name}${object.caption !== null ? ` · ${object.caption.slice(0, 256)}` : ""}${object.dataField ? ` · ${object.dataField.slice(0, 256)}` : ""} · (${object.box.x}, ${object.box.y}, ${object.box.width}, ${object.box.height})${object.style ? ` · ${object.style.slice(0, 256)}` : ""}${Object.entries(object.localFields).map(([key, value]) => ` · ${key}=${value.slice(0, 256)}`).join("")}`;
-        const previous = new Map(bands(before).map((band) => [band.path, band.objects.map(describe).join("\n")]));
-        const current = new Map(bands(after).map((band) => [band.path, band.objects.map(describe).join("\n")]));
-        const structureChanges = [...new Set([...previous.keys(), ...current.keys()])].flatMap((path) => {
-          const oldList = previous.get(path) ?? "";
-          const newList = current.get(path) ?? "";
-          return oldList === newList ? [] : [{ path: `${path}.objects`, before: oldList || "—", after: newList || "—" }];
-        });
-        setPending([...structureChanges, ...(result?.ok ? result.changes : [])]);
-        setMessage("");
-        return;
-      }
-      const result = await post<{ changes: ChangeView[] }>(token, "reports/yrf/patch", {
-        path: report.file,
-        expectedHash: report.hash,
-        changes: pendingAll,
-      });
-      setPending(result.changes);
-    } catch (caught) {
-      setError((caught as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const geometryPatchChanges = useMemo(() => {
     if (!report) return [];
@@ -802,7 +796,7 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     [report, selectedPaths],
   );
 
-  const alignSelected = (mode: "left" | "right" | "centerH" | "top" | "bottom" | "middleV") => {
+  const alignSelected = (mode: AlignMode) => {
     if (!report || selectedObjects.length < 2 || selectedObjects.some(object => !object.editableGeometry)) return;
     pushHistory();
     const boxes = selectedObjects.map((object) => draftBox(object));
@@ -829,18 +823,32 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     setMessage(tr.alignQueued);
   };
 
+  const currentBox = (object: YrfObjectRef): Box => object.path === selected?.path
+    ? { x: geometry.left, y: geometry.top, width: geometry.width, height: geometry.height } : draftBox(object);
+  const updateSelectedBoxes = (change: (box: Box) => Partial<Box>) => {
+    const next = selectedObjects.filter((object) => object.editableGeometry)
+      .map((object) => { const box = currentBox(object); return [object.path, { ...box, ...change(box) }] as const; });
+    if (!next.length) return;
+    pushHistory();
+    finishDraftField();
+    setGeometryChanges((current) => ({ ...current, ...Object.fromEntries(next) }));
+    const primary = next.find(([path]) => path === selected?.path)?.[1];
+    if (primary) setGeometry({ left: primary.x, top: primary.y, width: primary.width, height: primary.height });
+  };
+
+  const styleOf = (object: YrfObjectRef) => parseStyleDeclarations(String(draftChanges[`${object.path}.style`]?.value ?? object.style ?? ""));
   const updateSelectedStyle = (updates: Record<string, string | null>) => {
-    if (!selected?.supported) return;
-    const base = parseStyleDeclarations(
-      String(draftChanges[`${selected.path}.style`]?.value ?? selected.style ?? ""),
-    );
-    for (const [key, value] of Object.entries(updates)) {
-      if (value === null || value === "") delete base[key];
-      else base[key] = value;
-    }
-    // WaiReport paints a label or field background only when backStyle is on.
-    const fill = updates["background-color"] && !selected.filled && (selected.kind === "label" || selected.kind === "textbox");
-    setObjectProperties([["style", serializeStyleDeclarations(base)], ...(fill ? [["backStyle", "1"] as [string, string]] : [])]);
+    if (!selectedObjects.length || selectedObjects.some((object) => !object.supported || object.hasScript)) return;
+    editObjects(selectedObjects.flatMap((object) => {
+      const base = styleOf(object);
+      for (const [key, value] of Object.entries(updates)) {
+        if (value === null || value === "") delete base[key];
+        else base[key] = value;
+      }
+      // WaiReport paints a label or field background only when backStyle is on.
+      const fill = updates["background-color"] && !object.filled && (object.kind === "label" || object.kind === "textbox");
+      return [[object.path, "style", serializeStyleDeclarations(base)], ...(fill ? [[object.path, "backStyle", "1"]] : [])] as ScalarEdit[];
+    }));
   };
 
   const scalarProperties = useMemo(() => {
@@ -925,7 +933,6 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
       setStructuralDraft(null);
       setDraftChanges({});
       setGeometryChanges({});
-      setPending([]);
       setCodeEditing(false);
       setCodeDraft(null);
       const nextSelected = selected && findObject(result.inspection, selected.path);
@@ -992,18 +999,20 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
       setCaption(added?.caption ?? "");
       setDataField(added?.dataField ?? "");
       setGeometry({ left: added?.box.x ?? 0, top: added?.box.y ?? 0, width: added?.box.width ?? 0, height: added?.box.height ?? 0 });
-      setDraftChanges({}); setGeometryChanges({}); setPending([]); setError("");
+      setDraftChanges({}); setGeometryChanges({}); setError("");
     } catch (caught) { setError((caught as Error).message); }
   };
 
-  const setObjectProperty = (field: string, value: string | number | boolean) => setObjectProperties([[field, value]]);
-  const setObjectProperties = (fields: Array<[string, string | number | boolean]>) => {
-    if (!report?.source || !selected || selected.hasScript || fields.some(([field]) => hasYrfScriptField(field))) return;
+  const setObjectProperty = (field: string, value: string | number | boolean) => {
+    if (selected && !selected.hasScript && !hasYrfScriptField(field)) editObjects([[selected.path, field, value]]);
+  };
+  const editObjects = (edits: ScalarEdit[]) => {
+    if (!report?.source || !selected) return;
     try {
       const base = structuralDraft ?? report.source;
       const patched = pendingAll.length ? applyYrfChanges(base, pendingAll as YrfChange[]) : null;
       if (patched && !patched.ok) throw new Error(patched.error);
-      const next = fields.reduce((text, [field, value]) => setYrfObjectScalar(text, selected.path, field, value), patched?.ok ? patched.text : base);
+      const next = edits.reduce((text, [path, field, value]) => setYrfObjectScalar(text, path, field, value), patched?.ok ? patched.text : base);
       const inspected = inspectYrf(next, report.hash);
       if (!inspected.inspection) throw new Error(inspected.error ?? "Invalid report");
       const updated = findObject(inspected.inspection, selected.path);
@@ -1013,7 +1022,7 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
         setCaption(updated.caption ?? ""); setDataField(updated.dataField ?? "");
         setGeometry({ left: updated.box.x, top: updated.box.y, width: updated.box.width, height: updated.box.height });
       }
-      setDraftChanges({}); setGeometryChanges({}); setPending([]); setError("");
+      setDraftChanges({}); setGeometryChanges({}); setError("");
     } catch (caught) { setError((caught as Error).message); }
   };
   imageUpdate.current = (value) => setObjectProperty("data", value);
@@ -1053,7 +1062,6 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
       }
       setDraftChanges({});
       setGeometryChanges({});
-      setPending([]);
       setError("");
     } catch (caught) {
       setError((caught as Error).message);
@@ -1074,7 +1082,7 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
       setStructuralDraft(next); setReport({ ...report, inspection: inspected.inspection }); setSelected(first);
       setCaption(first?.caption ?? ""); setDataField(first?.dataField ?? "");
       setGeometry({ left: first?.box.x ?? 0, top: first?.box.y ?? 0, width: first?.box.width ?? 0, height: first?.box.height ?? 0 });
-      setDraftChanges({}); setGeometryChanges({}); setPending([]); setError("");
+      setDraftChanges({}); setGeometryChanges({}); setError("");
     } catch (caught) { setError((caught as Error).message); }
   };
 
@@ -1089,10 +1097,14 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
   };
   const zoom = typeof zoomMode === "number" ? zoomMode : fitTo(zoomMode);
   const scale = fullScale * zoom;
+  const changeZoom = (value: number | "page" | "width") => {
+    setZoomMode(value);
+    if (report) rememberZoom(report.file, value);
+  };
   const stepZoom = (direction: 1 | -1) => {
     const tenths = zoom * 10;
     const next = direction > 0 ? Math.floor(tenths + 1.001) : Math.ceil(tenths - 1.001);
-    setZoomMode(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, next / 10)));
+    changeZoom(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, next / 10)));
   };
 
   const beginGesture = (
@@ -1140,7 +1152,36 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
       touched: false,
       before: snapshotDraft(),
     };
+    // The canceled press would leave the focus elsewhere, so Tab and the arrow keys would miss the canvas.
+    event.currentTarget.closest<HTMLElement>(".yrf-canvas-scroll")?.focus({ preventScroll: true });
+  };
 
+  /** A property that is still being typed belongs to the object that was selected before this press. */
+  const leaveField = (event: React.PointerEvent<HTMLElement>) => {
+    const active = window.document.activeElement;
+    if (active instanceof HTMLElement && !event.currentTarget.contains(active)) flushSync(() => active.blur());
+  };
+
+  const nudgeSelected = (event: React.KeyboardEvent) => {
+    const direction = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[event.key];
+    if (!direction || event.ctrlKey || event.metaKey || event.altKey || busy || gestureRef.current) return;
+    const members = selectedObjects.filter((object) => object.editableGeometry);
+    if (!members.length) return;
+    event.preventDefault();
+    // About 1 mm, or 5 mm with Shift, like the native report canvas.
+    const step = Math.max(1, Math.round(rulerStep / 10)) * (event.shiftKey ? 5 : 1);
+    const boxes = members.map((object) => object.path === selected?.path
+      ? { x: geometry.left, y: geometry.top, width: geometry.width, height: geometry.height } : draftBox(object));
+    const range = groupOffsetRange(boxes, { width: Infinity, height: Infinity });
+    const dx = clampOffset(direction[0] * step, range.x), dy = clampOffset(direction[1] * step, range.y);
+    if (!dx && !dy) return;
+    // Holding a key down is one step in the history.
+    if (!event.repeat) pushHistory();
+    finishDraftField();
+    const moved = members.map((object, index) => [object.path, { ...boxes[index]!, x: boxes[index]!.x + dx, y: boxes[index]!.y + dy }] as const);
+    setGeometryChanges((current) => ({ ...current, ...Object.fromEntries(moved) }));
+    const primary = moved.find(([path]) => path === selected?.path)?.[1];
+    if (primary) setGeometry({ left: primary.x, top: primary.y, width: primary.width, height: primary.height });
   };
 
   useEffect(() => {
@@ -1237,7 +1278,6 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
         inspection: { ...result.inspection, warnings: [...new Set(result.warnings)] } });
       setFilePath(result.file);
       setSelected(null);
-      setPending([]);
       setCreating(false);
       setMessage(`${tr.created}: ${result.file}`);
     } catch (caught) {
@@ -1258,34 +1298,24 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
     if (band) setExpandedBands((current) => current.has(band.path) ? current : new Set([...current, band.path]));
   }, [selected?.path, report?.file]);
 
+  const leftTabs = ([["layers", tr.tabLayers, "layers"], ["add", tr.tabAdd, "add"], ["files", tr.tabFiles, "folder"]] as const)
+    .filter(([id]) => inspection || id === "files").map(([id, label, icon]) => ({ id, label, icon }));
+  const activeTab = inspection ? leftTab : "files";
+
   return (
     <div className="yrf">
       <header className="yrf-bar">
         <button className="yrf-ghost" onClick={() => attemptLeave(onBack)}>
           ← {tr.back}
         </button>
-        <button className="yrf-exit" onClick={() => attemptLeave(onExit)}>
-          <span aria-hidden="true">↪</span> {tr.exit}
-        </button>
+        <button className="yrf-ghost" onClick={() => attemptLeave(onExit)}>{tr.exit}</button>
         <strong>{tr.title}</strong>
         <ReportHelp language={language} yrf />
-        <button className="yrf-ghost" disabled={busy} onClick={() => void chooseFolder()}>
-          {tr.chooseFolder}
-        </button>
-        <input
-          className="yrf-path"
-          aria-label={tr.path}
-          placeholder="/path/to/report.yrf"
-          value={filePath}
-          onChange={(event) => setFilePath(event.target.value)}
-        />
-        <button
-          className="yrf-primary"
-          disabled={busy || !filePath.trim()}
-          onClick={() => attemptLeave(() => void open())}
-        >
-          {tr.open}
-        </button>
+        <span className="yrf-file" title={report?.file}>
+          {report?.file.split(/[\\/]/).pop()}{dirty && <span role="img" aria-label={tr.unsaved} title={tr.unsaved}> •</span>}
+        </span>
+        <IconButton icon="panel-left" label={tr.toggleLeftPanel} pressed={panels.left} onClick={() => panels.setLeft(!panels.left)} />
+        <IconButton icon="panel-right" label={tr.toggleRightPanel} pressed={panels.right} onClick={() => panels.setRight(!panels.right)} />
         <div className="yrf-tabs">
           <button
             className={panel === "design" ? "on" : ""}
@@ -1302,108 +1332,19 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
           </button>
         </div>
         {inspection && panel === "design" && <>
-          <button className="yrf-ghost" aria-label={tr.undoDraft} title={tr.undoDraft} disabled={busy || history.past.length === 0} onClick={() => stepHistory(false)}>↶</button>
-          <button className="yrf-ghost" aria-label={tr.redoDraft} title={tr.redoDraft} disabled={busy || history.future.length === 0} onClick={() => stepHistory(true)}>↷</button>
+          <IconButton icon="undo" label={tr.undoDraft} disabled={busy || history.past.length === 0} onClick={() => stepHistory(false)} />
+          <IconButton icon="redo" label={tr.redoDraft} disabled={busy || history.future.length === 0} onClick={() => stepHistory(true)} />
         </>}
-        <button className="yrf-ghost" onClick={() => setCreating((value) => !value)}>
-          {tr.create}
-        </button>
         {inspection && (
           <button className="yrf-primary" disabled={busy || !dirty} title={tr.saveDraftHint} onClick={() => void saveAll()}>
             {tr.saveOriginal}
           </button>
         )}
       </header>
-      {inspection && panel === "design" && (
-        <nav className="yrf-panel-controls" aria-label={language === "id" ? "Panel editor" : "Editor panels"}>
-          <button className="yrf-ghost" aria-pressed={narrowPanel === "canvas"} onClick={() => setNarrowPanel("canvas")}>
-            {language === "id" ? "Kanvas" : "Canvas"}
-          </button>
-          <button className="yrf-ghost" aria-pressed={narrowPanel === "palette"} onClick={() => setNarrowPanel("palette")}>
-            {language === "id" ? "Palet dan struktur" : "Palette and structure"}
-          </button>
-          <button className="yrf-ghost" aria-pressed={narrowPanel === "properties"} onClick={() => setNarrowPanel("properties")}>
-            {language === "id" ? "Properti" : "Properties"}
-          </button>
-        </nav>
-      )}
-
       {(error || message) && <div className="yrf-alerts">
-        {error && <div className="yrf-alert bad">{error}</div>}
+        {error && !creating && <div className="yrf-alert bad">{error}</div>}
         {message && <div className="yrf-alert ok">{message}</div>}
       </div>}
-
-      {creating && (
-        <div className="yrf-create">
-          <strong>{tr.createTitle}</strong>
-          <p className="yrf-hint">{tr.createHint}</p>
-          <div className="yrf-create-row">
-            <label className="yrf-field">
-              <span>{tr.template}</span>
-              <select value={createTemplate} onChange={(event) => setCreateTemplate(event.target.value)}>
-                {["invoice", "blank", "statement", "receipt", "loanSchedule", "aging", "collection", "voucher", "vehicleCollateral"].map(
-                  (template) => (
-                    <option key={template} value={template}>
-                      {template === "vehicleCollateral" ? language === "id" ? "Formulir agunan kendaraan" : "Vehicle collateral form" : template}
-                    </option>
-                  ),
-                )}
-              </select>
-            </label>
-            <label className="yrf-field grow">
-              <span>{tr.path}</span>
-              <input
-                aria-label="New .yrf path"
-                value={createPath}
-                placeholder="/path/to/new-report.yrf"
-                onChange={(event) => setCreatePath(event.target.value)}
-              />
-            </label>
-          </div>
-          <label className="yrf-ack">
-            <input
-              type="checkbox"
-              checked={acknowledged}
-              onChange={(event) => setAcknowledged(event.target.checked)}
-            />
-            <span>{tr.createAck}</span>
-          </label>
-          <div className="yrf-actions">
-            <button onClick={() => setCreating(false)}>{tr.cancel}</button>
-            <button
-              className="yrf-primary"
-              disabled={busy || !acknowledged || !createPath.trim()}
-              onClick={() => attemptLeave(() => void createFile())}
-            >
-              {tr.createAction}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {(browse || browseError) && !inspection && (
-        <div className="yrf-browse">
-          {browseError && <p className="yrf-hint">{browseError}</p>}
-          {browse && (
-            <>
-              <p className="yrf-hint">{tr.folder}: {browse.root}</p>
-              {browse.entries.length === 0 ? (
-                <p className="yrf-hint">{tr.noFiles}</p>
-              ) : (
-                <ul className="yrf-tree">
-                  {browse.entries.map((entry) => (
-                    <li key={entry.absolute}>
-                      <button onClick={() => attemptLeave(() => void open(entry.absolute))}>
-                        {entry.path}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
-          )}
-        </div>
-      )}
 
       {inspection && panel === "code" ? (
         <div className="yrf-code">
@@ -1459,151 +1400,94 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
           {codeError && <p className="yrf-hint" style={{ color: "var(--error)" }}>{codeError}</p>}
           <p className="yrf-hint">{tr.sourceNote}</p>
         </div>
-      ) : !inspection ? (
-        <div className="yrf-empty">
-          <h2>{tr.title}</h2>
-          <p>{tr.empty}</p>
-          <p className="yrf-hint">{tr.readonlyNote}</p>
-        </div>
       ) : (
-        <div
-          className={`yrf-body yrf-panel-${narrowPanel}`}
-          style={{
-            ["--yrf-left-width" as string]: `${leftWidth}px`,
-            ["--yrf-right-width" as string]: `${rightWidth}px`,
-          }}
-        >
-          <aside className="yrf-left">
-            <h3>{tr.palette}</h3>
-            <p className="yrf-hint">{tr.paletteHint}</p>
-            {([ [tr.textGroup, [["label", tr.addLabel, "T"], ["textbox", tr.addTextbox, "▤"], ["table", tr.addTable, "▦"], ["form", tr.addForm, "☷"]]], [tr.shapeGroup, [["shape", tr.addShape, "□"], ["line", tr.addLine, "╱"], ["image", tr.addImage, "▧"]]] ] as const).map(([group, items]) => (
-              <details className="yrf-palette-group" key={group} open><summary>{group}</summary><div className="yrf-palette">
-                {items.map(([kind, label, icon]) => <button key={kind} draggable onClick={() => addObject(kind)} onDragStart={(event) => { event.dataTransfer.setData("application/x-yrf-object", kind); event.dataTransfer.effectAllowed = "copy"; }}><span className="yrf-palette-icon" aria-hidden="true">{icon}</span>{label}</button>)}
-              </div></details>
-            ))}
-            <p className="yrf-hint">{tr.layoutHint}</p>
-            <details className="yrf-palette-group" open>
-              <summary>{tr.stylesGroup}</summary>
-              <div className="yrf-style-chips">
-                {(
-                  [
-                    ["heading", tr.styleHeading, { "font-weight": "bold", "font-size": "14pt" }],
-                    ["body", tr.styleBody, { "font-weight": "normal", "font-size": "9pt" }],
-                    ["bold", tr.styleBold, { "font-weight": "bold" }],
-                    ["italic", tr.styleItalic, { "font-style": "italic" }],
-                    ["underline", tr.styleUnderline, { "text-decoration": "underline" }],
-                    ["center", tr.styleCenter, { "text-align": "center" }],
-                    ["muted", tr.styleMuted, { color: "#6b7280" }],
-                    ["danger", tr.styleDanger, { color: "#b91c1c" }],
-                  ] as const
-                ).map(([key, label, updates]) => (
-                  <button
-                    key={key}
-                    disabled={!selected?.supported}
-                    onClick={() => updateSelectedStyle({ ...updates })}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </details>
-            <h3>{tr.structure}</h3>
-            {inspection.warnings.length > 0 && (
-              <div className="yrf-warnings">
-                <strong>{tr.warnings}</strong>
-                <ul>
-                  {inspection.warnings.map((warning) => (
-                    <li key={warning}>{warning}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            <ul className="yrf-tree">
-              {bands.map((band) => (
-                <li key={band.path}>
-                  <details className="yrf-band-tree" open={expandedBands.has(band.path)} onToggle={(event) => {
-                    const isOpen = event.currentTarget.open;
-                    setExpandedBands((current) => {
-                      if (current.has(band.path) === isOpen) return current;
-                      const next = new Set(current);
-                      if (isOpen) next.add(band.path); else next.delete(band.path);
-                      return next;
-                    });
-                  }}><summary className="yrf-band-label">{band.type} · {band.objects.length}</summary>
-                  <ul>
-                    {band.objects.length === 0 && <li className="yrf-hint">{tr.noObjects}</li>}
-                    {band.objects.map((object) => (
-                      <li key={object.path}>
-                        <button
-                          className={selected?.path === object.path ? "on" : ""}
-                          onClick={(event) => selectObject(object, event.shiftKey || event.metaKey || event.ctrlKey)}
-                        >
-                          {object.kind} · {object.name || object.path.split(".").pop()}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                  </details>
-                </li>
-              ))}
-            </ul>
+        <div className={`ui-frame ${panels.left ? "left-open" : ""}`}
+          style={{ ["--ui-left" as string]: `${leftWidth}px`, ["--ui-right" as string]: `${rightWidth}px` }}>
+          <aside className={`ui-panel left yrf-left ${panels.left ? "" : "folded"}`}>
+            <PanelTabs label={tr.toolsPanel} folded={!panels.left} value={activeTab} tabs={leftTabs}
+              onChange={(id) => { setLeftTab(id); panels.setLeft(true); }} />
+            {panels.left && <div className="ui-panel-body" role="tabpanel" aria-label={leftTabs.find(({ id }) => id === activeTab)?.label}>
+              {activeTab === "files" && <Section id="yrf-files" title={tr.files}>
+                <PropertyRow label={tr.path}><input placeholder="/path/to/report.yrf" value={filePath} onChange={(event) => setFilePath(event.target.value)}
+                  onKeyDown={(event) => { if (event.key === "Enter" && filePath.trim() && !busy) attemptLeave(() => void open()); }} /></PropertyRow>
+                <div className="ui-buttons yrf-file-actions">
+                  <button type="button" className="ui-button" disabled={busy || !filePath.trim()} onClick={() => attemptLeave(() => void open())}>{tr.open}</button>
+                  <button type="button" className="ui-button" disabled={busy} onClick={() => void chooseFolder()}>{tr.chooseFolder}</button>
+                  <button type="button" className="ui-button" onClick={() => { setError(""); setCreating(true); }}>{tr.create}</button>
+                </div>
+                {browseError && <p className="ui-hint">{browseError}</p>}
+                {browse && <>
+                  <p className="ui-hint">{tr.folder}: {browse.root}</p>
+                  {browse.entries.length === 0 ? <p className="ui-hint">{tr.noFiles}</p> : <ul className="ui-tree yrf-files">
+                    {browse.entries.map((entry) => <li key={entry.absolute}><div className="ui-tree-row">
+                      <button type="button" className="ui-tree-name" title={entry.absolute} aria-current={entry.absolute === report?.file || undefined}
+                        onClick={() => attemptLeave(() => void open(entry.absolute))}><Icon name="file" size={15} /><span>{entry.path}</span></button>
+                    </div></li>)}
+                  </ul>}
+                </>}
+              </Section>}
+              {activeTab === "add" && <>
+                {([
+                  ["yrf-text", tr.textGroup, [["label", tr.addLabel, "text"], ["textbox", tr.addTextbox, "text-input"], ["table", tr.addTable, "table"], ["form", tr.addForm, "form"]]],
+                  ["yrf-shape", tr.shapeGroup, [["shape", tr.addShape, "box"], ["line", tr.addLine, "line"], ["image", tr.addImage, "assets"]]],
+                ] as const).map(([id, group, items]) => <Section id={`add-${id}`} key={id} title={group}>
+                  <div className="ui-palette yrf-palette">
+                    {items.map(([kind, label, icon]) => <button type="button" key={kind} draggable onClick={() => addObject(kind)}
+                      onDragStart={(event) => { event.dataTransfer.setData("application/x-yrf-object", kind); event.dataTransfer.effectAllowed = "copy"; }}>
+                      <Icon name={icon} size={16} /><span>{label}</span></button>)}
+                  </div>
+                </Section>)}
+                <p className="ui-hint rs-palette-note">{tr.paletteHint} {tr.layoutHint}</p>
+              </>}
+              {activeTab === "layers" && inspection && <>
+                {inspection.warnings.length > 0 && <Section id="yrf-warnings" title={`${tr.warnings} (${inspection.warnings.length})`}>
+                  <ul className="yrf-warnings">{inspection.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+                </Section>}
+                <LayerTree searchLabel={tr.searchLayers} toggleLabel={tr.showObjects} selected={selectedPaths} expanded={expandedBands}
+                  onExpand={(path, isOpen) => setExpandedBands((current) => {
+                    const next = new Set(current);
+                    if (isOpen) next.add(path); else next.delete(path);
+                    return next;
+                  })}
+                  onSelect={(path, _band, additive) => { const object = findObject(inspection, path); if (object) selectObject(object, additive); }}
+                  groups={bands.map((band) => ({ id: band.path, name: band.type, meta: String(band.objects.length),
+                    items: band.objects.slice().reverse().map((object) => ({ id: object.path, icon: yrfIcon(object), caption: yrfCaption(object),
+                      title: `${object.kind} · ${object.name || object.path.split(".").pop()}`, locked: !object.supported || object.hasScript, hidden: !object.visible })) }))}
+                  tools={<div className="ui-buttons" role="group" aria-label={tr.objectOrder}>
+                    {([["front", tr.bringFront, "to-front"], ["up", tr.moveLayerUp, "forward"], ["down", tr.moveLayerDown, "backward"], ["back", tr.sendBack, "to-back"]] as const).map(([position, label, icon]) =>
+                      <IconButton key={position} icon={icon} label={label} disabled={selectedPaths.length !== 1 || !selected?.supported || selected.hasScript} onClick={() => moveObjectLayer(position)} />)}
+                  </div>} />
+              </>}
+            </div>}
           </aside>
-          <div
-            className="yrf-resizer"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={tr.resizeLeftPanel}
-            tabIndex={0}
-            onPointerDown={(event) => startPanelResize("left", event)}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowLeft") setLeftWidth((value) => Math.max(230, value - 16));
-              if (event.key === "ArrowRight") setLeftWidth((value) => Math.min(520, value + 16));
-            }}
-          />
+          {panels.left && <PanelResizer side="left" label={tr.resizeLeftPanel} width={leftWidth} onResize={setLeftWidth} />}
 
-          <main className="yrf-canvas-wrap">
-            <div className="yrf-note yrf-canvas-hint" title={`${tr.selectHint} ${tr.readonlyNote}`}>{tr.selectHint} {tr.readonlyNote}</div>
+          <main className="ui-canvas yrf-canvas-wrap">
+          {!inspection ? <div className="yrf-empty"><h2>{tr.title}</h2><p>{tr.empty}</p><p className="yrf-hint">{tr.readonlyNote}</p></div> : <>
             <div className="yrf-view-controls">
               <button type="button" className="yrf-ghost" aria-label="Zoom out" disabled={zoom <= ZOOM_MIN} onClick={() => stepZoom(-1)}>−</button>
               <span className="yrf-zoom-value">{Math.round(zoom * 100)}%</span>
               <button type="button" className="yrf-ghost" aria-label="Zoom in" disabled={zoom >= ZOOM_MAX} onClick={() => stepZoom(1)}>+</button>
-              <button type="button" className="yrf-ghost" aria-pressed={zoomMode === "page"} onClick={() => setZoomMode("page")}>{tr.fitPage}</button>
-              <button type="button" className="yrf-ghost" aria-pressed={zoomMode === "width"} onClick={() => setZoomMode("width")}>{tr.fitWidth}</button>
+              <button type="button" className="yrf-ghost" aria-pressed={zoomMode === "page"} onClick={() => changeZoom("page")}>{tr.fitPage}</button>
+              <button type="button" className="yrf-ghost" aria-pressed={zoomMode === "width"} onClick={() => changeZoom("width")}>{tr.fitWidth}</button>
               <button type="button" className="yrf-ghost" aria-pressed={showGrid} onClick={() => setShowGrid((value) => !value)}>{tr.grid}</button>
               <button type="button" className="yrf-ghost" aria-pressed={showRuler} onClick={() => setShowRuler((value) => !value)}>{tr.ruler}</button>
               {!!pageLayout?.hiddenCount && <button type="button" className="yrf-ghost" aria-pressed={showHidden} onClick={() => setShowHidden((value) => !value)}>{tr.showHidden.replace("{count}", String(pageLayout.hiddenCount))}</button>}
-            </div>
             {inspection.pages.length > 1 && <label className="yrf-page-selector">{tr.localPage}
               <select value={pageIndex} onChange={event => {
                 flushCurrentChanges();
                 setPageIndex(Number(event.target.value));
                 setSelected(null);
                 setSelectedPaths([]);
-                setPending([]);
               }}>
                 {inspection.pages.map(page => <option key={page.path} value={page.index}>{page.index + 1}</option>)}
               </select>
             </label>}
-            {/* Always rendered: a bar that appears on selection would move the page under the pointer. */}
-              <div className="yrf-align-bar">
-                <span>{selectedPaths.length > 1 ? tr.multiSelected.replace("{count}", String(selectedPaths.length)) : tr.multiSelectHint}</span>
-                {(
-                  [
-                    ["left", tr.alignLeft],
-                    ["centerH", tr.alignCenterH],
-                    ["right", tr.alignRight],
-                    ["top", tr.alignTop],
-                    ["middleV", tr.alignMiddleV],
-                    ["bottom", tr.alignBottom],
-                  ] as const
-                ).map(([mode, label]) => (
-                  <button key={mode} disabled={selectedObjects.length < 2 || selectedObjects.some(object => !object.editableGeometry)} onClick={() => alignSelected(mode)}>
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <span className="yrf-note yrf-canvas-hint" title={`${tr.selectHint} ${tr.readonlyNote}`}>{tr.multiSelectHint}</span>
+            </div>
             {pageLayout?.overflow && <p className="yrf-note yrf-overflow-note" role="status">{tr.pageOverflow}</p>}
-            <div className="yrf-canvas-scroll" ref={setCanvasElement} style={{ padding: CANVAS_PADDING, paddingLeft: CANVAS_PADDING + overhang * scale }}>
+            <div className="yrf-canvas-scroll" ref={setCanvasElement} tabIndex={-1} {...canvasTab}
+              onPointerDownCapture={(event) => { leaveField(event); canvasTab.onPointerDownCapture(); }} onKeyDown={nudgeSelected} style={{ padding: CANVAS_PADDING, paddingLeft: CANVAS_PADDING + overhang * scale }}>
             <div
               className="yrf-page"
               style={{
@@ -1715,232 +1599,74 @@ export default function YrfInspector({ token, language, onBack, onExit, initialP
               ))}
             </div>
             </div>
+          </>}
           </main>
-          <div
-            className="yrf-resizer"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={tr.resizeRightPanel}
-            tabIndex={0}
-            onPointerDown={(event) => startPanelResize("right", event)}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowLeft") setRightWidth((value) => Math.min(520, value + 16));
-              if (event.key === "ArrowRight") setRightWidth((value) => Math.max(230, value - 16));
-            }}
-          />
-
-          <aside className="yrf-right">
-            <h3>{tr.geometry}</h3>
-            {!selected ? (
-              <p className="yrf-hint">{tr.selectHint}</p>
-            ) : (
-              <>
-                <p className="yrf-meta">
-                  {selected.kind} · {selected.name}
-                </p>
-                {report && selected.kind === "subReport" && /\.yrf$/i.test(selected.localFields.reportName ?? "") &&
-                  <button type="button" className="yrf-ghost" disabled={busy}
-                    onClick={() => attemptLeave(() => void open(report.file, selected.localFields.reportName))}>
-                    {tr.openLinkedYrf}
-                  </button>}
-                {selected.kind === "image" && <label className="yrf-field"><span>{tr.importImage}</span><input aria-label={tr.importImage} type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { importImage(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} /><small className="yrf-hint">{tr.imageHint}</small></label>}
-                {!selected.supported && !selected.hasScript && (
-                  <p className="yrf-hint">
-                    {tr.unsupported} · {selected.kind}
-                  </p>
-                )}
-                {!selected.editableGeometry && <p className="yrf-hint">{tr.noGeometry}</p>}
-                {selected.hasScript && <p className="yrf-hint">{tr.scriptProtected}</p>}
-                <div className="yrf-grid">
-                  {(["left", "top", "width", "height"] as const).map((field) => (
-                    <label className="yrf-field" key={field}>
-                      <span>{field}</span>
-                      <input
-                        type="number"
-                        disabled={!selected.editableGeometry}
-                        value={geometry[field]}
-                        onChange={event => {
-                          const value = Number(event.target.value);
-                          changeDraftField(field, () => {
-                            const next = { ...geometry, [field]: value };
-                            setGeometry(next);
-                            setGeometryChanges(current => ({ ...current, [selected.path]: { x: next.left, y: next.top, width: next.width, height: next.height } }));
-                          });
-                        }}
-                        onBlur={finishDraftField}
-                      />
-                    </label>
-                  ))}
-                </div>
-                <label className="yrf-field">
-                  <span>{tr.caption}</span>
-                  <textarea
-                    ref={captionRef}
-                    rows={3}
-                    value={caption}
-                    disabled={!selected.supported || !selected.editableCaption}
-                    onChange={event => changeDraftField("caption", () => setCaption(event.target.value))}
-                    onBlur={finishDraftField}
-                  />
-                </label>
-                {selected.dataField !== null && (
-                  <label className="yrf-field">
-                    <span>{tr.dataField}</span>
-                    <input value={dataField} disabled={!selected.supported} onChange={event => changeDraftField("dataField", () => setDataField(event.target.value))} onBlur={finishDraftField} />
-                  </label>
-                )}
-                {selected && (
-                  <>
-                    <h3>{tr.styleTitle}</h3>
-                    {(() => {
-                      const styleMap = parseStyleDeclarations(
-                        String(draftChanges[`${selected.path}.style`]?.value ?? selected.style ?? ""),
-                      );
-                      return (
-                        <fieldset className="yrf-style-controls" disabled={!selected.supported} aria-label={tr.styleTitle}>
-                          <button
-                            aria-pressed={styleMap["font-weight"] === "bold"}
-                            className={styleMap["font-weight"] === "bold" ? "on" : ""}
-                            onClick={() =>
-                              updateSelectedStyle({
-                                "font-weight": styleMap["font-weight"] === "bold" ? "normal" : "bold",
-                              })
-                            }
-                          >
-                            B
-                          </button>
-                          <button
-                            aria-pressed={styleMap["font-style"] === "italic"}
-                            className={styleMap["font-style"] === "italic" ? "on" : ""}
-                            onClick={() =>
-                              updateSelectedStyle({
-                                "font-style": styleMap["font-style"] === "italic" ? "normal" : "italic",
-                              })
-                            }
-                          >
-                            I
-                          </button>
-                          <button
-                            aria-pressed={styleMap["text-decoration"] === "underline"}
-                            className={styleMap["text-decoration"] === "underline" ? "on" : ""}
-                            onClick={() =>
-                              updateSelectedStyle({
-                                "text-decoration":
-                                  styleMap["text-decoration"] === "underline" ? "none" : "underline",
-                              })
-                            }
-                          >
-                            U
-                          </button>
-                          <input
-                            aria-label={tr.styleSize}
-                            className="yrf-style-size"
-                            type="number"
-                            step={0.5}
-                            value={parseFloat(styleMap["font-size"] ?? "9") || 9}
-                            onChange={(event) =>
-                              updateSelectedStyle({ "font-size": `${Number(event.target.value)}pt` })
-                            }
-                          />
-                          <label className="yrf-color-field">
-                            <span>{tr.styleColor}</span>
-                            <input
-                              aria-label={tr.styleColor}
-                              type="color"
-                              value={
-                                /^#[0-9A-Fa-f]{6}$/.test(styleMap.color ?? "") ? styleMap.color! : "#111827"
-                              }
-                              onChange={(event) => updateSelectedStyle({ color: event.target.value })}
-                            />
-                          </label>
-                          <label className="yrf-color-field">
-                            <span>{tr.fillColor}</span>
-                            <input aria-label={tr.fillColor} type="color" value={/^#[0-9A-Fa-f]{6}$/.test(styleMap["background-color"] ?? "") ? styleMap["background-color"] : "#ffffff"} onChange={(event) => updateSelectedStyle({ "background-color": event.target.value })} />
-                          </label>
-                          <label className="yrf-color-field">
-                            <span>{tr.borderColor}</span>
-                            <input aria-label={tr.borderColor} type="color" value={/^#[0-9A-Fa-f]{6}$/.test(styleMap["border-color"] ?? "") ? styleMap["border-color"] : "#cbd5e1"} onChange={(event) => updateSelectedStyle({ "border-color": event.target.value })} />
-                          </label>
-                          <select
-                            aria-label={tr.styleAlign}
-                            value={styleMap["text-align"] ?? "left"}
-                            onChange={(event) => updateSelectedStyle({ "text-align": event.target.value })}
-                          >
-                            <option value="left">{tr.alignLeft}</option>
-                            <option value="center">{tr.alignCenterH}</option>
-                            <option value="right">{tr.alignRight}</option>
-                          </select>
-                        </fieldset>
-                      );
-                    })()}
-                  </>
-                )}
-                <h3>{tr.layers}</h3>
-                <p className="yrf-hint">{tr.layersHint}</p>
-                <div className="yrf-layer-list" role="listbox" aria-label={tr.layers}>
-                  {layerGroups.map((band) => (
-                    <div className="yrf-layer-group" key={band.path}>
-                      <strong>{band.type}</strong>
-                      {band.objects.slice().reverse().map((object) => (
-                        <button
-                          type="button"
-                          key={object.path}
-                          aria-pressed={selected?.path === object.path}
-                          className={selected?.path === object.path ? "on" : ""}
-                          onClick={() => selectObject(object)}
-                          title={`${object.kind} · ${object.name}`}
-                        >
-                          <span aria-hidden="true">{object.kind === "label" ? "T" : object.kind === "textbox" ? "▤" : object.kind === "line" ? "╱" : object.kind === "image" ? "▧" : "□"}</span>
-                          {object.kind} · {object.name}
-                        </button>
-                      ))}
-                    </div>
-                  ))}
-                </div>
-                <div className="yrf-layer-actions" aria-label={tr.layers}>
-                  <button disabled={!selected.supported || selected.hasScript} onClick={() => moveObjectLayer("front")}>{tr.bringFront}</button>
-                  <button disabled={!selected.supported || selected.hasScript} onClick={() => moveObjectLayer("up")}>{tr.moveLayerUp}</button>
-                  <button disabled={!selected.supported || selected.hasScript} onClick={() => moveObjectLayer("down")}>{tr.moveLayerDown}</button>
-                  <button disabled={!selected.supported || selected.hasScript} onClick={() => moveObjectLayer("back")}>{tr.sendBack}</button>
-                </div>
-                {scalarProperties.length > 0 && <>
-                  <h3>{tr.objectProperties}</h3>
-                  <p className="yrf-hint">{tr.objectPropertiesHint}</p>
-                  {scalarProperties.map(([key, value]) => {
-                    const editable = selected.supported || !selected.hasScript && isYrfLocalField(selected.kind, key, value, selected.barcodeKind);
-                    const readValue = (event: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-                      const next = typeof value === "number" ? Number(event.currentTarget.value) : event.currentTarget.value;
-                      if (next !== value) setObjectProperty(key, next);
-                    };
-                    return <label className="yrf-field" key={`${selected.path}.${key}.${value}`}>
-                      <span>{key}</span>
-                      {typeof value === "boolean" ? <select disabled={!editable} aria-label={key} value={String(value)} onChange={event => setObjectProperty(key, event.target.value === "true")}><option value="true">true</option><option value="false">false</option></select>
-                        : editable && key === "visible" && !selected.supported ? <select aria-label={key} value={String(value)} onChange={event => setObjectProperty(key, event.target.value)}><option value="0">0</option><option value="1">1</option></select>
-                        : selected.kind === "rtf" && key === "data" ? <textarea readOnly={!editable} aria-label={key} rows={3} maxLength={4000} defaultValue={String(value)} onBlur={readValue} />
-                        : <input disabled={!editable} aria-label={key} type={typeof value === "number" ? "number" : "text"} defaultValue={String(value)} onBlur={readValue} />}
-                    </label>;
-                  })}
-                </>}
-                <button className="yrf-remove" disabled={!selected.supported || selected.hasScript} title={selected.hasScript ? tr.scriptProtected : !selected.supported ? tr.unsupported : undefined} onClick={removeObject}>{tr.removeObject}</button>
-
-                {pending.length > 0 && (
-                  <div className="yrf-diff">
-                    {pending.map((change) => (
-                      <div key={`${change.path}-${change.before}`}>
-                        <strong>{change.path.split(".").slice(-2).join(".")}</strong>
-                        <pre>
-                          {tr.before}: {String(change.before)}
-                          {"  →  "}
-                          {tr.after}: {String(change.after)}
-                        </pre>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </>
-            )}
-          </aside>
+          {panels.right && <PanelResizer side="right" label={tr.resizeRightPanel} width={rightWidth} onResize={setRightWidth} />}
+          {panels.right && <aside className="ui-panel right yrf-right" aria-label={tr.properties}>
+            <div className="ui-panel-body">
+              {selected && inspection ? <YrfProperties key={selectedPaths.join("|")} tr={tr} objects={selectedObjects.length ? selectedObjects : [selected]} primary={selected}
+                boxes={(selectedObjects.length ? selectedObjects : [selected]).map(currentBox)} styles={(selectedObjects.length ? selectedObjects : [selected]).map(styleOf)}
+                caption={caption} dataField={dataField} captionRef={captionRef} scalars={scalarProperties} busy={busy}
+                onBox={updateSelectedBoxes} onAlign={alignSelected} onFinish={finishDraftField}
+                onCaption={(value) => changeDraftField("caption", () => setCaption(value))}
+                onDataField={(value) => changeDraftField("dataField", () => setDataField(value))}
+                onStyle={updateSelectedStyle} onScalar={setObjectProperty} onImage={importImage} onRemove={removeObject}
+                onOpenLinked={() => { if (report) attemptLeave(() => void open(report.file, selected.localFields.reportName)); }} />
+                : <Section id="page" title={tr.page}>
+                  {inspection && <p className="ui-hint">{inspection.paper.width} × {inspection.paper.height} {tr.rawUnits}</p>}
+                  <p className="ui-hint">{inspection ? tr.selectHint : tr.empty}</p>
+                </Section>}
+            </div>
+          </aside>}
         </div>
+      )}
+      {creating && (
+        <ReportDialog className="yrf-modal-card yrf-create" label={tr.createTitle} onCancel={() => { if (!busy) setCreating(false); }}>
+          <h3>{tr.createTitle}</h3>
+          <p className="yrf-hint">{tr.createHint}</p>
+          <div className="yrf-create-row">
+            <label className="yrf-field">
+              <span>{tr.template}</span>
+              <select value={createTemplate} onChange={(event) => setCreateTemplate(event.target.value)}>
+                {["invoice", "blank", "statement", "receipt", "loanSchedule", "aging", "collection", "voucher", "vehicleCollateral"].map(
+                  (template) => (
+                    <option key={template} value={template}>
+                      {template === "vehicleCollateral" ? language === "id" ? "Formulir agunan kendaraan" : "Vehicle collateral form" : template}
+                    </option>
+                  ),
+                )}
+              </select>
+            </label>
+            <label className="yrf-field grow">
+              <span>{tr.path}</span>
+              <input
+                aria-label="New .yrf path"
+                value={createPath}
+                placeholder="/path/to/new-report.yrf"
+                onChange={(event) => setCreatePath(event.target.value)}
+              />
+            </label>
+          </div>
+          <label className="yrf-ack">
+            <input
+              type="checkbox"
+              checked={acknowledged}
+              onChange={(event) => setAcknowledged(event.target.checked)}
+            />
+            <span>{tr.createAck}</span>
+          </label>
+          {error && <p className="yrf-hint rs-error" role="alert">{error}</p>}
+          <div className="yrf-actions">
+            <button onClick={() => setCreating(false)}>{tr.cancel}</button>
+            <button
+              className="yrf-primary"
+              disabled={busy || !acknowledged || !createPath.trim()}
+              onClick={() => attemptLeave(() => void createFile())}
+            >
+              {tr.createAction}
+            </button>
+          </div>
+        </ReportDialog>
       )}
       {leaveAction && (
         <ReportDialog className="yrf-modal-card" label={tr.unsavedTitle} onCancel={() => { if (!busy) setLeaveAction(null); }}>

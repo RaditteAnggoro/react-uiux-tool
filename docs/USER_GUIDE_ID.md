@@ -19,6 +19,7 @@ melalui Git. Tombol **?** di aplikasi membuka tur interaktif dengan alur yang sa
 - [Pilih dan edit tampilan](#6-memilih-element-mode-dan-source)
 - [Tambah, salin, pindahkan, sejajarkan, dan hapus](#9-struktur-tetap-dan-alternatif-keyboard)
 - [Batalkan dan review dengan Git](#10-simpan-review-git-dan-batalkan-perubahan)
+- [Shortcut keyboard untuk React, report, dan `.yrf`](#11-shortcut-dan-aksesibilitas)
 - [Atasi masalah dengan aman](#12-troubleshooting-dan-privasi)
 - [Membuat dan mengubah laporan](#14-report-studio-membuat-dan-mengubah-laporan)
 - [Latihan drag and drop laporan](#menambah-memindahkan-dan-mengubah-ukuran)
@@ -65,9 +66,9 @@ memengaruhi Studio, bukan CSS aplikasi target.
 | --- | --- |
 | Home | Panduan pengguna di depan, Buat Project Baru, Buka Project yang Sudah Ada, Studio Laporan, Project terakhir |
 | Pemeriksaan Project | Hasil deteksi, cakupan pemeriksaan, kesiapan, status edit, peringatan |
-| Rail/panel kiri | Halaman, Component, Tree, File |
+| Panel kiri | Tab **Layer**, **Tambah**, dan **File** |
 | Canvas | Preview nyata yang disetujui, Design/Code, lebar viewport, zoom |
-| Inspector | Props, Style, Layout, Events, Data, A11y |
+| Panel kanan | Tab **Gaya**, **Props & event**, dan **Info** |
 | Panel bawah | Pemeriksaan, Masalah, Perubahan, Console |
 | Alur source | Draft-first: edit di memori; **Simpan** menulis source dengan cek konflik; **Save & Build** menjalankan build; **Perubahan** menampilkan objek yang berubah; review Git sebelum push |
 
@@ -76,7 +77,8 @@ Saat menutup tab, pilihan **Simpan draft berkas & tutup tab** dan
 itu berbagi draft. Pilih **Tutup tab, pertahankan draft** untuk menyimpan
 perubahan di daftar **Perubahan**.
 
-Panel separator dapat di-drag atau diubah memakai tombol panah saat fokus. Ukuran
+Tekan **Tab** setelah klik di canvas untuk menyembunyikan atau menampilkan kedua panel samping.
+Tombol di header melipat satu sisi. Panel separator dapat di-drag atau diubah memakai tombol panah saat fokus. Ukuran
 layar kecil tetap berguna untuk inspeksi, tetapi editor ini ditujukan untuk desktop.
 Tombol **?** membuka panduan lokal serta informasi About/version.
 Kartu Panduan Pengguna tampil sebelum seluruh aksi project agar cara menyimpan,
@@ -88,7 +90,7 @@ risiko preview, drag-and-drop, properti, event, dan batasan dapat dibaca lebih d
 
 Pilih **Buka Project yang Sudah Ada** dan tentukan project React tepercaya. Baca
 hasil pemeriksaan sebelum menjalankan preview lokal; pemeriksaan awal tidak menjalankan
-script project. Di Studio, pilih objek JSX tetap melalui **Halaman**, periksa di Design, lalu gunakan
+script project. Di Studio, buka component di **File**, pilih objek JSX tetap di canvas atau **Layer**, lalu gunakan
 kontrol Props/Events/Layout yang didukung. Perubahan dikumpulkan di draft
 dan masuk ke project saat Anda memilih **Simpan**, jadi gunakan branch atau project latihan saat belajar dan review melalui Git sebelum push.
 
@@ -167,9 +169,16 @@ Pilih **Periksa saja** untuk lanjut tanpa eksekusi atau **Mulai preview lokal**.
 Preview Design mendukung Vite/React dengan `index.html` konvensional. Mesin preview
 Vite berjalan di memori dan tidak menjalankan script/config target. Custom plugin, SSR,
 environment injection, atau alias dinamis mungkin belum tereproduksi. Memilih baris
-component membuka tampilan Design terpisah; provider context lokal yang digunakan
-langsung oleh hook dicari otomatis ketika hubungannya jelas. Setup provider bertingkat,
-dinamis, router, atau auth memiliki cakupan terbatas.
+component membuka tampilan Design terpisah. Provider context lokal yang dipakai component,
+hook, dan component yang diimpornya dipasang otomatis sesuai urutan yang dibutuhkan. Provider
+dinamis, router, atau dari package memiliki cakupan terbatas.
+Popup yang dibuka lewat properti seperti `open` atau `isOpen` ditampilkan terbuka. Jika component
+tidak menampilkan apa pun dengan props sekarang, atur props di **Board komponen** di atas canvas.
+Untuk membuka tab lain, menu, atau popup, pilih **Interaksi** di atas canvas lalu klik layar seperti
+pengguna aplikasi. Pilih **Interaksi** lagi untuk memilih dan mengedit isi yang sedang tampil. Tombol ini
+tersedia untuk component yang dibuka di Design, tempat panggilan service dijawab kosong, dan tidak untuk
+preview seluruh aplikasi. Pada isi yang hanya muncul dengan kondisi di kode (`open && …`), teks dan properti
+literal sederhana bisa diedit. Kondisi, posisi, style, event, dan strukturnya tetap di kode.
 Untuk Next App/Pages, pilih **Mulai runtime Next.js** setelah dependensi proyek
 terinstal. Runtime loopback membaca source yang tersimpan. Masukkan path konkret
 seperti `/products/DEMO-01` untuk membuka rute dinamis. **Lihat source rute** membuka
@@ -179,11 +188,13 @@ isi file saat runtime tetap berjalan. Seleksi visual dan overlay draft tersedia 
 
 ## 6. Memilih element, mode, dan source
 
-Dalam **Design**, arahkan mouse untuk melihat garis putus-putus. Setelah diklik,
-objek aktif memiliki garis ungu tebal 3 px, warna latar tipis, bayangan, dan label
-**DIPILIH**. Pilihan tambahan dengan Ctrl/Command+klik atau Shift+klik memakai garis putus-putus.
-Inspector dan tree menunjukkan file/baris. Anda juga bisa memilih dari tree kiri.
-Klik baris component untuk mengganti canvas dari app entry ke desain component itu,
+Dalam **Design**, arahkan mouse untuk melihat garis tipis. Setelah diklik, objek ditandai garis
+biru dan label berisi namanya, sedangkan warna objeknya tetap terlihat. Objek lain yang ikut
+terpilih juga bergaris biru. Panel kanan menampilkan nama objek, file, dan barisnya; tombol kode
+di sebelahnya membuka baris itu di **Code**.
+
+Anda juga bisa memilih dari **Layer**. Panah di depan baris membuka atau menutup isinya, dan
+klik nama memilih objeknya. Klik component di **File** untuk membukanya di Layer dan mengganti canvas dari app entry ke desain component itu,
 sehingga screen berbasis menu dapat diperiksa tanpa login. Gunakan **Preview aplikasi**
 untuk kembali ke entry normal. Element dengan mapping belum jelas tidak dipaksa
 menjadi editable.
@@ -194,7 +205,7 @@ dipakai lagi pada sesi tab browser, atau pindahkan preset dengan **Impor board**
 dan **Ekspor board**. Gunakan **Props terdeklarasi** untuk teks, angka, boolean, dan pilihan.
 **Pakai default** menghapus nilai itu dari preset. Gunakan **Provider preview** untuk memilih hingga empat provider
 lokal yang diekspor dan menerima children tanpa prop wajib lain. Tambahkan dari
-provider terluar ke terdalam. Untuk mengubah token CSS, buka **Style → Design token global**, pilih deklarasi `:root` yang unik,
+provider terluar ke terdalam. Untuk mengubah token CSS, buka **Info → Design token global**, pilih deklarasi `:root` yang unik,
 lalu tinjau diff sebelum menerapkan. Dari mode Code,
 **Buka source tersimpan di
 VS Code** menuju file dan baris yang ditampilkan.
@@ -204,7 +215,7 @@ Isolated Design mengarahkan request service fetch/XMLHttpRequest ke jawaban loka
 agar screen menu dapat dibuka tanpa backend perusahaan. WebSocket/EventSource serta efek
 saat halaman dibuka tetap dapat berjalan. Gunakan environment development yang dipercaya.
 
-**Code** menampilkan source tanpa menjalankannya; untuk `.yrf` tersedia **Edit sumber** di tab **Kode**. Di Props, klik lokasi source untuk membuka file pada Code.
+**Code** menampilkan source tanpa menjalankannya; untuk `.yrf` tersedia **Edit sumber** di tab **Kode**. Pilih **Lihat source** di sebelah nama file pada panel kanan untuk membuka barisnya di Code.
 File tetap dapat diedit normal melalui VS Code. Setelah ada
 external edit, lakukan re-analysis. Patch lama tidak boleh menimpa source yang baru.
 
@@ -224,12 +235,17 @@ external edit, lakukan re-analysis. Patch lama tidak boleh menimpa source yang b
   **Simpan draft berkas & tutup tab**, **Buang draft berkas & tutup tab**, atau
   **Tutup tab, pertahankan draft**.
 - Klik label, input, atau ikon di dalam kontrol compound seperti `Form.Field` memilih
-  logical owner, bukan hanya input dalam. Inspector menampilkan path source-nya.
+  logical owner, bukan hanya input dalam. Panel kanan menampilkan path source-nya.
 - **Desktop** dirender pada lebar 1280 px lalu diskalakan agar pas; klik persentase zoom
   untuk memaskan lagi. **Lebar panel** memakai ruang yang ada. **Shift+click** juga menambah objek.
 - **⌘+click** di macOS atau **Ctrl+click** di Windows/Linux menambah/menghapus objek
   logis dari seleksi. Satu drag atau nudge keyboard untuk multi-selection dicatat sebagai
   satu langkah draft. Align dinonaktifkan bila geometri tidak bisa diukur.
+- Tarik dari area kosong halaman untuk membuat kotak seleksi. Yang terpilih adalah objek yang
+  masuk seluruhnya; satu kartu dihitung satu objek. Klik biasa tetap memilih container di
+  bawah pointer, dan container yang sudah terpilih bisa digeser.
+- Objek yang dikendalikan kode tidak ikut bergerak. Studio langsung memberi tahu saat objek
+  itu ditarik. Pada pilihan campuran, objek lain bergerak dan objek tersebut tetap di tempat.
 - Komponen date/range adalah satu unit logis: klik input, teks, atau tombol kalender
   memilih owner, bukan kontrol dalam yang terlepas.
 - Drag seleksi memperbarui kanvas langsung dan **tidak** me-reload preview; daftar Perubahan
@@ -245,7 +261,7 @@ external edit, lakukan re-analysis. Patch lama tidak boleh menimpa source yang b
 ## 8. Props, style, events, data, dan cakupan perubahan
 
 **Props:** literal string/number/boolean dan literal child text yang didukung dapat
-diubah. Untuk component project yang resolved, inspector membaca deklarasi
+diubah. Untuk component project yang resolved, **Props & event** membaca deklarasi
 prop TypeScript dan default destructuring JavaScript. Literal union menjadi pilihan,
 dan prop literal opsional yang belum ada dapat ditambahkan ke pemakaian JSX.
 Expression seperti `{customer.name}`, spread, dan controlled binding tetap dimiliki
@@ -253,18 +269,25 @@ source. Control yang terlihat tetap harus lolos validasi engine.
 Elemen teks HTML kosong yang didukung, seperti paragraph, dapat diberi teks pertama
 melalui **Isi teks**; expression dan container lain tetap perlu ditinjau di source.
 
-**Style/Layout:** lihat bukti asal inline declaration, class, CSS variable, atau
-stylesheet reference. Hanya source yang jelas dapat diedit. Class declaration
-berbeda dari computed cascade browser; resolusi seluruh cascade
-belum tersedia. Token unik di `:root` teratas dapat diubah lewat **Design token global**
-setelah diff-nya direview. Inline style edit memang perubahan inline, bukan klaim
-mengedit aturan global. Tailwind standalone build/dev didukung starter, tetapi
-adapter preview internal tidak memuat plugin Tailwind project.
-Di **Asal style**, pilih **Edit style inline ini** untuk memuat property inline dan
-nilainya ke editor. Ubah nilainya lalu simpan; asal class dan stylesheet perlu
-diedit melalui file source masing-masing.
+**Gaya:** urutan tab ini selalu sama: **Transform** (posisi, ukuran, geser, ratakan), **Isi
+teks**, **Teks** (preset, font, ukuran, warna, perataan), **Tampilan** (isi, garis, sudut),
+**Tata letak**, dan **Struktur**. Kolom menampilkan nilai yang ditulis langsung di source;
+**Dari CSS** berarti nilainya berasal dari class atau stylesheet. Perubahan masuk ke draft saat
+Enter ditekan atau kolom ditinggalkan, dan Esc mengembalikan nilai sebelumnya. Warna diterapkan
+satu kali, saat pemilih warna ditutup.
 
-**Events/Data/A11y:** callback prop yang dideklarasikan (atau event React native yang
+Jika beberapa objek dipilih, satu kolom mengubah semuanya, dan **Campuran** berarti nilainya
+berbeda. **Props & event → Lanjutan** menampilkan daftar properti CSS lain yang bisa ditulis.
+
+**Info** menunjukkan asal style: inline declaration, class, CSS variable, atau stylesheet
+reference. Hanya source yang jelas dapat diedit. Class declaration berbeda dari computed cascade
+browser; resolusi seluruh cascade belum tersedia. Token unik di `:root` teratas dapat diubah
+lewat **Design token global** setelah diff-nya direview. Inline style edit memang perubahan
+inline, bukan klaim mengedit aturan global; asal class dan stylesheet perlu diedit melalui file
+source masing-masing. Tailwind standalone build/dev didukung starter, tetapi adapter preview
+internal tidak memuat plugin Tailwind project.
+
+**Event:** callback prop yang dideklarasikan (atau event React native yang
 didukung) dapat ditambah/diganti dengan function yang sudah ditemukan pada owner.
 Function wajib sudah callable dalam scope source tersebut. Tool tidak otomatis
 membuat logic handler baru, imperative method component, backend action, hook logic,
@@ -287,19 +310,21 @@ Scope instance tidak boleh diam-diam diperluas menjadi perubahan token global.
 
 ## 9. Struktur tetap dan alternatif keyboard
 
-Rail kiri memiliki dua workspace yang sengaja dipisahkan:
+Panel kiri memiliki tiga tab:
 
-- **Halaman** berisi Tree source yang dibuka sesuai kebutuhan dan daftar File. Buka
-  folder, file, dan component React, lalu pilih container JSX tetap sebagai tempat penambahan.
-- **Component** hanya berisi component visual reusable, elemen dasar dengan ikon,
-  dan kartu **Target penyisipan terpilih**. Menu bisnis di folder `views`, `pages`,
-  `screens`, dan `routes` tetap berada di **Halaman**. Provider, context, hook, service,
-  store, dan utility tidak ditampilkan sebagai component visual. Folder reusable
-  seperti `components`, `ui`, `shared`, `common`, `controls`, `widgets`, dan
-  design-system lebih diutamakan. Tree source tidak diulang di sini.
+- **File** berisi folder, file source, dan component React milik project, lengkap dengan
+  pencarian. Klik component untuk membukanya di canvas; objeknya lalu tampil di Layer.
+- **Layer** berisi objek JSX dari component yang dibuka. Pilih container tetap sebagai tempat
+  penambahan.
+- **Tambah** berisi elemen dasar di urutan pertama, lalu component visual reusable milik project.
+  Menu bisnis di folder `views`, `pages`, `screens`, dan `routes` tetap berada di File. Provider,
+  context, hook, service, store, dan utility tidak ditampilkan. Folder reusable seperti
+  `components`, `ui`, `shared`, `common`, `controls`, `widgets`, dan design-system lebih
+  diutamakan.
 
-Pilih container di **Halaman**, buka **Component**, lalu drag item ke kartu target penyisipan
-atau langsung ke area Design.
+Buka **Tambah**, lalu drag item ke halaman. Container di bawah pointer diberi garis tepi dan
+item ditambahkan di sana. Jika container itu dikendalikan kode, dipakai container terdekat di
+luarnya yang bisa diedit. Cara lain: pilih container, lalu drag item ke kartu target penyisipan.
 Component project langsung menambahkan JSX dan relative import. Default export pola
 `memo(forwardRef(...))` dikenali. Component baru dipilih otomatis agar prop dan
 callback event dapat diatur. Klik item menjadi alternatif keyboard.
@@ -309,21 +334,22 @@ Kartu elemen dasar memakai ikon dan nama yang mudah dikenali seperti **Wadah**,
 perlu mengingat tag HTML. Ikon component project juga membedakan tanggal, combo,
 form, tabel, input, file, alert, dan layout yang umum.
 
-Pilih subtree JSX yang sudah ada lalu gunakan **Duplikasi component terpilih**. Pilih
+Pilih subtree JSX yang sudah ada lalu buka **Struktur** di tab **Gaya**. Pilih
 property literal `id`, `name`, `fromName`, `toName`, atau `*Id` di dalam subtree dan
-isi nilai baru. Salinan dibuat di samping original dengan identity tersebut diganti.
+isi nilai baru, kemudian pilih **Duplikasi**. Salinan dibuat di samping original dengan identity tersebut diganti.
 
-Penambahan elemen dasar juga dapat memakai nilai tetap yang diperiksa dan event aman yang
-mereferensikan function dalam scope. Aksi yang didukung masuk ke draft.
+**Elemen dengan pengaturan** di tab Tambah menambahkan elemen beserta nilai tetap yang diperiksa
+dan event aman yang mereferensikan function dalam scope. Aksi yang didukung masuk ke draft.
 Drag objek yang dipilih untuk memindahkannya. Tombol panah bergerak 1 px dan
 Ctrl/Command+panah bergerak 8 px. Ctrl/Command+klik memilih beberapa objek; drag salah
-satu objek untuk memindahkan kelompok. Layout menyediakan tombol ikon **Ratakan kiri**,
+satu objek untuk memindahkan kelompok. **Transform** menyediakan tombol ikon **Ratakan kiri**,
 **Ratakan kanan**, **Ratakan atas**, dan **Ratakan bawah**. Gunakan **Hapus objek terpilih**,
-Delete, atau Backspace untuk menghapus objek tetap yang didukung. Command/Ctrl+Z
+Delete, atau Backspace untuk menghapus satu atau beberapa objek tetap yang didukung dari
+layar yang sama dalam satu langkah. Command/Ctrl+Z
 mengembalikan perubahan terakhir. **Pindah ke atas** dan **Pindah ke bawah** mengubah urutan
 source. Tool tidak membuat logic handler baru.
 
-Repeated/conditional nodes, slot ambigu, nesting invalid, dan dynamic container
+Repeated nodes, struktur conditional nodes, slot ambigu, nesting invalid, dan dynamic container
 diblokir. Component private/unresolved dan required props tidak ditebak. Baca alasan
 locked lalu edit source jika operasi belum didukung.
 
@@ -344,18 +370,42 @@ dan jalankan pemeriksaan project sebelum push.
 
 ## 11. Shortcut dan aksesibilitas
 
-- **Esc:** clear selection atau tutup dialog aktif.
-- **Command/Ctrl+Z:** urungkan. **Command/Ctrl+Shift+Z** atau **Command/Ctrl+Y:** ulangi.
-- **Delete/Backspace:** hapus objek tetap terpilih yang didukung; Urungkan memulihkannya.
-- **Tombol panah:** pindahkan satu atau beberapa objek terpilih sejauh 1 px.
-- **Command/Ctrl+panah:** pindahkan satu atau beberapa objek terpilih sejauh 8 px.
-- **Command/Ctrl+klik** atau **Shift+klik:** tambah atau kurangi objek dari pilihan bersama.
-- **Tab/Shift+Tab:** berpindah control/dialog.
-- Fokus panel separator lalu gunakan tombol panah untuk resize.
-- Gunakan tombol pindah dan tambah sebagai alternatif drag-and-drop.
+Klik canvas atau objeknya lebih dulu supaya canvas menerima tombol. Di Mac, pakai **Command**
+untuk **Ctrl** dan **Option** untuk **Alt**. Daftar yang sama ada di aplikasi: **?** →
+**Shortcut keyboard** di editor React, dan **Panduan report** → **Shortcut keyboard** di
+Studio Laporan.
 
-Cmd/Ctrl+S, simpan otomatis, dan command palette belum tersedia di editor React. Undo bawaan
-browser pada text input tetap bekerja saat mengetik di dalam field.
+| Aksi | Editor React | Report native | Report `.yrf` |
+| --- | --- | --- | --- |
+| Tambah atau keluarkan objek dari pilihan | Shift+klik atau Ctrl+klik | Shift+klik atau Ctrl+klik | Shift+klik atau Ctrl+klik |
+| Buat kotak seleksi | Tarik dari area kosong | Tarik dari area kosong | – |
+| Geser pilihan | Panah: 1 px | Panah: 1 mm | Panah: sekitar 1 mm |
+| Geser lebih jauh | Ctrl+panah: 8 px | Shift+panah: 5 mm | Shift+panah: sekitar 5 mm |
+| Ubah ukuran | – | Alt+panah: 1 mm; Alt+Shift+panah: 5 mm | – |
+| Geser atau ubah ukuran tanpa pembulatan | – | Tahan Alt saat menarik | – |
+| Edit teks di halaman | – | Klik dua kali atau Ctrl+E | Klik dua kali membuka kolom caption |
+| Duplikasi | – | Ctrl+D | – |
+| Hapus | Delete atau Backspace | Delete atau Backspace | – |
+| Urungkan | Ctrl+Z | Ctrl+Z | Ctrl+Z |
+| Ulangi | Ctrl+Shift+Z atau Ctrl+Y | Ctrl+Shift+Z atau Ctrl+Y | Ctrl+Shift+Z |
+| Sembunyikan atau tampilkan panel samping | Tab, setelah klik di canvas | Tab, setelah klik di canvas | Tab, setelah klik di canvas |
+| Ubah kolom angka | Panah atas/bawah: 1; dengan Shift: 10 | Panah atas/bawah: 1; dengan Shift: 10 | Panah atas/bawah: 1; dengan Shift: 10 |
+| Terapkan atau kembalikan isian | Enter atau pindah dari kolom; Esc mengembalikan | Enter atau pindah dari kolom; Esc mengembalikan | Enter atau pindah dari kolom; Esc mengembalikan |
+| Simpan | – | Ctrl+S | – |
+| Cari di Kode | Ctrl+F; Enter dan Shift+Enter berpindah hasil | – | – |
+| Batalkan geseran | Esc | Esc | Esc |
+
+Tombol ini berlaku di seluruh aplikasi:
+
+- **Esc** menutup dialog aktif. Di editor React, tombol ini juga mengosongkan pilihan.
+- **Tab/Shift+Tab** berpindah antar kontrol dan di dalam dialog.
+- **Tombol panah** mengubah lebar panel saat pemisahnya terfokus dan menelusuri tree source.
+
+Saat kamu mengetik di kolom teks, Ctrl+Z, Ctrl+Y, dan Ctrl+D berlaku untuk kolom itu dan tidak
+mengubah canvas. Ctrl+S tetap menyimpan report native. Tombol pindah dan tambah tersedia
+sebagai alternatif drag-and-drop.
+
+Cmd/Ctrl+S, simpan otomatis, dan command palette belum tersedia di editor React.
 
 ![Theme dark Studio](screenshots/dark.png)
 
@@ -368,10 +418,10 @@ browser pada text input tetap bekerja saat mengetik di dalam field.
 | Warning source non-UTF-8 | File yang disebutkan dilewati dengan aman; konversi secara eksplisit memakai editor yang memahami encoding jika file harus diperiksa atau diedit |
 | Preview kosong/gagal | Cek entry/dependency, Masalah/Console, provider, dan batas adapter |
 | Element locked | Baca alasan source/editability; pakai Code atau VS Code |
-| Klik terlihat tidak memilih apa pun | Pastikan mode Design dan cari garis ungu tebal serta label DIPILIH; hover hanya memakai garis putus-putus |
-| Objek baru ingin dihapus | Pilih objek, buka Layout, lalu gunakan Hapus objek terpilih atau Delete/Backspace |
+| Klik terlihat tidak memilih apa pun | Pastikan mode Design dan cari garis biru dengan nama objeknya; hover tidak menampilkan nama |
+| Objek baru ingin dihapus | Pilih objek, lalu gunakan ikon tempat sampah di sebelah namanya pada panel kanan atau Delete/Backspace |
 | Command/Ctrl+Z tidak bekerja | Selesaikan edit field aktif; setelah Simpan, hanya penyimpanan satu file yang bisa dibatalkan dan perubahan file dari luar akan memblokirnya |
-| Menu bisnis muncul di Component | Periksa ulang project setelah update; views/pages/screens/routes berada di Halaman, sedangkan Component hanya untuk component visual reusable |
+| Menu bisnis muncul di Tambah | Periksa ulang project setelah update; views/pages/screens/routes berada di File, sedangkan Tambah hanya untuk component visual reusable |
 | Edit langsung ditolak | Re-analyze; periksa scope, tipe, hash, export, dan nesting |
 | Aplikasi memanggil backend | Stop preview dan gunakan fixture/environment test |
 | Board membutuhkan provider | Pilih provider lokal yang kompatibel melalui **Provider preview** |
@@ -400,7 +450,8 @@ sponsor, afiliasi, dukungan resmi, atau penyalinan source.
 
 - **Board:** scenario component lokal yang terisolasi.
 - **Canvas:** area preview berjalan.
-- **Inspector:** kontrol dan informasi untuk source terpilih.
+- **Layer:** objek JSX dari component yang dibuka, atau bagian dan objek pada laporan.
+- **Panel kanan (inspector):** pengaturan dan informasi objek terpilih.
 - **Props:** input component.
 - **Lokasi source:** hubungan element yang tampil dengan file dan bagian JSX asalnya.
 - **Asal style:** informasi tempat aturan style ditulis.
@@ -430,12 +481,12 @@ Membuka project tidak berarti seluruh jenis laporan dapat diedit. `.report.json`
 
 | Bagian | Gunanya |
 | --- | --- |
-| Kiri: template, file, struktur, data contoh | Pilih laporan, band, objek, dan data contoh. |
+| Kiri: **Layer**, **Tambah**, **File**, **Data** | Pilih bagian dan objek, tambah objek, buka laporan, serta isi data contoh dan parameter. |
 | Tengah: canvas | Lihat halaman, pilih objek, lalu tarik untuk memindahkan atau tarik handle di tepi untuk mengubah ukuran. |
-| Kanan: properti | Ubah isi, posisi, ukuran, warna, font, dan properti lain sesuai jenis objek. |
+| Kanan: pengaturan objek terpilih | Ubah isi, posisi, ukuran, warna, font, dan properti lain sesuai jenis objek. |
 | Atas: Desain, Kode, Pratinjau | Susun tampilan, lihat/edit JSON native, atau lihat hasil dengan data contoh. |
 
-Untuk menambah objek native, klik tombol objek atau tarik dari palet ke band yang sesuai. Klik objek untuk memilihnya. Tarik handle pada tepi/sudut untuk mengubah ukuran; gunakan kolom ukuran bila butuh angka tepat. Gunakan Undo jika salah. Snap membantu merapikan posisi; matikan bila tidak diperlukan. Tidak semua objek atau format mendukung semua operasi.
+Untuk menambah objek native, buka **Tambah** di kiri, lalu klik objeknya atau tarik ke band yang sesuai. Klik objek untuk memilihnya. Tarik handle pada tepi/sudut untuk mengubah ukuran; gunakan kolom ukuran bila butuh angka tepat. Gunakan Undo jika salah. Snap membantu merapikan posisi; matikan bila tidak diperlukan. Tidak semua objek atau format mendukung semua operasi.
 
 ### Data contoh dan pengulangan
 
@@ -487,7 +538,7 @@ panduan ini juga menyertakan nama English agar mudah dicari.
 2. Di **Template**, pilih **Invoice / faktur**. Pilih **Gaya / Style family**, misalnya
    Corporate Navy, isi **Nama file / File name**, lalu tekan **Buat laporan / Create report**.
    Perubahan desain disimpan sebagai `.report.json` di folder laporan.
-3. Lihat **Struktur / Structure** di kiri. Setiap *band* adalah bagian halaman,
+3. Lihat **Layer / Layers** di kiri. Setiap *band* adalah bagian halaman,
    misalnya header, detail, atau footer; nama objek ada di bawah band-nya. Klik nama
    objek untuk menemukannya di canvas. Klik area kertas kosong untuk kembali ke
    pengaturan halaman di panel kanan.
@@ -514,13 +565,15 @@ Klik area kosong jika ingin kembali mengatur kertas.
 
 ### Menambah, memindahkan, dan mengubah ukuran
 
-1. Di panel kiri, temukan **Struktur / Structure** lalu pilih band tujuan.
+1. Di panel kiri, buka **Layer / Layers** dan pilih band tujuan, lalu buka **Tambah / Add**.
 2. Untuk drag and drop, tekan dan tahan **Tambah teks / Add text**, tarik ke dalam
    band di kertas, lalu lepaskan. Objek baru muncul dan dipilih. Cara lain: klik
    tombol tersebut untuk menambah objek di band yang dipilih.
-3. Pilih objek pada canvas atau namanya di Struktur. Tarik bagian tengah objek
+3. Pilih objek pada canvas atau namanya di Layer. Tarik bagian tengah objek
    untuk memindahkannya. Untuk resize, tarik kotak kecil pada sisi atau sudut
-   objek; periksa nilai X/Y/L/T di kanan agar hasilnya tepat.
+   objek; periksa nilai X/Y/L/T di kanan agar hasilnya tepat. Tarik ke bagian lain untuk
+   memindahkannya ke sana; objek yang tidak muat kembali ke tempatnya disertai pesan.
+   Beberapa objek terpilih menjaga jaraknya dan berhenti di tepi area cetak.
 4. Coba juga **Tambah kotak**, **Tambah garis**, dan **Tambah gambar**. Duplikasi objek terpilih
    dengan tombol duplikasi bila tersedia atau `Cmd+D` di Mac / `Ctrl+D` di Windows.
    Hapus lewat **Hapus elemen**. Gunakan Undo bila salah.
@@ -530,13 +583,13 @@ Klik area kosong jika ingin kembali mengatur kertas.
 Contoh: tarik **Tambah teks** ke band header, isi `INVOICE LATIHAN`, set L `80`, T
 `10`, ukuran font `16`, dan warna biru. Simpan, lalu buka Pratinjau untuk memeriksa
 apakah tulisan terbaca dan berada di tempat yang benar. Gerakan di editor berlaku
-untuk laporan native; inspector `.yrf` memiliki kemampuan berbeda di bawah.
+untuk laporan native; editor `.yrf` memiliki kemampuan berbeda di bawah.
 
 | Shortcut saat canvas aktif | Fungsi |
 | --- | --- |
-| Tombol panah | Pindahkan objek terpilih 1 mm; tambahkan Shift untuk 5 mm. |
+| Tombol panah | Pindahkan semua objek terpilih 1 mm; tambahkan Shift untuk 5 mm. |
 | Alt + panah | Ubah lebar/tinggi; tambahkan Shift untuk langkah 5 mm. |
-| Delete / Backspace | Hapus objek terpilih. |
+| Delete / Backspace | Hapus semua objek terpilih. |
 | Cmd/Ctrl + Z; Cmd/Ctrl + Shift + Z atau Y | Undo; Redo. |
 | Cmd/Ctrl + D; Cmd/Ctrl + S | Duplikasi; simpan. |
 | Cmd/Ctrl + E | Mulai edit objek yang mendukung edit teks. |
@@ -566,7 +619,7 @@ gambar. Gambar disimpan di source; jangan masukkan gambar rahasia ke dokumen yan
 
 **Data contoh** adalah nilai untuk mencoba laporan; data ini bukan koneksi otomatis
 ke database produksi. Pada contoh berikut `invoice` adalah satu objek, sedangkan
-`lines` adalah daftar dua baris. Di panel kiri **Data contoh / Sample data**,
+`lines` adalah daftar dua baris. Di tab **Data** pada panel kiri, bagian **Data contoh / Sample data**,
 ganti isinya dengan JSON berikut:
 
 ```json
@@ -579,7 +632,7 @@ ganti isinya dengan JSON berikut:
 }
 ```
 
-1. Dalam template invoice, pilih field pelanggan dari Struktur/canvas dan periksa
+1. Dalam template invoice, pilih field pelanggan dari Layer atau canvas dan periksa
    **Path binding** `invoice.customerName`. Pratinjau seharusnya membaca `Toko Contoh`.
 2. Pilih tabel dan pastikan **Dataset** adalah `lines`. Buka **Pratinjau** lalu periksa
    apakah dua baris Buku dan Pensil muncul pada kolom yang cocok. Jika tidak,
@@ -623,13 +676,13 @@ orientasi, dan margin ada di panel Halaman seperti dijelaskan di atas.
 ### Latihan membuka dan mengubah `.yrf`
 
 Saat file terbuka, objek teks pertama dipilih otomatis. Klik objek lain pada halaman
-atau Struktur. Ubah **Teks** di kanan, lalu pilih **Simpan**. Double-click
+atau Layer. Ubah **Teks** di kanan, lalu pilih **Simpan**. Double-click
 objek teks juga memfokuskan kolom teks. Untuk textbox dengan properti `dataField`,
 kolom **Field data** mengubah nama binding yang sudah ada. Garis yang menyimpan
 titik ujung dapat dipilih dan dipindahkan. Perubahan
 textbox/binding bersifat eksperimental dan perlu diuji di runtime vendor.
 
-Di **Palet** sebelah kiri, klik **Teks**, **Field**, **Kotak**, atau **Garis** untuk
+Di tab **Tambah** sebelah kiri, klik **Teks**, **Field**, **Kotak**, atau **Garis** untuk
 menambah ke band objek terpilih, atau tarik tombol ke band pada halaman. Pilih objek
 untuk mengubah teks, posisi, ukuran, binding, dan properti string/angka/boolean yang ada di
 panel kanan. Nilai terstruktur dapat diubah melalui **Kode**. Klik **Simpan**
@@ -640,11 +693,11 @@ kamu menyimpan laporan.
 1. Tekan **YRF (.yrf)**, pilih folder, lalu pilih file dari daftar; atau masukkan
    path file dan tekan **Buka .yrf**. **Desain (perkiraan)** memperlihatkan
    perkiraan proporsi, bukan hasil cetak vendor yang pasti.
-2. Pilih objek pada Struktur atau canvas. Objek yang didukung bisa digeser dan
+2. Pilih objek pada Layer atau canvas. Objek yang didukung bisa digeser dan
    di-resize dengan delapan handle; **Teks** dan `left`, `top`, `width`, `height`
    tetap tersedia untuk nilai tepat. Geometri memakai unit mentah vendor yang belum
    terverifikasi. Gunakan **Halaman desain** jika file memiliki beberapa halaman eksplisit.
-   Untuk jenis khusus, Properti mengaktifkan bidang yang didukung. Nilai eksplisit Code 128
+   Untuk jenis khusus, panel kanan mengaktifkan bidang yang didukung. Nilai eksplisit Code 128
    dan QR memperbarui simbol di kanvas. Pilih subreport yang menunjuk `.yrf` dalam folder
    yang sama untuk memakai tombol **Buka YRF tertaut**.
 3. Tekan **Simpan** untuk menulis ke file yang dibuka setelah pemeriksaan hash.
@@ -674,7 +727,7 @@ kamu menyimpan laporan.
 
 ## Report Studio
 
-Buka **Studio Laporan** dari Home. Gunakan **Panduan report** di workspace native maupun YRF untuk petunjuk singkat. Buka atau tutup band Struktur dengan panah; memilih objek akan membuka band-nya.
+Buka **Studio Laporan** dari Home. Gunakan **Panduan report** di workspace native maupun YRF untuk petunjuk singkat. Buka atau tutup band di **Layer** dengan panah; memilih objek akan membuka band-nya.
 
 1. Pilih **Buka laporan yang ada** untuk memilih folder laporan dan memindainya secara
    lokal. Pada **Buat laporan baru**, gunakan **Pilih folder laporan** untuk mengubah
@@ -682,32 +735,28 @@ Buka **Studio Laporan** dari Home. Gunakan **Panduan report** di workspace nativ
 2. Sidebar menampilkan file native `.report.json` dan `.yrf` dengan badge kecil serta path
    relatif. Pencarian dan **Muat ulang** bersifat lokal; scan tidak menulis file.
 3. Workspace memiliki **Desain**, **Kode**, dan **Pratinjau**. Desain mendukung geser,
-   delapan handle resize, snap 1 mm (toggle atau tahan Alt), palet drag/klik untuk teks,
+   delapan handle resize, snap 1 mm (toggle atau tahan Alt), drag/klik dari **Tambah** untuk teks,
    field, tabel, formulir, gambar, kotak dan garis, plus properti, parameter dan band ulang.
 4. Pilih objek lalu buka **Kode** untuk menuju entri JSON objek tersebut. Draf
    terakhir yang valid tetap tersedia jika JSON gagal divalidasi.
    Simpan bersifat eksplisit dan ditolak selama draf Kode belum diterapkan.
-5. Inspector dibuka dengan toolbar format: preset gaya (Body/Heading/List/Caption),
-   tebal, miring, garis bawah, coret, daftar butir/nomor, rata kanan-kiri, tinggi baris,
-   jarak huruf, tebal/warna garis, bungkus teks, dan rotasi. Pilih beberapa objek dengan
-   Shift/Cmd-click untuk meratakan, mengelompokkan, menggeser bersama, atau menghapusnya.
-   Palet dikelompokkan (Teks & data, Tata letak, Tabel) dengan ikon dan bisa dilipat;
-   Struktur melipat setiap band agar laporan panjang tetap rapi. Baris **Gaya** menerapkan
-   preset (Judul, Teks isi, Redup, Aksen, Kartu, Bahaya, plus List/Caption/Sorot/Header
-   tabel untuk report). Palet **Component** di workspace React punya baris Gaya yang sama,
-   dan pilihannya masuk ke draft. File `.yrf` yang sudah ada juga punya
-   palette Gaya dan kontrol gaya (tebal/miring/garis bawah, ukuran, warna, perataan) yang
-   mengubah string `style` vendor dan memperbarui kanvas perkiraan; pilih beberapa objek
-   dengan Shift/Cmd-click untuk meratakannya, lalu **Simpan**.
+5. Urutan panel kanan selalu sama: **Transform**, **Isi dan data**, **Teks**, **Tampilan**,
+   **Tata letak**, dan **Lanjutan**. **Teks** berisi preset gaya, font, ukuran, tebal, miring,
+   garis bawah, coret, daftar, perataan, tinggi baris, jarak huruf, dan bungkus teks. Pilih
+   beberapa objek dengan Shift/Ctrl/Cmd+klik untuk meratakan, mengelompokkan, menggeser, atau
+   menghapusnya; satu kolom lalu mengubah semuanya, dan **Campuran** berarti nilainya berbeda.
+   Tanpa pilihan, panel menampilkan halaman dan bagian yang dipilih.
+   Panel kiri berisi **Layer**, **Tambah**, **File**, dan **Data**. File `.yrf` memakai susunan
+   yang sama tanpa tab Data. Kontrol gayanya mengubah string `style` vendor dan memperbarui
+   kanvas perkiraan; pilih **Simpan** jika sudah selesai.
    Edit tidak lagi meminta konfirmasi satu per satu: ubah apa pun, lalu **Simpan** untuk
    finalisasi (atau **Save & Build** untuk juga menjalankan `npm run build`). Undo/Redo
    berupa ikon (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z); **Tampilkan draft** dan **Buang draft** ada di **⋯**.
    Keluar saat ada draft memunculkan **Simpan & keluar**, **Buang & keluar**, atau **Tetap di project**.
-   Panel report bisa di-resize dan dibuka/tutup; objek `.yrf` punya Lapisan (Depan/Belakang/
-   Naik/Turun) dan warna Teks/Isi/Garis berlabel. Template baru **Pra-analisis kredit** dan **Memo persetujuan** menambahkan halaman
+   Panel samping bisa diubah lebarnya dan dilipat. Template baru **Pra-analisis kredit** dan **Memo persetujuan** menambahkan halaman
    ringkasan, header tabel dua tingkat, baris tersorot, narasi dan area tanda tangan. Di
-   Struktur gunakan ↑/↓ untuk mengubah urutan bagian dan **Pindah halaman sebelum** untuk
-   memulai halaman baru. Header laporan punya tombol **Keluar** eksplisit. Aksi hapus berwarna merah.
+   Layer gunakan ↑/↓ untuk mengubah urutan bagian dan **Pindah halaman sebelum** untuk
+   memulai halaman baru. Header laporan punya satu tombol **Kembali ke beranda**.
 6. `.yrf` dibuka di studio yang sama. Desain menampilkan perkiraan, dan perubahan
    di Kode divalidasi saat disimpan. **Urungkan** dan **Ulangi** di Desain berlaku
    untuk draft. **Simpan** memperbarui file yang dibuka setelah pemeriksaan hash.
@@ -720,12 +769,6 @@ kanvas yang ambigu, lihat **Kemungkinan lokasi source**. **Tutup tab, pertahanka
 draft** menyimpan perubahan di draft proyek. **Buang draft** juga menghapus
 snapshot pemulihan proyek.
 
-Pada editor React, tab **Style** memiliki **Palet format** untuk memilih properti
-seperti font, warna, border, garis bawah, wrap dan rotation; masukkan nilai CSS lalu
-pilih **Terapkan ke draft**. Contoh: pilih `Underline / strikethrough`, masukkan
-`underline`, lalu terapkan. Pilih **Tampilkan draft** untuk memperbarui canvas dan
-**Simpan** untuk menulis source. Palet ini bekerja pada elemen dengan operasi style yang
-tersedia; ia belum menyediakan preset laporan atau pembuatan daftar otomatis.
 Di Report Studio, Perataan dan Grup tersedia untuk pilihan dalam band yang sama;
 pilih objek pada satu band agar posisi tidak bergeser keliru antarbagian halaman.
 
@@ -737,22 +780,21 @@ flowchart LR
   H --> S[Studio Laporan]
   R --> P[Pilih project dan analisis]
   P --> C[Pilih komponen di canvas]
-  C --> I[Ubah properti atau event]
+  C --> I[Ubah gaya, props, atau event]
   I --> V[Review dan uji perubahan]
   S --> F[Pilih folder laporan]
   F --> L[Pilih laporan dari daftar]
   L --> D[Desain: pilih, drag, resize]
-  D --> A[Palet: tambah objek]
-  A --> O[Properti: ubah nilai]
+  D --> A[Tab Tambah: tambah objek]
+  A --> O[Panel kanan: ubah nilai]
   O --> W[Simpan]
   W --> T[Periksa hasil dan data]
 ```
 
-Di React, **Component** menyediakan komponen dan elemen yang dapat ditambahkan ke
-container yang didukung. Di Report Studio, palet dan daftar objek dikelompokkan;
-buka atau tutup kelompok untuk mengurangi scroll. Klik objek pada kertas untuk
-melihat propertinya, atau pilih dari struktur di kiri. **Hapus objek** menghapus
-objek terpilih dari draft; **Keluar** meminta keputusan jika ada perubahan belum disimpan.
+Kedua workspace memakai panel samping yang sama. **Tambah** di kiri berisi objek yang bisa
+ditaruh, dan **Layer** berisi objek yang sudah ada. Kelompoknya bisa dilipat dan aplikasi
+mengingat mana yang dilipat. Pilih objek pada kertas atau di Layer untuk mengubahnya di kanan.
+**Kembali ke beranda** meminta keputusan jika ada perubahan belum disimpan.
 Untuk `.yrf`, Desain menampilkan perkiraan. Gunakan **Urungkan** dan **Ulangi**
 untuk mengelola draft. **Simpan** memperbarui file yang dibuka setelah pemeriksaan
 hash. Periksa hasil cetak di WaiReport sebelum digunakan.
@@ -764,7 +806,8 @@ atau tombol zoom. Garis putus-putus oranye menandai batas kertas. **Tampilkan te
 memunculkan objek dan bagian yang tidak dicetak WaiReport; tampilannya dibuat pudar.
 
 Shift-klik beberapa objek untuk memilihnya, lalu geser salah satu untuk memindahkan semuanya
-atau gunakan tombol perataan. Pilih **Simpan** untuk menulis perubahan.
+atau gunakan tombol perataan. Tombol panah menggeser pilihan sekitar 1 mm, atau 5 mm dengan
+Shift. Pilih **Simpan** untuk menulis perubahan.
 
 ### YRF: gambar dan layout statis
 
@@ -775,7 +818,7 @@ objek terpisah sebagai susunan statis. Periksa hasilnya di WaiReport.
 
 ### Kolom dan baris tabel native
 
-Pilih tabel native untuk mengatur kolom pada Properti: field data, judul, lebar relatif, perataan dan format angka. Tambah atau hapus baris statis saat path binding kosong, atau isi path dataset untuk menggunakan sample data. Atur warna header dan garis, tebal garis, dan tinggi baris. Simpan, buka kembali, lalu periksa Preview dan warning PDF untuk nilai terpotong. Nilai persen memakai angka persen (13,5 ditulis 13.5 dan tampil 13,50%).
+Pilih tabel native untuk mengatur kolom di panel kanan: field data, judul, lebar relatif, perataan dan format angka. Tambah atau hapus baris statis saat path binding kosong, atau isi path dataset untuk menggunakan sample data. Atur warna header dan garis, tebal garis, dan tinggi baris. Simpan, buka kembali, lalu periksa Preview dan warning PDF untuk nilai terpotong. Nilai persen memakai angka persen (13,5 ditulis 13.5 dan tampil 13,50%).
 
 
 Untuk membuat total, pilih Field native dan isi dataset serta field seperti `lines.amount` pada **Buat total**. Pilih **Gunakan rumus total**, lalu Preview dengan sample data. Untuk group footer, `group.amount` memakai grup saat ini. Periksa hasil dan pembulatan dengan perhitungan independen.
@@ -796,7 +839,7 @@ Untuk menandai baris tabel, pilih tabel dan atur **Baris tabel bersyarat**, misa
 3. Pada **Gabung sel isi**, pilih **Tambah gabungan**. Isi baris dan kolom awal (keduanya dimulai dari 1), serta jumlah baris dan kolom yang digabung. Nilai yang tampil berasal dari sel pertama; rentang gabungan tidak boleh bertumpuk.
 4. Isi **Data contoh**, buka **Pratinjau**, dan periksa setiap halaman sebelum menyimpan atau ekspor. HTML menjaga gabungan beberapa baris tetap bersama jika muat di satu halaman. Jika tidak muat, sel ditampilkan terpisah. PDF dan format lain dapat menyederhanakan hasil dan menampilkan warning.
 
-Di **Struktur**, buka bagian untuk mengganti nama dan mengubah urutan layer objek di bagian tersebut. Pilih field data untuk memilih field dari sample data yang tersedia, atau isi binding path secara manual.
+Di **Layer**, buka bagian untuk mengganti nama dan mengubah urutan layer objek di bagian tersebut. Pilih field data untuk memilih field dari sample data yang tersedia, atau isi binding path secara manual.
 
 Daftar **Lapisan** untuk laporan native menampilkan objek pada bagian terpilih; objek
 teratas berada paling depan. Pilih baris untuk memilih objek, cari berdasarkan tipe

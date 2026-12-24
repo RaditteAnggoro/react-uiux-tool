@@ -128,44 +128,22 @@ try {
   });
   console.log("Captured docs/screenshots/analysis.png");
   await page.getByRole("button", { name: "Start local preview" }).click();
+  // The right panel names the object once the click on the canvas has reached the Studio.
+  const selected = (tag) => page.locator(".ui-object-name").filter({ hasText: tag }).waitFor();
 
   const frame = page.frameLocator('iframe[title="Live preview"]');
   await frame.getByRole("button", { name: "Create project" }).waitFor();
+  await page.locator('.frame-shell[aria-busy="false"]').waitFor();
   await frame.getByRole("button", { name: "Create project" }).click();
-  await page.getByRole("tab", { name: "Layout" }).click();
+  await selected("button");
   await page.screenshot({
     path: path.join(outputDir, "canvas-inspector.png"),
     fullPage: true,
   });
   console.log("Captured docs/screenshots/canvas-inspector.png");
 
-  await page
-    .locator(".icon-rail")
-    .getByRole("button", { name: "Pages" })
-    .click();
-  const explorer = page.locator(".source-explorer");
-  await explorer.getByRole("treeitem", { name: "src" }).click();
-  await explorer.getByRole("treeitem", { name: /App\.tsx/ }).click();
-  await explorer.locator(".component-row", { hasText: "App" }).click();
-  await explorer
-    .locator(".explorer-name", { hasText: /^div$/ })
-    .first()
-    .locator("..")
-    .click();
-  await explorer
-    .locator(".explorer-name", { hasText: /^main$/ })
-    .first()
-    .locator("..")
-    .click();
-  await explorer
-    .locator(".explorer-name", { hasText: /^section$/ })
-    .first()
-    .locator("..")
-    .click();
-  await page
-    .locator(".icon-rail")
-    .getByRole("button", { name: "Components" })
-    .click();
+  await frame.locator(".welcome-section").click({ position: { x: 300, y: 6 } });
+  await page.getByRole("tab", { name: "Add", exact: true }).click();
   await page.locator(".component-drop-target.ready").waitFor();
   await page.locator('.frame-shell[aria-busy="false"]').waitFor();
   await frame.getByRole("button", { name: "Create project" }).waitFor();
@@ -175,11 +153,9 @@ try {
   });
   console.log("Captured docs/screenshots/component-palette.png");
 
-  await page
-    .locator(".icon-rail")
-    .getByRole("button", { name: "Pages" })
-    .click();
+  await page.getByRole("tab", { name: "Layers", exact: true }).click();
   await frame.getByText("Website redesign").click();
+  await selected("strong");
   await page.screenshot({
     path: path.join(outputDir, "unsupported.png"),
     fullPage: true,

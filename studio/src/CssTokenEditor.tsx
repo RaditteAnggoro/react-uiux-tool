@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { AnalysisReport } from "../../src/engine/types";
 import type { Key } from "./i18n";
+import { PropertyRow, Section } from "./ui/panel";
 
 export default function CssTokenEditor({ report, disabled, tr, onReview }: {
   report: AnalysisReport;
@@ -16,12 +17,10 @@ export default function CssTokenEditor({ report, disabled, tr, onReview }: {
   const token = available.find(token => token.name === name);
   const file = report.files.find(file => file.file === token?.source.file);
   if (!report.styleTokens.length) return null;
-  return <details className="inspector-section">
-    <summary>{tr("token")}</summary>
-    <p className="small muted">{tr(available.length ? "cssTokenRule" : "cssTokenUnavailable")}</p>
+  return <Section id="react-tokens" title={tr("token")} open={false}>
+    <p className="ui-hint">{tr(available.length ? "cssTokenRule" : "cssTokenUnavailable")}</p>
     {available.length > 0 && <>
-      <label className="field">
-        <span>{tr("cssTokenName")}</span>
+      <PropertyRow label={tr("cssTokenName")}>
         <select value={token?.name ?? ""} disabled={disabled} onChange={event => {
           const next = available.find(item => item.name === event.target.value);
           setName(next?.name ?? "");
@@ -30,15 +29,15 @@ export default function CssTokenEditor({ report, disabled, tr, onReview }: {
           <option value="">{tr("cssTokenChoose")}</option>
           {available.map(item => <option key={item.name} value={item.name}>{item.name} · {item.source.file}</option>)}
         </select>
-      </label>
+      </PropertyRow>
       {token && file && <>
-        <p className="small muted"><code>{token.selector} · {token.source.file}:{token.source.line}</code></p>
-        <label className="field"><span>{tr("cssTokenValue")}</span>
+        <p className="ui-hint"><code>{token.selector} · {token.source.file}:{token.source.line}</code></p>
+        <PropertyRow label={tr("cssTokenValue")}>
           <input value={value} maxLength={160} onChange={event => setValue(event.target.value)} disabled={disabled} />
-        </label>
-        <button type="button" className="button full" disabled={disabled || !value.trim() || value.trim() === token.value}
+        </PropertyRow>
+        <button type="button" className="ui-button" disabled={disabled || !value.trim() || value.trim() === token.value}
           onClick={() => onReview({ file: file.file, name: token.name, value, expectedHash: file.hash })}>{tr("cssTokenReview")}</button>
       </>}
     </>}
-  </details>;
+  </Section>;
 }

@@ -21,6 +21,7 @@ import type {
   ComponentInfo,
   AnalysisReport,
 } from "./types.js";
+import { STYLE_KEYS } from "./style-keys.js";
 const INSERT_TAGS = new Set([
   "div",
   "section",
@@ -64,63 +65,6 @@ const VOID = new Set([
   "source",
   "track",
   "wbr",
-]);
-const STYLE_KEYS = new Set([
-  "color",
-  "background",
-  "backgroundColor",
-  "padding",
-  "paddingTop",
-  "paddingRight",
-  "paddingBottom",
-  "paddingLeft",
-  "margin",
-  "marginTop",
-  "marginRight",
-  "marginBottom",
-  "marginLeft",
-  "width",
-  "height",
-  "minWidth",
-  "maxWidth",
-  "minHeight",
-  "maxHeight",
-  "display",
-  "position",
-  "top",
-  "right",
-  "bottom",
-  "left",
-  "gap",
-  "rowGap",
-  "columnGap",
-  "fontSize",
-  "fontFamily",
-  "fontStyle",
-  "fontWeight",
-  "lineHeight",
-  "letterSpacing",
-  "textAlign",
-  "textDecorationLine",
-  "whiteSpace",
-  "transform",
-  "border",
-  "borderColor",
-  "borderWidth",
-  "borderStyle",
-  "borderRadius",
-  "boxShadow",
-  "opacity",
-  "overflow",
-  "overflowX",
-  "overflowY",
-  "flex",
-  "flexDirection",
-  "flexWrap",
-  "alignItems",
-  "justifyContent",
-  "gridTemplateColumns",
-  "gridTemplateRows",
 ]);
 const STYLE_ENUMS: Record<string, string[]> = {
   display: [
@@ -544,6 +488,8 @@ export async function createPatch(
     fail(element.reasons.join(" ") || "Element is read-only.");
   if (["insert", "duplicate"].includes(request.operation) && element.dynamic)
     fail("Dynamic or repeated JSX cannot be changed structurally.");
+  if (element.dynamic && !element.operations.includes(request.operation))
+    fail(element.reasons.join(" "));
   const component = report.components.find(
     (c) => c.id === element.ownerComponent,
   );
@@ -1076,24 +1022,13 @@ export async function createPatch(
   };
 }
 
-export async function createMultiStylePatch(
-  root: string,
-  requests: Array<{
-    file: string;
-    elementId: string;
-    expectedHash: string;
-    name: string;
-    value: string | number;
-    scope: "instance" | "shared";
-    confirmScope?: boolean;
-  }>,
-): Promise<SourcePatch> {
-  // Two properties (horizontal and vertical) for up to 100 objects.
-  if (requests.length < 2 || requests.length > 200)
-    fail("Choose between 2 and 100 objects to change together.");
+type GroupTarget = Pick<PatchRequest, "file" | "elementId" | "expectedHash" | "confirmScope"> & { scope: "instance" | "shared" };
+
+/** Checks a whole selection against one analysis of the current source. */
+async function resolveGroup<T extends GroupTarget>(root: string, requests: T[], operation: "style" | "remove", unavailable: string) {
   const file = requests[0]!.file;
   if (requests.some((request) => request.file !== file))
-    fail("Grouped positioning is limited to items in the same source file.");
+    fail("Grouped changes are limited to items in the same source file.");
   const before = await readProjectFile(root, file);
   const beforeHash = hashSource(before);
   if (requests.some((request) => request.expectedHash !== beforeHash))
@@ -1105,8 +1040,7 @@ export async function createMultiStylePatch(
         candidate.id === request.elementId && candidate.source.file === file,
     );
     if (!element) fail("Unknown grouped source node; re-analyze the project.");
-    if (!element.operations.includes("style"))
-      fail("One of the selected items cannot be positioned safely.");
+    if (!element.operations.includes(operation)) fail(unavailable);
     const component = report.components.find(
       (candidate) => candidate.id === element.ownerComponent,
     );
@@ -1123,7 +1057,22 @@ export async function createMultiStylePatch(
     if (sharedImplementation && request.scope !== "shared")
       fail("A grouped item requires confirmed shared scope.");
     if (request.scope === "shared" && request.confirmScope !== true)
-      fail("Shared component positioning requires explicit scope confirmation.");
+      fail("Changing a shared component requires explicit scope confirmation.");
+    return { request, element, component, knownUsages };
+  });
+  return { file, before, beforeHash, resolved };
+}
+
+export async function createMultiStylePatch(
+  root: string,
+  requests: Array<GroupTarget & { name: string; value: string | number }>,
+): Promise<SourcePatch> {
+  // Two properties (horizontal and vertical) for up to 100 objects.
+  if (requests.length < 2 || requests.length > 200)
+    fail("Choose between 2 and 100 objects to change together.");
+  const { file, before, resolved } = await resolveGroup(root, requests, "style",
+    "One of the selected items cannot be positioned safely.");
+  for (const request of requests) {
     if (!STYLE_KEYS.has(request.name)) fail("Unsupported style property.");
     if (
       typeof request.value !== "string" &&
@@ -1135,8 +1084,7 @@ export async function createMultiStylePatch(
       !STYLE_ENUMS[request.name]!.includes(String(request.value))
     )
       fail(`Allowed style values: ${STYLE_ENUMS[request.name]!.join(", ")}.`);
-    return { request, element, component, knownUsages };
-  });
+  }
   const uniqueChanges = new Set(
     requests.map((request) => `${request.elementId}\0${request.name}`),
   );
@@ -1203,22 +1151,53 @@ export async function createMultiStylePatch(
     }
   }
   if (after === before) fail("The grouped position does not change source.");
+  return groupPatch(file, before, after, resolved, "style");
+}
+
+export async function createMultiRemovePatch(root: string, requests: GroupTarget[]): Promise<SourcePatch> {
+  if (requests.length < 2 || requests.length > 100)
+    fail("Choose between 2 and 100 objects to delete together.");
+  const unavailable = "One of the selected objects cannot be removed safely.";
+  const { file, before, resolved } = await resolveGroup(root, requests, "remove", unavailable);
+  const sf = parseSource(file, before);
+  const spans = resolved.map(({ request }) => {
+    const node = findNode(sf, request.elementId, file);
+    return { node, start: node.getStart(sf), end: node.end };
+  });
+  let after = before;
+  // An object inside another selected object goes with it. Later spans first, so offsets stay valid.
+  for (const span of spans
+    .filter((item) => !spans.some((other) => other.start < item.start && other.end >= item.end))
+    .sort((left, right) => right.start - left.start)) {
+    if (!ts.isJsxElement(span.node.parent) || (!staticChildren(span.node) && !ts.isJsxSelfClosingElement(span.node)))
+      fail(unavailable);
+    after = applySpan(after, span.start, span.end, "");
+  }
+  return groupPatch(file, before, after, resolved, "remove");
+}
+
+function groupPatch(
+  file: string, before: string, after: string,
+  resolved: Array<{ request: GroupTarget; component: ComponentInfo | undefined; knownUsages: number }>,
+  operation: "style" | "remove",
+): SourcePatch {
+  if (Buffer.byteLength(after) > 1024 * 1024)
+    fail("Proposed source exceeds the 1 MiB safety limit.");
   const errors = parseErrors(parseSource(file, after));
   if (errors.length) fail(`Grouped patch rejected: ${errors[0]}`);
+  const shared = resolved.some(({ request }) => request.scope === "shared");
   const components = resolved
     .map((item) => item.component)
     .filter((item): item is ComponentInfo => !!item);
   return {
     id: randomUUID(),
     file,
-    beforeHash,
+    beforeHash: hashSource(before),
     afterHash: hashSource(after),
     before,
     after,
     diff: unifiedDiff(before, after, file),
-    scope: requests.some((request) => request.scope === "shared")
-      ? "shared"
-      : "instance",
+    scope: shared ? "shared" : "instance",
     impact: {
       knownUsages: Math.max(0, ...resolved.map((item) => item.knownUsages)),
       files: [file],
@@ -1233,10 +1212,8 @@ export async function createMultiStylePatch(
       warning:
         "Only known static references are indexed; runtime and unscanned impact may exist.",
     },
-    warnings: requests.some((request) => request.scope === "shared")
-      ? ["Grouped positioning includes a shared implementation."]
-      : [],
-    operation: "style",
+    warnings: shared ? ["The grouped change includes a shared implementation."] : [],
+    operation,
     state: "PATCH_PREVIEW",
   };
 }

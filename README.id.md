@@ -35,7 +35,7 @@ flowchart LR
   Folder --> New[Buat dari template]
   Open --> Design[Desain: pilih, drag dan resize]
   New --> Design
-  Design --> Palette[Palet, perataan, lapisan dan properti]
+  Design --> Palette[Tambah objek, lalu ubah di panel kanan]
   Palette --> Save[Simpan ke file asli]
   Save --> Check[Pratinjau dan periksa hasil]
 ```
@@ -44,10 +44,10 @@ flowchart LR
 
 ```text
 ┌─────────────────┬──────────────────────────┬────────────────────┐
-│ Laporan/Palet   │ Desain · Kode · Pratinjau│ Properti           │
-│ Pilih laporan   │                          │ Teks, ukuran, warna│
-│ Text / Field    │     Halaman laporan      │ Binding data       │
-│ Box / Line      │     pilih dan drag       │ Simpan / Hapus     │
+│ Layer · Tambah  │ Desain · Kode · Pratinjau│ Objek terpilih     │
+│ File · Data     │                          │ Transform, isi     │
+│ Text / Field    │     Halaman laporan      │ Teks, tampilan     │
+│ Box / Line      │     pilih dan drag       │ Tata letak         │
 └─────────────────┴──────────────────────────┴────────────────────┘
 ```
 
@@ -58,15 +58,15 @@ flowchart LR
    laporan dari daftar. Pada **Buat laporan baru**, gunakan **Pilih folder laporan**
    di sidebar untuk mengubah folder tujuan, lalu pilih template. Lokasi awalnya
    adalah folder terakhir atau `Documents/React UIUX Reports`.
-3. Di **Desain**, pilih objek. Gunakan palet kiri untuk menambah objek lewat klik
-   atau drag-and-drop, dan inspector kanan untuk mengubah nilai dan ukuran yang didukung.
+3. Di **Desain**, pilih objek. Gunakan **Tambah** di kiri untuk menambah objek lewat klik
+   atau drag-and-drop, dan panel kanan untuk mengubah nilai dan ukuran yang didukung.
 4. Gunakan **Kode** untuk melihat atau mengedit source yang didukung, dan **Pratinjau**
    untuk memeriksa hasil native dengan data contoh. Simpan sebelum keluar.
 5. Untuk laporan native, pilih **Simpan** dan bila perlu ekspor PDF, HTML, CSV, XLSX,
    atau DOCX. Untuk `.yrf`, **Simpan** memperbarui file asli yang dibuka setelah cek
    konflik hash dan **tanpa backup**. **Simpan salinan** di Kode menulis file `.edited`
    yang terpisah.
-6. Gunakan perataan dan **Lapisan** di inspector. Lapisan dikelompokkan per band dengan
+6. Gunakan perataan di kanan dan tab **Layer** di kiri. Objek dikelompokkan per band dengan
    objek teratas di urutan pertama, jadi objek yang tertutup di canvas tetap bisa dipilih.
 
 | Format | Yang bisa dilakukan | Yang perlu diperiksa |
@@ -101,13 +101,13 @@ tempat semula disertai peringatan.
   satu langkah.
 - Menambah, menyalin, memindahkan, meratakan, mengubah, dan menghapus objek yang didukung.
 - Menerapkan gaya siap pakai (Judul, Teks isi, Redup, Aksen, Kartu, Bahaya) dari
-  **Component → Gaya** ke objek terpilih. Gaya masuk ke draft seperti edit lain.
+  pilihan **Preset** di panel kanan ke objek terpilih. Gaya masuk ke draft seperti edit lain.
 - Mengumpulkan perubahan dalam draft dengan Undo/Redo dan pemulihan, lalu menyimpannya ke
   JSX/TSX biasa. Edit dari luar pada baris terpisah dipertahankan; yang bertumpuk
   ditampilkan sebagai konflik.
 - Mencoba keadaan component lewat Board: props literal, args Storybook, dan provider lokal.
-- Menaruh menu bisnis di **Halaman** dan hanya menampilkan component visual reusable di
-  **Component**.
+- Menaruh menu bisnis di **File** dan hanya menawarkan component visual reusable di
+  **Tambah**.
 - Berjalan lokal tanpa login cloud atau push Git otomatis.
 
 ```mermaid
@@ -160,10 +160,10 @@ node dist/cli.js --help
 
 1. Pilih Bahasa Indonesia atau English, lalu buka project React existing tepercaya.
 2. Periksa hasil pemeriksaan project dan mulai preview lokal secara eksplisit.
-3. Pilih elemen tetap di Design. Ubah nilai yang didukung melalui Props lalu pilih
-   **Terapkan ke draft**. File source belum berubah sampai kamu memilih **Simpan**.
-4. Pilih container di **Halaman**, lalu tambahkan component reusable atau elemen visual dasar
-   dari **Component**. Kamu juga dapat menariknya langsung ke gambar.
+3. Pilih elemen tetap di Design. Ubah teks, ukuran, atau warnanya di kanan lalu tekan
+   Enter. Perubahan masuk ke draft; file source belum berubah sampai kamu memilih **Simpan**.
+4. Pilih container di canvas atau **Layer**, lalu tambahkan component reusable atau elemen
+   visual dasar dari **Tambah**. Kamu juga dapat menariknya langsung ke gambar.
 5. Drag objek terpilih, gunakan ikon perataan, atau tekan panah untuk 1 px
    (Command/Ctrl+panah untuk 8 px). Delete/Backspace menghapus objek. Command/Ctrl+Z
    membatalkan perubahan draft; tambahkan Shift, atau tekan Command/Ctrl+Y, untuk mengulangi.
@@ -209,13 +209,13 @@ Baca [matrix](COMPATIBILITY_MATRIX.md).
   function event yang sudah ada dalam scope; tool tidak membuat business logic baru.
   Hook dan logic lain tetap dimiliki source code.
 - Tambah/pindah/ratakan/hapus hanya untuk struktur tetap yang lolos pemeriksaan.
-  Ada alternatif tombol untuk keyboard. JSX berulang, bersyarat, atau tidak jelas
-  dikunci dengan alasan yang jelas.
-- **Component** hanya menampilkan component visual reusable; business view, page,
-  screen, dan route tetap berada di **Halaman**. Drag ke container yang valid menambahkan
+  Ada alternatif tombol untuk keyboard. JSX berulang atau tidak jelas
+  dikunci dengan alasan yang jelas. JSX bersyarat menerima perubahan teks dan properti sederhana.
+- **Tambah** hanya menampilkan component visual reusable; business view, page,
+  screen, dan route tetap berada di **File**. Drag ke container yang valid menambahkan
   JSX dan import otomatis. Bagian JSX terpilih dapat disalin sambil
   mengganti nilai literal `id`, `name`, `fromName`, `toName`, atau `*Id`.
-- Inspector membaca kontrak aman dari TypeScript props dan default destructuring
+- Panel kanan membaca kontrak aman dari TypeScript props dan default destructuring
   JavaScript. Literal string/number/boolean dapat ditambah, nilai union menjadi
   pilihan, dan callback event dapat dihubungkan ke function yang sudah ada dalam
   scope. Method React dan logic handler baru tetap dikelola source.
@@ -224,10 +224,10 @@ Baca [matrix](COMPATIBILITY_MATRIX.md).
   **Save & Build** juga menjalankan build project. Review hasilnya melalui Git sebelum
   push; tool tidak melakukan commit atau push otomatis.
 - Custom property CSS yang dideklarasikan satu kali di `:root` teratas dapat diubah lewat
-  **Style → Design token global**. Ini pengecualian dari draft: nilainya ditulis saat kamu
+  **Info → Design token global**. Ini pengecualian dari draft: nilainya ditulis saat kamu
   menerapkan diff yang sudah direview.
-- Menu dan tab di dalam aplikasimu tidak dapat dijalankan di Design. Buka screen-nya dari
-  pohon **Halaman**.
+- Aktifkan **Interaksi** di atas canvas untuk membuka menu atau pindah tab di aplikasimu,
+  lalu edit yang tampil. Screen juga bisa dibuka dari **File**.
 
 ![Component project reusable dan elemen visual yang mudah dikenali](docs/screenshots/component-palette.png)
 
@@ -281,7 +281,7 @@ Ini rencana, belum tersedia:
 
 - Satu mesin layout untuk Desain, HTML, dan PDF laporan, dengan baris yang mengikuti isi
   dan font tertanam.
-- Edit teks di canvas, inspector style visual, dan Command/Ctrl+S di editor React.
+- Edit teks di canvas dan Command/Ctrl+S di editor React.
 - Preview lewat dev server project, termasuk Tailwind, dengan persetujuan terpisah.
 - Edit class Tailwind, skema component library yang lebih luas, dan visual regression.
 - Membuat laporan dari command line.

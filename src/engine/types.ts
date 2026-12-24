@@ -50,6 +50,8 @@ export interface JsxElement {
   reasons: string[];
   operations: string[];
   dynamic: boolean;
+  /** Rendered once, under a condition in code: literal text and props are editable, structure is not. */
+  conditional?: true;
   componentId?: string;
   ownerComponent?: string;
   styleOrigins: StyleOrigin[];
