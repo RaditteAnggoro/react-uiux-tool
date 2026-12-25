@@ -229,8 +229,23 @@ function identifiers(sf: ts.SourceFile): string[] {
   walk(sf);
   return found;
 }
+/** Whether a function around this place has its own value with this name, which hides an import. */
+function hidesImport(sf: ts.SourceFile, node: ts.Node, name: string): boolean {
+  let hidden = false;
+  const walk = (current: ts.Node) => {
+    if ((ts.isVariableDeclaration(current) || ts.isBindingElement(current) || ts.isParameter(current) || ts.isFunctionDeclaration(current) ||
+      ts.isFunctionExpression(current) || ts.isClassLike(current) || ts.isEnumDeclaration(current)) && current.name && ts.isIdentifier(current.name) && current.name.text === name) {
+      // A value in a block counts for its whole function: a second import does no harm, and a wrong picture does.
+      const scope = ts.findAncestor(current.parent, ts.isFunctionLike) ?? sf;
+      if (scope.pos <= node.pos && node.end <= scope.end) hidden = true;
+    }
+    if (!hidden) ts.forEachChild(current, walk);
+  };
+  walk(sf);
+  return hidden;
+}
 /** How source names a picture: by its address in the `public` folder of its app, and by an import anywhere else. */
-async function imageReference(root: string, report: AnalysisReport, sf: ts.SourceFile, file: string, image: string): Promise<{ value: string; declaration?: string }> {
+async function imageReference(root: string, report: AnalysisReport, sf: ts.SourceFile, node: ts.Node, file: string, image: string): Promise<{ value: string; declaration?: string }> {
   if (typeof image !== "string") fail("Choose a picture from the project.");
   await projectImage(root, image);
   const open = /^((?:.*\/)?)public\/(.+)$/.exec(image);
@@ -240,7 +255,8 @@ async function imageReference(root: string, report: AnalysisReport, sf: ts.Sourc
   // Next.js gives an object with the size of the picture, the others give its address.
   const value = (name: string) => `{${name}${report.detected.framework === "nextjs" ? ".src" : ""}}`;
   const present = sf.statements.filter(ts.isImportDeclaration).find((item) =>
-    item.importClause?.name && ts.isStringLiteral(item.moduleSpecifier) && item.moduleSpecifier.text === specifier);
+    item.importClause?.name && ts.isStringLiteral(item.moduleSpecifier) && item.moduleSpecifier.text === specifier &&
+    !hidesImport(sf, node, item.importClause.name.text));
   if (present) return { value: value(present.importClause!.name!.text) };
   const words = path.posix.basename(image).replace(/\.[^.]*$/, "").split(/[^A-Za-z0-9]+/).filter(Boolean);
   const camel = words.map((word, index) => (index ? word[0]!.toUpperCase() : word[0]!.toLowerCase()) + word.slice(1)).join("");
@@ -630,10 +646,10 @@ export async function createPatch(
     const initializer = attrs[0]?.initializer;
     const expression = initializer && ts.isJsxExpression(initializer) ? initializer.expression : undefined;
     const source = expression && ts.isPropertyAccessExpression(expression) && expression.name.text === "src" ? expression.expression : expression;
-    const previous = source && ts.isIdentifier(source) ? imageImport(sf, source.text) : undefined;
+    const previous = source && ts.isIdentifier(source) && !hidesImport(sf, node, source.text) ? imageImport(sf, source.text) : undefined;
     if (attrs[0] && !(initializer && ts.isStringLiteral(initializer)) && !(expression && ts.isStringLiteralLike(expression)) && !previous)
       fail("Code chooses this picture. Change it in source.");
-    const reference = await imageReference(root, report, sf, request.file, request.image);
+    const reference = await imageReference(root, report, sf, node, request.file, request.image);
     after = attrs[0]
       ? applySpan(before, attrs[0].getStart(sf), attrs[0].end, `src=${reference.value}`)
       : applySpan(before, opening.tagName.end, opening.tagName.end, ` src=${reference.value}`);
@@ -854,7 +870,7 @@ export async function createPatch(
     }
     const image = request.image === undefined ? undefined
       : requestedComponent || tag !== "img" ? fail("Only an img takes a picture from the project.")
-      : await imageReference(root, report, sf, request.file, request.image);
+      : await imageReference(root, report, sf, node, request.file, request.image);
     if (image) {
       if (seenProps.has("src")) fail("Duplicate inserted properties are unsupported.");
       attributes = ` src=${image.value}${attributes}`;
@@ -862,7 +878,8 @@ export async function createPatch(
     const checkable = tag === "input" && props.some((prop) => prop.name === "type" && ["checkbox", "radio"].includes(String(prop.value)));
     const lines = requestedComponent ? [`<${tag}${attributes} />`]
       : newElement(tag, attributes, typeof request.value === "string" ? request.value : "", checkable);
-    const outerTag = /^<([\w$.]+)/.exec(lines[0]!)![1]!;
+    // A box to tick gets a label around it, and both must fit in the container.
+    const addedTags = new Set([/^<([\w$.]+)/.exec(lines[0]!)![1]!, tag]);
     const newline = before.includes("\r\n") ? "\r\n" : "\n";
     const written = (indent: string) => lines.join(`${newline}${indent}`);
     let markup: string;
@@ -873,7 +890,7 @@ export async function createPatch(
         fail(
           "Insertion requires a JSX container with a closing tag.",
         );
-      validateNesting(opening.tagName.getText(sf), outerTag);
+      for (const added of addedTags) validateNesting(opening.tagName.getText(sf), added);
       const parentTag = opening.tagName.getText(sf);
       if (/^(?:TabPane|Tabs|TabPanel)$/.test(parentTag))
         fail("Select the form inside the tab before adding a component; inserting directly into the tab container is not supported.");
@@ -902,7 +919,7 @@ export async function createPatch(
       // The new element goes right next to a written one, so what code adds elsewhere in the container stays as it is.
       if (!ts.isJsxElement(parent))
         fail("Sibling insertion requires a JSX container.");
-      validateNesting(parent.openingElement.tagName.getText(sf), outerTag);
+      for (const added of addedTags) validateNesting(parent.openingElement.tagName.getText(sf), added);
       const beside = node.getStart(sf);
       const lead = before.slice(before.lastIndexOf("\n", beside - 1) + 1, beside);
       // An element on its own line gets its new neighbour on a line of its own.

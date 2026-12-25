@@ -1621,6 +1621,43 @@ test("another picture replaces the first one, and its unused import goes away", 
   } finally { await f.cleanup(); }
 });
 
+test("a picture is not mistaken for another value with the name of its import", async () => {
+  const source = `import logo from "./logo.png";
+export const Other = () => <img src={logo} alt="O" />;
+export function Card({ logo }: { logo: string }){return <img src={logo} alt="C" />}
+export default function App(){const logo = "/other.png"; return <main><img src={logo} alt="A" /></main>}
+`;
+  const f = await fixture(source, { "src/logo.png": PNG, "src/second.png": PNG });
+  try {
+    const find = async (tag: string, alt?: string) => (await analyzeProject(f.root)).elements.find((element) =>
+      element.tag === tag && (!alt || element.props.some((prop) => prop.name === "alt" && prop.value === alt)))!;
+    const add = async () => createPatch(f.root, { ...req(await find("main"), "insert", undefined, "img"), image: "src/logo.png" });
+    const first = await add();
+    assert.equal(first.after, source.replace('"./logo.png";', '"./logo.png";\nimport logoImage from "./logo.png";').replace("</main>", "<img src={logoImage} /></main>"));
+    await applyPatch(f.root, first, true);
+    const second = await add();
+    assert.equal(second.after.match(/import /g)!.length, 2, "the second name is shared");
+    assert.equal(second.after.match(/src=\{logoImage\}/g)!.length, 2);
+
+    const change = async (alt: string) => createPatch(f.root, { ...req(await find("img", alt), "prop", undefined, "src"), image: "src/second.png", ...(alt === "A" ? {} : { scope: "shared", confirmScope: true }) });
+    assert.match((await change("O")).after, /<img src=\{secondImage\} alt="O" \/>/);
+    for (const alt of ["A", "C"]) await assert.rejects(change(alt), /Code chooses this picture/, alt);
+  } finally { await f.cleanup(); }
+});
+
+test("a box to tick with its words stays out of a button, like any other field", async () => {
+  const source = "export default function App(){return <main><button>Go</button><button><span>A</span></button></main>}";
+  const f = await fixture(source);
+  try {
+    const elements = (await analyzeProject(f.root)).elements;
+    const box = (element: JsxElement, extra: Partial<PatchRequest> = {}) =>
+      createPatch(f.root, { ...req(element, "insert", "Yes", "input"), insertProps: [{ name: "type", value: "checkbox" }], ...extra });
+    await assert.rejects(box(elements.find((element) => element.tag === "button")!), /cannot be nested in a button/);
+    await assert.rejects(box(elements.find((element) => element.tag === "span")!, { position: "after" }), /cannot be nested in a button/);
+    assert.match((await box(elements.find((element) => element.tag === "main")!)).after, /<label><input type="checkbox" \/> Yes<\/label><\/main>/);
+  } finally { await f.cleanup(); }
+});
+
 test("the first import of a file goes after its directives, and Next.js pictures give their address", async () => {
   const source = '"use client";\nexport default function Page(){return <main></main>}\n';
   const f = await fixture("export default function App(){return <p/>}", { "app/page.tsx": source, "app/logo.png": PNG });
