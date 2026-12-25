@@ -711,7 +711,8 @@ Preview, HTML and PDF. CSV, XLSX and DOCX leave it out with a warning.
 - **Print date** prints the day of the export. Choose a short, long or full date with **Date format**.
 - **Amount in words** writes an amount in Indonesian, such as "Satu juta lima ratus ribu rupiah".
   Enter the field in **Amount**, such as `invoice.total`, or a formula such as `SUM(lines.amount)`, and
-  the word after the number in **Currency word**.
+  the word after the number in **Currency word**. A field of a list takes its first row, like any
+  other field. For the total of the rows, use `SUM`.
 
 Both are fields with a formula, so you can also type `FORMAT_DATE(TODAY(), "long")` or
 `TERBILANG(invoice.total, "rupiah")` in **Expression**.

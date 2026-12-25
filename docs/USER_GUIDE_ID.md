@@ -736,7 +736,8 @@ peringatan.
   tanggal**.
 - **Terbilang** menulis jumlah uang dalam huruf, misalnya "Satu juta lima ratus ribu rupiah". Isi
   field di **Jumlah**, misalnya `invoice.total`, atau rumus seperti `SUM(lines.amount)`, dan kata
-  setelah angkanya di **Kata mata uang**.
+  setelah angkanya di **Kata mata uang**. Field dari sebuah daftar memakai baris pertamanya, sama
+  seperti field lain. Untuk total semua baris, pakai `SUM`.
 
 Keduanya adalah field dengan rumus, jadi kamu juga bisa mengetik `FORMAT_DATE(TODAY(), "long")` atau
 `TERBILANG(invoice.total, "rupiah")` di **Ekspresi**.

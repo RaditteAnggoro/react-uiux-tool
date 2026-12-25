@@ -38,8 +38,8 @@ export const CHART_PALETTE = ["#257DE0", "#F47230", "#00B894", "#F2A600", "#EE7F
 export const CHART_COLOR = "#1D3557";
 export const CHART_TYPES = ["bar", "line", "pie"] as const;
 const MAX_CATEGORIES = 40;
-/** Larger amounts say nothing more on paper and lose their precision. */
-const MAX_VALUE = 1e15;
+/** Sums of larger amounts leave the range of a number. Such a chart is left out and reported, since a smaller amount in its place would be wrong. */
+const MAX_VALUE = 1e100;
 const MM_PER_POINT = 25.4 / 72;
 const TITLE = 8;
 const LABEL = 6;
@@ -73,8 +73,7 @@ export function reportChartOptions(element: ReportElement, data?: Record<string,
   const valueKey = String(props.valueKey ?? "value");
   const number = (value: unknown) => {
     if (typeof value !== "number" && typeof value !== "string") return 0;
-    const result = Number(value);
-    return Number.isFinite(result) ? Math.max(-MAX_VALUE, Math.min(MAX_VALUE, result)) : 0;
+    return Number(value) || 0;
   };
   // Typed values never stand in for missing data: a reader cannot tell an example from a result.
   const labels = path ? rows.map(row => String(asRecord(row)[categoryKey] ?? ""))
@@ -131,7 +130,7 @@ function pieParts(labels: string[], values: number[], room: number, other: strin
   return [...parts.filter((part) => kept.has(part)), { label: other, value: parts.filter((part) => !kept.has(part)).reduce((sum, part) => sum + part.value, 0) }];
 }
 
-/** Places every part of the chart. `limited` tells that some of the data did not fit. */
+/** Places every part of the chart. `limited` tells that some of the data is not drawn. */
 export function chartLayout(options: ChartOptions): { shapes: ChartShape[]; limited: boolean } {
   const { width, height, type } = options;
   const indonesian = options.locale?.toLowerCase().startsWith("id") ?? false;
@@ -150,6 +149,7 @@ export function chartLayout(options: ChartOptions): { shapes: ChartShape[]; limi
   const categories = options.series.reduce((most, entry) => Math.max(most, entry.values.length), options.labels.length);
   const empty = () => { text(width / 2, (top + bottom) / 2, indonesian ? "Tidak ada data" : "No data", LABEL + 1, MUTED, "middle"); return { shapes, limited: false }; };
   if (!categories || !series.length) return empty();
+  if (options.series.some((entry) => entry.values.some((value) => Math.abs(value) > MAX_VALUE))) return { shapes, limited: true };
 
   if (type === "pie") {
     const parts = pieParts(options.labels, options.series[0]!.values, Math.min(CHART_PALETTE.length, Math.floor((bottom - top) / ROW)), indonesian ? "Lainnya" : "Other");

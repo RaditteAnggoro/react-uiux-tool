@@ -32,6 +32,14 @@ test("with a unit the decimals are sen", () => {
   assert.equal(value('TERBILANG(SUM(lines.amount), "rupiah")', { datasets: { lines: [{ amount: "0.10" }, { amount: "0.20" }, { amount: 1000 }] } }), "Seribu rupiah tiga puluh sen");
 });
 
+test("an amount in a list of rows is the one of the first row, as a field prints it", () => {
+  const rows = { invoice: [{ total: 1500000, note: "x" }, { total: 20 }], empty: [] };
+  assert.equal(value(amountInWords("invoice.total", "rupiah"), { datasets: rows }), "Satu juta lima ratus ribu rupiah");
+  assert.equal(value(amountInWords("SUM(invoice.total)", "rupiah"), { datasets: rows }), "Satu juta lima ratus ribu dua puluh rupiah");
+  assert.equal(value(amountInWords("empty.total", "rupiah"), { datasets: rows }), null);
+  assert.match(String(value(amountInWords("invoice.note", ""), { datasets: rows })), /^#TERBILANG expects numbers/);
+});
+
 test("a missing amount stays empty and a wrong one is reported", () => {
   assert.equal(words(null), null);
   assert.equal(words(undefined), null);

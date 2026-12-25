@@ -479,7 +479,9 @@ function evaluateCall(name: string, args: Ast[], context: EvalContext): Expressi
     }
     case "TERBILANG": {
       if (args.length < 1 || args.length > 2) throw new ExpressionError("TERBILANG expects 1 or 2 arguments");
-      const [value, unit] = values();
+      const [amount, unit] = values();
+      // A field prints the first row of a list, so the words are those of the same number.
+      const value = Array.isArray(amount) ? (amount as ExpressionValue[])[0] : amount;
       if (value === null || value === undefined) return null;
       return terbilang(requireDecimal(value, "TERBILANG"), typeof unit === "string" ? unit : "");
     }
