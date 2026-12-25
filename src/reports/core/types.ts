@@ -98,6 +98,15 @@ export interface ReportProvenance {
 
 export type LinkedReportArguments = Record<string, string | number | boolean>;
 
+/** Words behind every page, such as DRAFT or COPY. */
+export interface ReportWatermark {
+  text: string;
+  /** `#rrggbb` */
+  color?: string;
+  /** Diagonal when it is left out. */
+  direction?: "diagonal" | "horizontal";
+}
+
 export interface ReportDocumentV1 {
   kind: typeof RDM_KIND;
   schemaVersion: typeof RDM_SCHEMA_VERSION;
@@ -106,6 +115,7 @@ export interface ReportDocumentV1 {
   locale: string;
   units: ReportUnits;
   page: ReportPage;
+  watermark?: ReportWatermark;
   styleTokens: Record<string, unknown>;
   datasets: ReportDataset[];
   parameters: ReportParameter[];
@@ -206,6 +216,7 @@ export const DOCUMENT_KEYS: readonly string[] = [
   "locale",
   "units",
   "page",
+  "watermark",
   "styleTokens",
   "datasets",
   "parameters",

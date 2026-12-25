@@ -11,6 +11,14 @@ export function resolvePath(root: unknown, path: string): unknown {
   return current;
 }
 
+/** The value of a field such as `invoice.number`. A list of rows gives the value of its first row. */
+export function firstValue(data: Record<string, unknown> | undefined, path: string): unknown {
+  const [dataset, ...rest] = path.split(".");
+  if (!rest.length) return undefined;
+  const root = data?.[dataset ?? ""];
+  return resolvePath(Array.isArray(root) ? root[0] : root, rest.join("."));
+}
+
 export function datasetRows(
   data: Record<string, unknown> | undefined,
   path: string | undefined,

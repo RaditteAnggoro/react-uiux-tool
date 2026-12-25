@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { isHex, rememberColor } from "./colors";
 import "./ui.css";
@@ -66,9 +66,11 @@ export function NumberField({ label, value, onCommit, min, max, disabled, placeh
  * Text that is applied by Enter or by leaving the field, and restored by Escape.
  * With several lines, Enter starts a new line and Ctrl/Cmd+Enter applies.
  */
-export function TextField({ value, onCommit, multiline = false, disabled, placeholder, accessibleName }: {
-  value: string; onCommit: (value: string) => void; multiline?: boolean; disabled?: boolean; placeholder?: string; accessibleName?: string;
+export function TextField({ value, onCommit, multiline = false, disabled, placeholder, accessibleName, maxLength, suggestions }: {
+  value: string; onCommit: (value: string) => void; multiline?: boolean; disabled?: boolean; placeholder?: string; accessibleName?: string; maxLength?: number;
+  suggestions?: readonly string[];
 }) {
+  const list = useId();
   const [draft, setDraft] = useState<string | null>(null);
   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const apply = () => {
@@ -86,7 +88,11 @@ export function TextField({ value, onCommit, multiline = false, disabled, placeh
       else if (draft !== null && isSave(event)) flushSync(apply);
     },
   };
-  return multiline ? <textarea rows={3} {...shared} /> : <input {...shared} />;
+  if (multiline) return <textarea rows={3} maxLength={maxLength} {...shared} />;
+  return <>
+    <input maxLength={maxLength} list={suggestions && list} {...shared} />
+    {suggestions && <datalist id={list}>{suggestions.map(option => <option key={option} value={option} />)}</datalist>}
+  </>;
 }
 
 /** The browser's colour picker behind a swatch. */

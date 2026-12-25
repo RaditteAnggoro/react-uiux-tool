@@ -29,8 +29,13 @@ import { Icon } from "../../ui/icons";
 import { IconButton, PanelResizer, PanelTabs, Section, usePanels, usePanelWidth, useStoredChoice } from "../../ui/panel";
 import { tableHeaderGroups, tableHeaderMatrix, tableHeaderTextColor } from "../../../../src/reports/core/table";
 import { bandsInPrintOrder, pageNumberText } from "../../../../src/reports/core/print-layout";
-import { asRecord, csvToRecords, parseCsv } from "../../../../src/reports/core/data";
+import { asRecord, csvToRecords, firstValue, parseCsv } from "../../../../src/reports/core/data";
+import { watermarkLayout } from "../../../../src/reports/core/watermark";
 import { imagePosition } from "../../../../src/reports/core/image-position";
+import { dataImageKind, imagePath, reportImage } from "../../../../src/reports/core/image-source";
+import { ChartView } from "./ReportChart";
+import { canHoldSample, isAmount, withSampleValue } from "./sample-data";
+import { amountInWords, fieldSample, printDate } from "./field-expressions";
 import { appendPdfPages, appendReportSections } from "./report-imports";
 import { addPageNumber, addSignatures, PAGE_NUMBER, PAGE_NUMBER_PROPS } from "./blocks";
 import { readPicture, type Picture, type PictureError } from "./pictures";
@@ -68,8 +73,19 @@ const LEFT_TABS = ["layers", "add", "files", "data"] as const;
 const TAB_NAMES: Record<(typeof LEFT_TABS)[number], [ReportKey, string]> = {
   layers: ["tabLayers", "layers"], add: ["tabAdd", "add"], files: ["tabFiles", "folder"], data: ["tabData", "data"],
 };
-const PALETTE_TYPES = ["text", "rect", "line", "image", "field", "table", "form", "barcode", "pageNumber", "signature2", "signature3", "signature4"] as const;
+const PALETTE_TYPES = ["text", "rect", "line", "image", "field", "table", "form", "barcode", "chart", "imageData", "watermark", "printDate", "words", "pageNumber", "signature2", "signature3", "signature4"] as const;
 type PaletteType = typeof PALETTE_TYPES[number];
+
+/** The sample data as an object, empty when there is none yet. Nothing for text that is not such JSON. */
+function readSample(text: string): Record<string, unknown> | undefined {
+  if (!text.trim()) return {};
+  try {
+    const value = parseUniqueJson(text);
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 interface TemplateInfo {
   id: string;
@@ -318,6 +334,8 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   const sampleKey = file && openedRoot ? `uiux-report-sample:${JSON.stringify([openedRoot, file])}` : "";
   const sampleJson = sampleByReport[sampleKey] ?? "";
   currentSampleKey.current = sampleKey;
+  const currentSample = useRef(sampleJson);
+  currentSample.current = sampleJson;
   const updateSample = (value: string) => {
     importGeneration.current += 1;
     setSampleCheck(null);
@@ -331,17 +349,12 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     }
   };
 
-  const canvasData = useMemo<Record<string, unknown> | undefined>(() => {
-    if (!sampleJson.trim()) return undefined;
-    try {
-      const value = parseUniqueJson(sampleJson);
-      return typeof value === "object" && value !== null && !Array.isArray(value)
-        ? (value as Record<string, unknown>)
-        : undefined;
-    } catch {
-      return undefined;
-    }
-  }, [sampleJson]);
+  const canvasData = useMemo(() => sampleJson.trim() ? readSample(sampleJson) : undefined, [sampleJson]);
+
+  const sampleFields = Object.entries(canvasData ?? {}).flatMap(([name, raw]) => {
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    return value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value).map((key) => `${name}.${key}`) : [];
+  });
 
   useEffect(() => {
     if (!canvasData) {
@@ -909,6 +922,12 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     position?: { x: number; y: number; bandId: string; size?: { width: number; height: number } | null },
   ) => {
     if (!document) return;
+    if (type === "watermark") {
+      if (!document.watermark) patchDocument({ watermark: { text: "DRAFT" } });
+      selectIds([]);
+      setMessage(tr("watermarkAdded"));
+      return;
+    }
     const bandId = position?.bandId ?? selectedBand ?? document.bands[0]?.id;
     const band = document.bands.find((item) => item.id === bandId);
     if (!band) return;
@@ -967,6 +986,16 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     } else if (type === "barcode") {
       created = [make("", { type: "barcode", box: { x, y, width: 55, height: 16 },
         props: { barcodeKind: "code128", barcodeValue: "ITEM-001" } })];
+    } else if (type === "chart") {
+      created = [make("", { type, box: { x, y, width: Math.min(90, contentWidth(document)), height: Math.min(50, Math.max(25, band.height - y)) },
+        props: { chartType: "bar", title: tr("chartTitle"), labels: ["A", "B", "C"], values: [30, 50, 40] } })];
+    } else if (type === "imageData") {
+      const path = sampleFields.find((field) => dataImageKind(firstValue(canvasData, field))) ?? `${document.datasets[0]?.id ?? "branch"}.picture`;
+      created = [make("", { type: "image", box: { x, y, width: 40, height: 20 }, props: { src: "", alt: "" }, bindings: { path } })];
+    } else if (type === "printDate" || type === "words") {
+      const amount = sampleFields.find((field) => isAmount(firstValue(canvasData, field))) ?? `${document.datasets[0]?.id ?? "invoice"}.total`;
+      created = [make("", { type: "field", box: { x, y, width: type === "words" ? 100 : 50, height: type === "words" ? 10 : 6 },
+        props: { label: "", fontSize: 9, expression: type === "words" ? amountInWords(amount, "rupiah") : printDate("long") } })];
     } else if (type === "pageNumber") {
       created = [make("", { type, box: { x, y, ...PAGE_NUMBER }, props: { ...PAGE_NUMBER_PROPS } })];
     } else if (type === "field") {
@@ -997,7 +1026,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
         }),
       ];
     }
-    if (type === "image" || type === "rect" || type === "barcode") created = created.map((element) => ({ ...element, props: { ...element.props, ...defaultWrap() } }));
+    if (type === "image" || type === "imageData" || type === "rect" || type === "barcode" || type === "chart") created = created.map((element) => ({ ...element, props: { ...element.props, ...defaultWrap() } }));
     if (position?.size && created.length === 1) {
       const width = Math.max(MIN_ELEMENT_MM, Math.min(position.size.width, contentWidth(document)));
       const height = Math.max(MIN_ELEMENT_MM, Math.min(position.size.height, band.height));
@@ -1189,6 +1218,15 @@ export default function ReportStudio({ token, language, onExit, context = "home"
       const { src, name } = pictures[0]!;
       const target = current.bands.flatMap((band) => band.elements).find((element) => element.id === place.replace);
       if (target?.type !== "image" || target.props.contentLocked === true) return;
+      const path = imagePath(target);
+      if (path) {
+        // The data gives this picture, so the file becomes its sample.
+        const sample = readSample(currentSample.current);
+        if (!sample) setErrors([tr("fixSampleData")]);
+        else if (!canHoldSample(path)) setErrors([tr("imageFromDataFixed")]);
+        else { updateSample(JSON.stringify(withSampleValue(sample, path, src), null, 2)); setMessage(tr("imageSampleSet").replace("{path}", path)); }
+        return;
+      }
       bands = current.bands.map((band) => ({ ...band, elements: band.elements.map((element) => element === target
         ? { ...element, props: { ...element.props, src, alt: place.keepAlt ? element.props.alt || name : name } } : element) }));
     } else {
@@ -1219,7 +1257,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
   const dropPictures = (event: React.DragEvent) => {
     const target = event.target as HTMLElement, files = [...event.dataTransfer.files];
     const band = target.closest<HTMLElement>(".rs-band"), bandId = band?.dataset.bandId;
-    const empty = document?.bands.flatMap((item) => item.elements).find((element) => element.id === target.closest<HTMLElement>(".rs-el-image")?.dataset.id && !element.props.src);
+    const empty = document?.bands.flatMap((item) => item.elements).find((element) => element.id === target.closest<HTMLElement>(".rs-el-image")?.dataset.id && (!element.props.src || imagePath(element)));
     if (empty && files.length === 1) { selectIds([empty.id]); void placePictures(files, { replace: empty.id }); return; }
     const from = band?.getBoundingClientRect();
     void placePictures(files, from ? { bandId, x: Math.round((event.clientX - from.left) / scale), y: Math.round((event.clientY - from.top) / scale) } : { bandId: selectedBand ?? undefined });
@@ -1641,10 +1679,6 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     return <div className="rs rs-loading">{tr("loading")}</div>;
   }
 
-  const sampleFields = Object.entries(canvasData ?? {}).flatMap(([name, raw]) => {
-    const value = Array.isArray(raw) ? raw[0] : raw;
-    return value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value).map((key) => `${name}.${key}`) : [];
-  });
   const addNarrative = () => {
     if (!document) return;
     const suffix = Date.now().toString(36);
@@ -1659,6 +1693,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
     selectIds([elementId]);
   };
   const page = document?.page;
+  const watermark = document && watermarkLayout(document);
   /** One frame for the whole selection. Objects in several sections have no shared height to resize. */
   const frameBand = document?.bands.filter((band) => band.elements.some((element) => movable.includes(element.id))) ?? [];
   const frame = document && !editingId && frameBand.length === 1 ? { bandId: frameBand[0]!.id, box: unionBox(boxesFrom(document, movable, frameBand[0]!.id)) } : null;
@@ -2024,6 +2059,8 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                       ["field", "addField", "field"],
                       ["image", "imageAdd", "image"],
                       ["pageNumber", "addPageNumber", "pageNumber"],
+                      ["printDate", "addPrintDate", "field"],
+                      ["words", "addWords", "text"],
                     ],
                   ],
                   [
@@ -2032,10 +2069,11 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                       ["form", "addForm", "form"],
                       ["rect", "addBox", "box"],
                       ["line", "addLine", "line"],
+                      ["watermark", "addWatermark", "text"],
                     ],
                   ],
                   ["paletteSignature", [["signature2", "signature2", "signature"], ["signature3", "signature3", "signature"], ["signature4", "signature4", "signature"]]],
-                  ["paletteData", [["table", "addTable", "table"], ["barcode", "addBarcode", "field"]]],
+                  ["paletteData", [["table", "addTable", "table"], ["chart", "addChart", "chart"], ["barcode", "addBarcode", "field"], ["imageData", "addImageData", "image"]]],
                 ] as const
               ).map(([group, items]) => (
                 <Section id={`add-${group}`} title={tr(group)} key={group}>
@@ -2278,7 +2316,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                           }
                           if (!clicked || clicked.props.contentLocked === true) return;
                           if (clicked.type === "text") setEditingId(id);
-                          else if (clicked.type === "image" && !clicked.props.src) pickPicture({ replace: id });
+                          else if (clicked.type === "image" && (!clicked.props.src || imagePath(clicked))) pickPicture({ replace: id });
                         }}
                         onCommitText={(id, value) => {
                           setEditingId(null);
@@ -2304,6 +2342,10 @@ export default function ReportStudio({ token, language, onExit, context = "home"
                         barcodeMissing={tr("barcodeMissing")}
                       />
                     ))}
+                    {watermark && <div className="rs-watermark" aria-hidden="true" style={{
+                      left: page.width / 2 * scale, top: page.height / 2 * scale, color: watermark.color,
+                      fontSize: watermark.size * PT_TO_PX * (scale / MM_TO_PX), transform: `translate(-50%, -50%) rotate(${watermark.degrees}deg)`,
+                    }}>{watermark.text}</div>}
                   </div>
                 )}
               </div>
@@ -2317,7 +2359,7 @@ export default function ReportStudio({ token, language, onExit, context = "home"
             {document && (selectedElements.length
               ? <ReportProperties key={selectedIds.join("|")} tr={tr} language={language} locale={document.locale} elements={selectedElements} spansBands={selectionSpansBands}
                   layoutLocked={nothingMoves} deleteLocked={hasDeleteLock} isGroup={selectionIsGroup} moveTargets={moveTargets}
-                  sampleFields={sampleFields} datasets={document.datasets.map((dataset) => dataset.id)}
+                  sampleFields={sampleFields} data={canvasData} datasets={document.datasets.map((dataset) => dataset.id)}
                   wrap={<WrapControls tr={tr} elements={selectedElements} onProps={patchSelectionProps} onMessage={setMessage}
                     editing={outlineId === selectedId} onEditing={(on) => setOutlineId(on ? selectedId : null)}
                     texts={selectionSpansBands ? [] : document.bands.find((band) => band.elements.includes(selectedElements[0]!))?.elements.filter((element) => element.type === "text") ?? []} />}
@@ -2588,6 +2630,13 @@ function PaletteIcon({ name }: { name: string }) {
       </svg>
     );
   }
+  if (name === "chart") {
+    return (
+      <svg {...common}>
+        <path d="M2.5 13.5h11M4.5 13.5V9M8 13.5V4M11.5 13.5V7" />
+      </svg>
+    );
+  }
   if (name === "line") {
     return (
       <svg {...common}>
@@ -2601,6 +2650,13 @@ function PaletteIcon({ name }: { name: string }) {
       <path d="M2.5 6.5h11M6.2 6.5v6M9.8 6.5v6" />
     </svg>
   );
+}
+
+function PictureView({ element, data }: { element: ReportElement; data?: Record<string, unknown> }) {
+  const src = useMemo(() => reportImage(element, data), [element, data]);
+  if (!/^data:image\/(png|jpeg|webp);base64,/.test(src)) return <span className="rs-image-stub">{imagePath(element) || String(element.props.alt || "LOGO")}</span>;
+  return <img className="rs-image" src={src} alt={String(element.props.alt ?? "")}
+    style={{ objectFit: element.props.fit === "cover" ? "cover" : "contain", objectPosition: `${imagePosition(element.props.positionX)}% ${imagePosition(element.props.positionY)}%` }} />;
 }
 
 function BandView({
@@ -2770,12 +2826,13 @@ function BandView({
                   )
                   .join("\n")
               : String(element.props.text ?? ""))}
-          {element.type === "field" && (
-            <>
+          {element.type === "field" && (() => {
+            const { text, printed } = fieldSample(element, locale, data);
+            return <>
               <em>{String(element.props.label ?? "")}</em>
-              <span>{String(element.bindings?.path ?? "")}</span>
-            </>
-          )}
+              <span className={printed ? "rs-printed" : undefined}>{text}</span>
+            </>;
+          })()}
           {element.type === "table" && (() => {
             const columns = Array.isArray(element.props.columns)
               ? (element.props.columns as Array<Record<string, unknown>>)
@@ -2815,21 +2872,8 @@ function BandView({
               </div>
             );
           })()}
-          {element.type === "image" &&
-            (typeof element.props.src === "string" &&
-            /^data:image\/(png|jpeg|webp);base64,/.test(element.props.src) ? (
-              <img
-                className="rs-image"
-                src={element.props.src}
-                alt={String(element.props.alt ?? "")}
-                style={{ objectFit: element.props.fit === "cover" ? "cover" : "contain", objectPosition: `${imagePosition(element.props.positionX)}% ${imagePosition(element.props.positionY)}%` }}
-              />
-            ) : (
-              <span className="rs-image-stub">{String(element.props.alt || "LOGO")}</span>
-            ))}
-          {element.type === "chart" && (
-            <span className="rs-image-stub">{String(element.props.title ?? "Chart")}</span>
-          )}
+          {element.type === "image" && <PictureView element={element} data={data} />}
+          {element.type === "chart" && <ChartView element={element} locale={locale} data={data} />}
           {element.type === "barcode" && <Suspense fallback={null}>
             <BarcodePreview element={element} data={data} missing={barcodeMissing} />
           </Suspense>}

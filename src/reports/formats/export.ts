@@ -1,5 +1,6 @@
-import type { ReportDocumentV1 } from "../core/types.js";
+import type { ReportDocumentV1, ReportElement } from "../core/types.js";
 import { parseReport, serializeReport, validateReportDocument } from "../core/schema.js";
+import { chartLayout, reportChartOptions } from "../renderers/chart.js";
 import { renderReportHtml } from "../renderers/print-html.js";
 import { exportCsv } from "./csv.js";
 import { exportPdf } from "./pdf.js";
@@ -7,6 +8,9 @@ import { exportXlsx } from "./xlsx.js";
 import { exportDocx } from "./docx.js";
 import { parameterWarnings, withParameterDefaults } from "../core/parameters.js";
 import { reportBarcode } from "../core/barcode.js";
+import { imagePath, reportImage } from "../core/image-source.js";
+import { reportCondition } from "../core/conditions.js";
+import { paginateReport } from "../core/pagination.js";
 import { outputDocument } from "../core/visibility.js";
 import { overflowingTexts } from "../core/text-wrap.js";
 
@@ -57,7 +61,7 @@ function fidelityWarnings(document: ReportDocumentV1, format: ExportFormat): str
   if (format === "pdf") {
     const hasRichFormatting = document.bands.some((band) => band.elements.some(({ props, type }) =>
       props.underline === true || props.strike === true || props.list === "bullet" ||
-      props.list === "number" || (Number(props.borderWidth ?? 0) > 0 && !["rect", "text", "field", "image", "line", "pageNumber"].includes(type)) ||
+      props.list === "number" || (Number(props.borderWidth ?? 0) > 0 && !["rect", "text", "field", "image", "line", "pageNumber", "chart"].includes(type)) ||
       props.wrap === false,
     ));
     if (hasRichFormatting) warnings.push("PDF: underline, strikethrough, lists, borders or text wrapping may not be rendered");
@@ -70,12 +74,36 @@ function fidelityWarnings(document: ReportDocumentV1, format: ExportFormat): str
   }
   if (format === "xlsx" || format === "docx" || format === "csv") {
     if (types.has("image") && format !== "csv") warnings.push(`${format.toUpperCase()}: image elements are not exported`);
+    if (document.watermark) warnings.push(`${format.toUpperCase()}: the watermark is not exported`);
     if (format === "csv") warnings.push("CSV: layout, styling, and non-table elements are dropped");
     if (format === "docx" && [...types].some(type => type !== "table")) {
       warnings.push("DOCX: exports the report title and tables; design elements and layout are omitted");
     }
   }
   return warnings;
+}
+
+/** Every object that is printed, with the data it sees there. A group header is printed once for each group. */
+function* printedElements(document: ReportDocumentV1, data: Record<string, unknown>): Generator<[ReportElement, Record<string, unknown>]> {
+  for (const { band, scopeRows } of paginateReport(document, { data }).flatMap((page) => page.bands)) {
+    const scoped = scopeRows ? { ...data, group: scopeRows } : data;
+    for (const element of band.elements) if (!reportCondition(element, scoped).hidden) yield [element, scoped];
+  }
+}
+
+function dataWarnings(document: ReportDocumentV1, format: "html" | "pdf", data: Record<string, unknown>): string[] {
+  if (!document.bands.some((band) => band.elements.some((element) => element.type === "chart" || element.type === "image" && imagePath(element)))) return [];
+  const pictures = new Map<ReportElement, number>();
+  let charts = 0;
+  for (const [element, scoped] of printedElements(document, data)) {
+    if (element.type === "image" && imagePath(element) && !reportImage(element, scoped)) pictures.set(element, (pictures.get(element) ?? 0) + 1);
+    // The PDF writer counts its own.
+    if (format === "html" && element.type === "chart" && chartLayout(reportChartOptions(element, scoped, document.locale)).limited) charts++;
+  }
+  return [
+    ...[...pictures].map(([element, count]) => `Image ${element.id}: ${imagePath(element)} has no PNG, JPEG or WebP picture in the data (${count} place(s) stay empty)`),
+    ...(charts ? [`HTML: ${charts} chart occurrence(s) exceed the frame or data limit`] : []),
+  ];
 }
 
 export function exportReport(
@@ -109,6 +137,7 @@ export function exportReport(
     warnings.push("XLSX: barcode graphics are omitted");
   }
   if (format === "pdf" || format === "html") {
+    warnings.push(...dataWarnings(doc, format, withParameterDefaults(doc, data)));
     const texts = overflowingTexts(doc, format);
     if (texts.length) warnings.push(`${format.toUpperCase()}: ${texts.length} text object(s) need more height than their box has (${texts.slice(0, 5).join(", ")})`);
   }

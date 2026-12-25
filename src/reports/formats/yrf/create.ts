@@ -1,4 +1,5 @@
 import { barcodeValueValid } from "../../core/barcode-value.js";
+import { imagePath } from "../../core/image-source.js";
 import { lineStroke } from "../../core/line.js";
 import type { ReportDocumentV1, ReportElement } from "../../core/types.js";
 
@@ -59,7 +60,8 @@ function objectFor(element: ReportElement, index: number): Record<string, unknow
       caption: columns.map((column) => String(column.label ?? "")).join(" | "),
     };
   }
-  if (element.type === "image" && typeof element.props.src === "string" &&
+  // The samples have no picture that comes from the data, so it becomes a placeholder.
+  if (element.type === "image" && !imagePath(element) && typeof element.props.src === "string" &&
       /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(element.props.src) &&
       element.props.src.length <= 2_796_230) {
     return { type: "image", ...base, data: element.props.src };
@@ -107,6 +109,7 @@ export function createYrfFromNative(document: ReportDocumentV1): YrfCreateResult
   if (elements.some((element, index) => element.type === "image" && objectFor(element, index)?.type !== "image")) {
     warnings.push("Images without supported embedded data become placeholders.");
   }
+  if (document.watermark) warnings.push("The watermark is omitted.");
   const landscape = document.page.orientation === "landscape";
   const title = document.bands.find((band) => band.kind === "reportTitle");
   const pageBands = document.bands.filter((band) => band.kind !== "reportTitle");

@@ -711,6 +711,45 @@ atas 2 MiB atau 10 juta piksel diperkecil; WebP dan jenis PNG yang tidak bisa di
 menghasilkan warning PDF. Satu laporan memuat maksimal 5 MiB termasuk semua gambarnya. XLSX/DOCX tidak
 mengekspor gambar. Gambar disimpan di source; jangan masukkan gambar rahasia ke dokumen yang dibagikan.
 
+#### Tanda tangan atau logo yang beda per cabang
+
+1. Klik **Gambar dari data**. Bingkainya menampilkan nama field.
+2. Di panel kanan, ketik fieldnya, misalnya `branch.signature`.
+3. Klik **Pilih gambar contoh** untuk melihat gambarnya di Desain. Gambar itu masuk ke data contoh, bukan
+   ke file report.
+
+Di data kamu, field itu berisi gambar PNG, JPEG, atau WebP dalam base64, dengan atau tanpa
+`data:image/png;base64,` di depannya. Kalau gambarnya tidak ada, tempat itu tercetak kosong dan ekspor
+menyebut berapa tempat yang kosong. PDF tidak bisa mencetak WebP dari data, jadi pakai PNG atau JPEG.
+Kosongkan field untuk kembali memakai satu gambar tetap.
+
+#### Watermark
+
+Klik **Watermark** untuk menaruh DRAFT di tiap halaman. Klik bagian halaman yang kosong, lalu buka
+**Watermark** di panel kanan untuk mengubah teks, arah, atau warnanya. Teks yang dikosongkan menghapus
+watermark. Watermark tampil di Pratinjau, HTML, dan PDF. CSV, XLSX, dan DOCX tidak memuatnya dan memberi
+peringatan.
+
+#### Tanggal cetak dan terbilang
+
+- **Tanggal cetak** mencetak hari saat ekspor. Pilih tanggal pendek, panjang, atau lengkap di **Format
+  tanggal**.
+- **Terbilang** menulis jumlah uang dalam huruf, misalnya "Satu juta lima ratus ribu rupiah". Isi
+  field di **Jumlah**, misalnya `invoice.total`, atau rumus seperti `SUM(lines.amount)`, dan kata
+  setelah angkanya di **Kata mata uang**.
+
+Keduanya adalah field dengan rumus, jadi kamu juga bisa mengetik `FORMAT_DATE(TODAY(), "long")` atau
+`TERBILANG(invoice.total, "rupiah")` di **Ekspresi**.
+
+#### Grafik
+
+Klik **Grafik** lalu pilih **Batang**, **Garis**, atau **Lingkaran**. Dengan **Nilai yang diketik** kamu
+mengisi kategori dan nilainya sendiri. Untuk memakai data, pilih daftarnya di **Data**, lalu kolom untuk
+**Kategori** dan **Nilai**. Daftar itu berasal dari **Data contoh**, jadi muat datanya dulu.
+
+Grafik mencetak paling banyak 40 baris. Grafik lingkaran menamai paling banyak delapan bagian dan
+menggabungkan yang terkecil sebagai "Lainnya". Angka di sumbu mengikuti bahasa report.
+
 **Nomor halaman** masuk ke header atau footer halaman yang terpilih. Jika band lain yang terpilih, nomor
 masuk ke footer halaman, yang dibuat bila laporan belum punya, sehingga tercetak di setiap halaman.
 Tarik tombolnya untuk menaruhnya di tempat lain.
@@ -841,7 +880,7 @@ Buka **Studio Laporan** dari Home. Gunakan **Panduan report** di workspace nativ
    relatif. Pencarian dan **Muat ulang** bersifat lokal; scan tidak menulis file.
 3. Workspace memiliki **Desain**, **Kode**, dan **Pratinjau**. Desain mendukung geser,
    delapan handle resize, snap 1 mm (toggle atau tahan Alt), drag/klik dari **Tambah** untuk teks,
-   field, tabel, formulir, gambar, kotak, garis, nomor halaman dan tanda tangan, plus properti, parameter dan band ulang.
+   field, tabel, formulir, gambar, kotak, garis, grafik, barcode, watermark, tanggal cetak, terbilang, nomor halaman dan tanda tangan, plus properti, parameter dan band ulang.
 4. Pilih objek lalu buka **Kode** untuk menuju entri JSON objek tersebut. Draf
    terakhir yang valid tetap tersedia jika JSON gagal divalidasi.
    Simpan bersifat eksplisit dan ditolak selama draf Kode belum diterapkan.

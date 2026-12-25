@@ -3,6 +3,13 @@ import type { PageOrientation, PageSizeName, ReportBand, ReportDocumentV1, Repor
 import { ArrangeControls, type AlignTo, type ArrangeAction } from "../../ui/arrange";
 import { wrapObstacle } from "../../../../src/reports/core/text-wrap";
 import { imagePosition } from "../../../../src/reports/core/image-position";
+import { dataImageKind, reportImage } from "../../../../src/reports/core/image-source";
+import { firstValue } from "../../../../src/reports/core/data";
+import { MAX_WATERMARK, WATERMARK_COLOR } from "../../../../src/reports/core/watermark";
+import { DATE_STYLES, formatReportDate, type DateStyle } from "../../../../src/reports/core/table";
+import { ChartSettings } from "./ReportChart";
+import { canHoldSample, isAmount } from "./sample-data";
+import { amountInWords, printDate, printDateStyle, wordsOf } from "./field-expressions";
 import { pageNumberText } from "../../../../src/reports/core/print-layout";
 import { LINE_STYLES, lineStroke } from "../../../../src/reports/core/line";
 import type { ReportKey } from "./i18n";
@@ -23,6 +30,7 @@ type Tr = (key: ReportKey) => string;
 const TOTAL_PATH = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
 const PAGE_SIZES: Record<string, [number, number]> = { A4: [210, 297], A5: [148, 210], Letter: [215.9, 279.4], Legal: [215.9, 355.6] };
 
+const WATERMARKS = ["DRAFT", "COPY", "SALINAN", "LUNAS", "PAID", "BATAL", "VOID"];
 const LINE_STYLE_NAMES: Record<(typeof LINE_STYLES)[number], ReportKey> = { solid: "lineSolid", dashed: "lineDashed", dotted: "lineDotted" };
 const lineStyle = (element: ReportElement) => LINE_STYLES.find(value => value === element.props.lineStyle) ?? "solid";
 
@@ -39,6 +47,8 @@ export interface ReportPropertiesProps {
   isGroup: boolean;
   moveTargets: ReportBand[];
   sampleFields: string[];
+  /** The sample data, which the canvas shows too. */
+  data?: Row;
   datasets: string[];
   onProps: (patch: Row) => void;
   onElement: (patch: Partial<ReportElement>) => void;
@@ -93,6 +103,16 @@ export default function ReportProperties(props: ReportPropertiesProps) {
   const setRule = (patch: Row) => onElement({ conditions: [{ ...rule, ...patch }, ...rules.slice(1)] });
   const path = String(element.bindings?.path ?? "");
   const bind = (value: string) => onElement({ bindings: { ...element.bindings, path: value } });
+  const formula = !many && element.type === "field" ? element.props.expression : undefined;
+  const dateStyle = printDateStyle(formula), words = wordsOf(formula);
+  const picture = !many && element.type === "image" ? reportImage(element, props.data) : "";
+  const pictureFields = !many && element.type === "image" ? props.sampleFields.filter(field => dataImageKind(firstValue(props.data, field))) : [];
+  /** Fields of the sample data to choose from, as an answer to "what do I type here?". */
+  const fieldChoice = (fields: string[], chosen = path, choose = bind) => fields.length > 0 && <PropertyRow label={tr("chooseSampleField")}>
+    <select value={fields.includes(chosen) ? chosen : ""} onChange={event => { if (event.target.value) choose(event.target.value); }}>
+      <option value="">—</option>{fields.map(field => <option key={field} value={field}>{field}</option>)}
+    </select>
+  </PropertyRow>;
   const toggle = (key: string, label: ReportKey, glyph: string, active: boolean, patch: Row, style?: React.CSSProperties) =>
     <button key={key} type="button" className="ui-icon-button" aria-label={tr(label)} title={tr(label)} aria-pressed={active} onClick={() => onProps(patch)}>
       <span style={style}>{glyph}</span>
@@ -137,13 +157,21 @@ export default function ReportProperties(props: ReportPropertiesProps) {
       {"text" in element.props && <label className="ui-stack"><span>{tr("content")}</span>
         <textarea rows={3} value={String(element.props.text ?? "")} onChange={event => onProps({ text: event.target.value })} /></label>}
       {"label" in element.props && <PropertyRow label={tr("label")}><input value={String(element.props.label ?? "")} onChange={event => onProps({ label: event.target.value })} /></PropertyRow>}
-      {(element.type === "field" || table) && <PropertyRow label={tr("bindingPath")}><input value={path} placeholder={table ? "lines" : "invoice.number"} onChange={event => bind(event.target.value)} /></PropertyRow>}
+      {dateStyle && <PropertyRow label={tr("dateStyle")}>
+        <select value={dateStyle} onChange={event => onProps({ expression: printDate(event.target.value as DateStyle) })}>
+          {DATE_STYLES.map(value => <option key={value} value={value}>{formatReportDate(new Date(), props.locale, value)}</option>)}
+        </select>
+      </PropertyRow>}
+      {dateStyle && <p className="ui-hint">{tr("printDateHint")}</p>}
+      {words && <>
+        <PropertyRow label={tr("wordsAmount")}><TextField value={words.value} placeholder="invoice.total" accessibleName={tr("wordsAmount")} onCommit={value => onProps({ expression: amountInWords(value, words.unit) })} /></PropertyRow>
+        {fieldChoice(props.sampleFields.filter(field => isAmount(firstValue(props.data, field))), words.value, value => onProps({ expression: amountInWords(value, words.unit) }))}
+        <PropertyRow label={tr("wordsUnit")}><TextField value={words.unit} placeholder="rupiah" maxLength={20} accessibleName={tr("wordsUnit")} onCommit={unit => onProps({ expression: amountInWords(words.value, unit) })} /></PropertyRow>
+        <p className="ui-hint">{tr("wordsHint")}</p>
+      </>}
+      {(element.type === "field" && !dateStyle && !words || table) && <PropertyRow label={tr("bindingPath")}><input value={path} placeholder={table ? "lines" : "invoice.number"} onChange={event => bind(event.target.value)} /></PropertyRow>}
       {element.type === "field" && <>
-        {props.sampleFields.length > 0 && <PropertyRow label={tr("chooseSampleField")}>
-          <select value={props.sampleFields.includes(path) ? path : ""} onChange={event => { if (event.target.value) bind(event.target.value); }}>
-            <option value="">—</option>{props.sampleFields.map(field => <option key={field} value={field}>{field}</option>)}
-          </select>
-        </PropertyRow>}
+        {!dateStyle && !words && fieldChoice(props.sampleFields)}
         <PropertyRow label={tr("expression")}><input placeholder="SUM(group.principal)" value={String(element.props.expression ?? "")} onChange={event => onProps({ expression: event.target.value })} /></PropertyRow>
       </>}
       {table && props.datasets.length > 0 && <PropertyRow label={tr("dataset")}>
@@ -153,6 +181,7 @@ export default function ReportProperties(props: ReportPropertiesProps) {
         </select>
       </PropertyRow>}
       {table && <TableColumns element={element} tr={tr} onProps={onProps} />}
+      {element.type === "chart" && <ChartSettings element={element} tr={tr} data={props.data} datasets={props.datasets} onProps={onProps} onElement={onElement} />}
       {element.type === "barcode" && <>
         <PropertyRow label={tr("barcodeKind")}><select value={String(element.props.barcodeKind)} onChange={event => onProps({ barcodeKind: event.target.value })}>
           <option value="code128">Code 128</option><option value="qrcode">QR Code</option>
@@ -171,13 +200,15 @@ export default function ReportProperties(props: ReportPropertiesProps) {
       {element.type === "image" && <>
         <input ref={image} type="file" accept="image/png,image/jpeg,image/webp" hidden
           onChange={event => { props.onImage(event.target.files?.[0]); event.currentTarget.value = ""; }} />
-        {typeof element.props.src === "string" && element.props.src.startsWith("data:image") && <img className="rs-image-thumb" src={element.props.src} alt="" />}
+        {picture.startsWith("data:image") && <img className="rs-image-thumb" src={picture} alt="" />}
         <div className="ui-buttons">
-          <button type="button" className="ui-button" onClick={() => image.current?.click()}>{tr("chooseImage")}</button>
-          {typeof element.props.src === "string" && element.props.src.startsWith("data:image") &&
+          <button type="button" className="ui-button" disabled={!!path && !canHoldSample(path)} onClick={() => image.current?.click()}>{tr(path ? "chooseSampleImage" : "chooseImage")}</button>
+          {!path && picture.startsWith("data:image") &&
             <button type="button" className="ui-button" disabled={element.props.contentLocked === true} onClick={props.onCrop}>{tr("cropImage")}</button>}
         </div>
-        <p className="ui-hint">{tr("imagePasteHint")} {tr("imageImportHint")}</p>
+        <p className="ui-hint">{path ? tr("imageFieldHint") : `${tr("imagePasteHint")} ${tr("imageImportHint")}`}</p>
+        <PropertyRow label={tr("imageField")}><input value={path} placeholder="branch.signature" onChange={event => bind(event.target.value)} /></PropertyRow>
+        {fieldChoice(pictureFields)}
         <PropertyRow label={tr("imageAlt")}><input value={String(element.props.alt ?? "")} onChange={event => onProps({ alt: event.target.value })} /></PropertyRow>
         <PropertyRow label={tr("imageFit")}><select value={String(element.props.fit ?? "contain")} onChange={event => onProps({ fit: event.target.value })}>
           <option value="contain">{tr("fitContain")}</option><option value="cover">{tr("fitCover")}</option>
@@ -311,7 +342,7 @@ export function PageProperties({ document, band, tr, onDocument, onBand }: {
   onDocument: (patch: Partial<ReportDocumentV1>) => void;
   onBand: (patch: Partial<ReportBand>) => void;
 }) {
-  const { page } = document;
+  const { page, watermark } = document;
   const holder = band && (band.kind === "pageHeader" || band.kind === "pageFooter");
   return <>
     <Section id="page" title={tr("page")}>
@@ -339,6 +370,21 @@ export function PageProperties({ document, band, tr, onDocument, onBand }: {
         </div>
       </div>
       <p className="ui-hint">{tr("selectElement")}</p>
+    </Section>
+    <Section id="watermark" title={tr("watermark")}>
+      <PropertyRow label={tr("watermarkText")}>
+        <TextField value={watermark?.text ?? ""} placeholder="DRAFT" maxLength={MAX_WATERMARK} suggestions={WATERMARKS} accessibleName={tr("watermarkText")}
+          onCommit={text => onDocument({ watermark: text.trim() ? { ...watermark, text: text.trim() } : undefined })} />
+      </PropertyRow>
+      {watermark && <>
+        <PropertyRow label={tr("watermarkDirection")}>
+          <select value={watermark.direction ?? "diagonal"} onChange={event => onDocument({ watermark: { ...watermark, direction: event.target.value === "horizontal" ? "horizontal" : undefined } })}>
+            <option value="diagonal">{tr("watermarkDiagonal")}</option><option value="horizontal">{tr("lineHorizontal")}</option>
+          </select>
+        </PropertyRow>
+        <ColorField label={tr("color")} value={watermark.color ?? WATERMARK_COLOR} fallback={WATERMARK_COLOR} emptyText={tr("notSet")} onChange={color => onDocument({ watermark: { ...watermark, color } })} />
+      </>}
+      <p className="ui-hint">{tr("watermarkHint")}</p>
     </Section>
     {band && <Section id="band" title={`${tr("sectionTitle")}: ${band.label || band.kind}`}>
       <PropertyRow label={tr("sectionName")}><input value={band.label ?? ""} placeholder={band.kind} onChange={event => onBand({ label: event.target.value.trim() ? event.target.value : undefined })} /></PropertyRow>

@@ -6,13 +6,15 @@ import { formatReportDate, tableCellText, tableColumnWidths, tableHeaderGroups, 
 import type { ReportBand, ReportDocumentV1, ReportElement } from "../core/types.js";
 import { evaluateExpression } from "../core/expressions.js";
 import { toDecimalString } from "../core/decimal.js";
-import { resolvePath } from "../core/data.js";
+import { firstValue } from "../core/data.js";
+import { imagePath, reportImage } from "../core/image-source.js";
 import { paginateReport, type PlacedBand } from "../core/pagination.js";
 import { pageNumberText } from "../core/print-layout.js";
 import { renderChartSvg, reportChartOptions } from "./chart.js";
 import { summarizeCrosstab } from "../core/crosstab.js";
 import { reportBarcode } from "../core/barcode.js";
 import { lineBackground, lineStroke } from "../core/line.js";
+import { watermarkLayout } from "../core/watermark.js";
 
 export interface RenderOptions {
   /** Synthetic rows keyed by dataset id, used instead of live data. */
@@ -53,13 +55,7 @@ function fieldValue(
     if (typeof value === "boolean" || typeof value === "string") return escapeHtml(value);
     return escapeHtml(toDecimalString(value));
   }
-  if (!binding || !options.data) return escapeHtml(props.emptyText ?? "—");
-  const [dataset, ...rest] = binding.split(".");
-  if (!rest.length) return escapeHtml(props.emptyText ?? "—");
-  const root = options.data[dataset ?? ""];
-  const raw = Array.isArray(root)
-    ? resolvePath(root[0], rest.join("."))
-    : resolvePath(root, rest.join("."));
+  const raw = firstValue(options.data, binding);
   if (raw === undefined || raw === null || raw === "") return escapeHtml(props.emptyText ?? "—");
   const format = String(props.format ?? "");
   if (format === "currency" || format === "decimal") {
@@ -193,13 +189,14 @@ function renderElement(
       return `<div class="el el-field" data-id="${escapeHtml(element.id)}" style="${boxStyle(element, style)}">${label}<span class="el-value">${value}</span></div>`;
     }
     case "image": {
-      const src = typeof props.src === "string" ? props.src : "";
+      const src = reportImage(element, scopedOptions.data);
       const alt = escapeHtml(props.alt ?? "");
       const fit = props.fit === "cover" ? "cover" : "contain";
       if (src && SAFE_IMAGE.test(src)) {
         return `<div class="el el-image" data-id="${escapeHtml(element.id)}" style="${boxStyle(element, style)}"><img alt="${alt}" src="${src}" style="width:100%;height:100%;object-fit:${fit};object-position:${imagePosition(props.positionX)}% ${imagePosition(props.positionY)}%" /></div>`;
       }
-      return `<div class="el el-image el-image-empty" data-id="${escapeHtml(element.id)}" style="${boxStyle(element)}" role="img" aria-label="${alt}"></div>`;
+      // The frame marks a picture that is still to be chosen. A record without a picture prints nothing.
+      return `<div class="el el-image${imagePath(element) ? "" : " el-image-empty"}" data-id="${escapeHtml(element.id)}" style="${boxStyle(element)}" role="img" aria-label="${alt}"></div>`;
     }
     case "barcode": {
       const code = reportBarcode(element, scopedOptions.data);
@@ -210,8 +207,8 @@ function renderElement(
     case "table":
       return "";
     case "chart": {
-      const svg = renderChartSvg(reportChartOptions(element, scopedOptions.data));
-      return `<div class="el el-chart" data-id="${escapeHtml(element.id)}" style="${boxStyle(element)}">${svg}</div>`;
+      const svg = renderChartSvg(reportChartOptions(element, scopedOptions.data, document.locale));
+      return `<div class="el el-chart" data-id="${escapeHtml(element.id)}" style="${boxStyle(element, style)}">${svg}</div>`;
     }
     case "crosstab": {
       return renderCrosstab(document, element, options.data, style);
@@ -380,6 +377,9 @@ export function renderReportHtml(
   const background = tokens.colors?.page ?? "#FFFFFF";
   const { page } = document;
 
+  const mark = watermarkLayout(document);
+  const watermark = mark ? `\n<div class="watermark" style="left:${mm(page.width / 2)};top:${mm(page.height / 2)};transform:translate(-50%,-50%) rotate(${mark.degrees}deg);color:${mark.color};font-size:${mark.size}pt">${escapeHtml(mark.text)}</div>` : "";
+
   const pageHtml = pages
     .map((layout, index) => {
       const number = index + 1;
@@ -387,7 +387,7 @@ export function renderReportHtml(
         .map((placed) => renderBand(document, placed, options, number, totalPages))
         .join("\n");
       return `<page class="report-page" data-page="${number}" data-report="${escapeHtml(document.id)}">
-${bands}
+${bands}${watermark}
 </page>`;
     })
     .join("\n");
@@ -404,6 +404,8 @@ html, body { margin: 0; padding: 0; background: #EDEFF2; }
 .report-page:last-child { page-break-after: auto; }
 /* Lines and fills are backgrounds, which browsers leave out of a print unless they are asked for. */
 .band { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+/* Over the page, so that a table fill or a scanned page does not hide it. Multiplied, so that it never covers a letter. */
+.watermark { position: absolute; font-family: Helvetica, Arial, sans-serif; font-weight: 700; line-height: 1; white-space: pre; mix-blend-mode: multiply; pointer-events: none; user-select: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .el-line { position: absolute; white-space: pre; text-decoration: inherit; }
 .el-table table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 8pt; }
 .el-table th, .el-table td { padding: 1.2mm 1.5mm; border-bottom: 0.2mm solid #D6DCE5; }

@@ -82,13 +82,22 @@ export function tableCellText(value: unknown, column: Record<string, unknown>, l
 }
 
 /** Locale date for fields; text that is not a date is returned unchanged. */
-export function formatReportDate(value: unknown, locale: string): string {
+export const DATE_STYLES = ["short", "long", "full"] as const;
+export type DateStyle = (typeof DATE_STYLES)[number];
+/** In Indonesian: 25/12/2026, 25 Desember 2026 and Jumat, 25 Desember 2026. */
+const DATE_PARTS: Record<DateStyle, Intl.DateTimeFormatOptions> = {
+  short: { year: "numeric", month: "2-digit", day: "2-digit" },
+  long: { year: "numeric", month: "long", day: "numeric" },
+  full: { year: "numeric", month: "long", day: "numeric", weekday: "long" },
+};
+
+export function formatReportDate(value: unknown, locale: string, style: DateStyle = "short"): string {
   const date = value instanceof Date ? value : new Date(String(value));
   if (Number.isNaN(date.getTime())) return String(value);
   try {
     // A date without a time is a calendar date: never shift it to the previous day.
     const timeZone = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? "UTC" : undefined;
-    return new Intl.DateTimeFormat(locale, { year: "numeric", month: "2-digit", day: "2-digit", timeZone }).format(date);
+    return new Intl.DateTimeFormat(locale, { ...DATE_PARTS[style], timeZone }).format(date);
   } catch {
     return date.toISOString().slice(0, 10);
   }

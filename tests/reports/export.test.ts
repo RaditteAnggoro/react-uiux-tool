@@ -327,7 +327,7 @@ test("PDF renders bar, line and pie charts and reports oversized graphics", () =
   chart.bindings = { path: "monthly" };
   delete chart.props.series;
   const sample = { monthly: [{ label: "January", value: 20 }, { label: "February", value: 8 }] };
-  for (const [type, drawing] of [["bar", / rg .* re f Q/], ["line", / RG 1 w .* l S Q/], ["pie", / l h f Q/]] as const) {
+  for (const [type, drawing] of [["bar", / rg .* re f Q/], ["line", / RG 1\.42 w 1 j .* l S Q/], ["pie", / l h f Q/]] as const) {
     chart.props.chartType = type;
     const pdf = exportReport(document, "pdf", sample);
     const output = Buffer.from(pdf.bytes).toString("latin1");

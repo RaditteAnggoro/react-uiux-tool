@@ -2062,7 +2062,7 @@ test("palette is grouped with icons, remove sits with the object and Back leaves
   try {
     await createInvoice(page, folder);
     await openTab(page, "left", "Add");
-    for (const name of ["Text & data", "Layout", "Tables"])
+    for (const name of ["Text & data", "Layout", "Tables and data"])
       await expect(page.locator(".rs-left").getByRole("heading", { name, exact: true })).toBeVisible();
     expect(await page.locator(".rs-palette svg").count()).toBeGreaterThanOrEqual(7);
 

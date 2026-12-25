@@ -135,6 +135,8 @@ choice on Home and works in a folder that you pick.
 
 - Place text, fields, tables, charts, images, lines, Code 128 barcodes and QR codes, with sizes in
   millimetres. Drop or paste pictures on the page, and add page numbers and signature columns.
+- Print a signature or logo from the data, a DRAFT or COPY watermark, the print date, and an amount in
+  Indonesian words. Charts take typed values or rows of your data.
 - Load CSV, TSV or XLSX as sample data and check the result in **Preview**. The sample data stays in
   the browser tab.
 - Insert PDF pages as images, or take simple text from a PDF as editable objects (experimental,

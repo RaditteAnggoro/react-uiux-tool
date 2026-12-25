@@ -29,6 +29,7 @@ import type {
   ReportPage,
 } from "./types.js";
 import { createPage, printableArea } from "./geometry.js";
+import { MAX_WATERMARK, WATERMARK_DIRECTIONS } from "./watermark.js";
 import { MAX_LINKED_REPORTS, validLinkedReportArguments, validSubreportPath } from "./subreport.js";
 
 const DOCUMENT_KEY_SET = new Set(DOCUMENT_KEYS);
@@ -678,6 +679,17 @@ function validateParameters(
   return parameters;
 }
 
+function validateWatermark(value: unknown, path: string, collector: Collector): void {
+  const watermark = requireObject(value, path, collector);
+  if (!watermark) return;
+  rejectUnknownKeys(watermark, new Set(["text", "color", "direction"]), path, collector);
+  requireString(watermark.text, `${path}.text`, collector, { max: MAX_WATERMARK, pattern: /\S/, patternMessage: "Give the words of the watermark" });
+  if (watermark.color !== undefined) requireString(watermark.color, `${path}.color`, collector, { pattern: /^#[0-9a-f]{6}$/i, patternMessage: "Use a color such as #d5dae1" });
+  if (watermark.direction !== undefined && !(WATERMARK_DIRECTIONS as readonly unknown[]).includes(watermark.direction)) {
+    collector.error("INVALID_WATERMARK", `${path}.direction`, `Use one of: ${WATERMARK_DIRECTIONS.join(", ")}`);
+  }
+}
+
 export function validateReportDocument(
   input: unknown,
   limits: ReportLimits = DEFAULT_LIMITS,
@@ -725,6 +737,7 @@ export function validateReportDocument(
     collector.error("INVALID_UNITS", "$.units", 'Units must be "mm" or "pt"');
   }
   const page = validatePage(input.page, "$.page", collector);
+  if (input.watermark !== undefined) validateWatermark(input.watermark, "$.watermark", collector);
   requireObject(input.styleTokens, "$.styleTokens", collector);
   requireObject(input.exportProfiles, "$.exportProfiles", collector);
   if (input.linkedReports !== undefined && (!Array.isArray(input.linkedReports) ||

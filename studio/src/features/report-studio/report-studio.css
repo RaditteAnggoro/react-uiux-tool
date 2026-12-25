@@ -274,6 +274,17 @@
   color: #18202f;
   box-shadow: 0 0 0 1px var(--border);
 }
+/* As in the output: over the objects, and multiplied so that letters stay readable. */
+.rs-watermark {
+  position: absolute;
+  z-index: 1;
+  font-family: Helvetica, Arial, sans-serif;
+  font-weight: 700;
+  line-height: 1;
+  white-space: pre;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
 .rs-band {
   position: relative;
   border-bottom: 1px dashed rgba(11, 98, 196, 0.18);
@@ -308,6 +319,7 @@
   color: #97a1b0;
   font-size: calc(7.5pt * var(--rs-zoom, 1));
 }
+.rs-el-field .rs-printed { color: inherit; font-size: inherit; }
 .rs-table-stub {
   display: flex;
   flex-direction: column;
@@ -813,6 +825,10 @@
 .rs-column-list button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
 .rs-column-list :is(span, small) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .rs-column-list small { color: var(--muted); }
+.rs-chart-rows { display: grid; gap: 4px; }
+.rs-chart-rows > div { display: grid; grid-template-columns: minmax(0, 1fr) 84px 28px; align-items: center; gap: 4px; }
+.rs-chart-rows > div > input { width: 100%; min-width: 0; }
+.rs-chart-rows .ui-number > span { display: none; }
 .rs-column-settings { margin: 8px 0; padding: 4px 8px 8px; border-width: 1px 0 0; }
 .rs-column-settings > * + * { margin-top: 6px; }
 .ui-panel .rs-row-actions { flex-wrap: wrap; }
