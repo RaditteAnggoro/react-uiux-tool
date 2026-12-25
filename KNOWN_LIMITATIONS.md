@@ -87,6 +87,13 @@ must not be represented as complete compatibility with arbitrary React/Next.js.
   incomplete, so passing this check does not prove a component can render safely.
   Project components keep their own styling; basic HTML elements rely on applicable
   project styles, and visual equivalence cannot be inferred for arbitrary CSS.
+- New form fields and tables hold fixed content. State, validation, submitting and rows from data
+  are written in the source. A new list or select has at most 50 items, a table 50 rows and 12 columns.
+- The picture list shows up to 500 PNG, JPEG, WebP, GIF, AVIF and SVG files of the project, without
+  hidden, generated or linked folders. A picture above 4 MiB is listed without a preview. The address
+  of a file in `public` does not include a Vite `base` or a Next.js `basePath`. A picture outside
+  `public` is imported, so the project must support picture imports and, with TypeScript, have types
+  for them. The tool writes `<img>`, not `next/image`, and does not copy or upload pictures.
 - The inspector flags a component that declares `value` when no `value` prop is
   present on the selected usage. This is a hint, not proof of a missing binding:
   uncontrolled components, defaults, and spread props need individual review.

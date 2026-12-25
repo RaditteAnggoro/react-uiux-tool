@@ -401,6 +401,18 @@ export async function startStudio(options: StudioOptions = {}) {
             );
             return;
           }
+          if (url.pathname === "/api/images" || url.pathname === "/api/image") {
+            const project = current().projectRoot;
+            if (url.searchParams.get("expectedProject") !== project) {
+              json(res, 409, { error: "The project changed. Reopen it to see its pictures.", code: "PROJECT_CHANGED" });
+              return;
+            }
+            const { listProjectImages, readProjectImage } = await import("../engine/index.js");
+            json(res, 200, url.pathname === "/api/images"
+              ? await listProjectImages(project)
+              : { source: await readProjectImage(project, string(url.searchParams.get("file"), "picture path")) });
+            return;
+          }
           if (url.pathname === "/api/source") {
             const file = string(url.searchParams.get("file"), "source path");
             const project = current().projectRoot;

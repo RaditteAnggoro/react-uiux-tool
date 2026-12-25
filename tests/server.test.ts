@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  realpath,
   rename,
   rmdir,
   rm,
@@ -565,5 +566,42 @@ test("runProjectBuild runs the declared build script and reports failure", async
     await assert.rejects(() => runProjectBuild(root), /no npm build script/);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the pictures of the open project are listed and read, and nothing else is", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "uiux-server-pictures-")));
+  const outside = path.join(path.dirname(root), `${path.basename(root)}-outside.png`);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  try {
+    await mkdir(path.join(root, "public"));
+    await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "pictures", dependencies: { react: "19", vite: "8" } }));
+    await writeFile(path.join(root, "public/logo.png"), png);
+    await writeFile(path.join(root, ".env"), "SECRET=1");
+    await writeFile(outside, png);
+    await withStudio(async (base) => {
+      const { token } = (await (await fetch(`${base}/api/session`)).json()) as { token: string };
+      const headers = { "x-uiux-token": token };
+      const opened = await fetch(`${base}/api/open`, { method: "POST", headers: { ...headers, "content-type": "application/json", origin: base }, body: JSON.stringify({ path: root }) });
+      assert.equal(opened.status, 200, await opened.clone().text());
+      const project = encodeURIComponent(((await opened.json()) as { projectRoot: string }).projectRoot);
+      const get = (route: string, extra: Record<string, string> = headers) => fetch(`${base}/api/${route}`, { headers: extra });
+
+      const list = await get(`images?expectedProject=${project}`);
+      assert.deepEqual(await list.json(), { images: [{ file: "public/logo.png", size: png.length }], truncated: false });
+      const picture = await get(`image?expectedProject=${project}&file=public%2Flogo.png`);
+      assert.deepEqual(await picture.json(), { source: `data:image/png;base64,${png.toString("base64")}` });
+
+      assert.equal((await get(`images?expectedProject=${project}`, {})).status, 401);
+      assert.equal((await get("images?expectedProject=%2Felsewhere")).status, 409);
+      for (const file of [".env", "package.json", `../${path.basename(outside)}`, outside]) {
+        const refused = await get(`image?expectedProject=${project}&file=${encodeURIComponent(file)}`);
+        assert.ok(refused.status >= 400, `${file}: ${refused.status}`);
+        assert.doesNotMatch(await refused.text(), /SECRET|base64/);
+      }
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(outside, { force: true });
   }
 });

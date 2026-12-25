@@ -101,7 +101,8 @@ flowchart LR
   Edits made elsewhere on separate lines are kept; overlapping ones are shown as a conflict.
 - **See what is saved.** Moving or aligning an object applies real margins to the open page. A
   component that ignores its position goes back to its place with a warning.
-- **Add objects.** **Add** offers basic elements and the reusable components of your project.
+- **Add objects.** **Add** offers basic elements, form fields, tables, the pictures that are already
+  in the project, and its reusable components.
 - **Use project colors.** **Swatches** lists the CSS variables of the project, and the object keeps
   the reference, for example `var(--brand)`.
 - **Open several views.** Up to three pages or components stay open in tabs, at desktop, tablet or

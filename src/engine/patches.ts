@@ -12,7 +12,7 @@ import {
   jsxOpen,
 } from "./analyzer.js";
 import { allowedCssTokenValue, cssTokenDeclarations } from "./css-tokens.js";
-import { hashSource, readProjectFile, resolveProjectPath } from "./safety.js";
+import { hashSource, projectImage, readProjectFile, resolveProjectPath } from "./safety.js";
 import type {
   PatchRequest,
   SourcePatch,
@@ -49,6 +49,8 @@ const INSERT_TAGS = new Set([
   "legend",
   "a",
   "img",
+  "select",
+  "table",
 ]);
 const VOID = new Set([
   "input",
@@ -190,6 +192,73 @@ function jsxAttributeLiteral(
   if (expression.kind === ts.SyntaxKind.FalseKeyword) return false;
   return undefined;
 }
+/** Lines of text as list items, options or table rows. An empty list, choice or table would not be visible. */
+const MAX_STARTING_LINES = 50, MAX_STARTING_COLUMNS = 12;
+function newElement(tag: string, attributes: string, text: string, checkable: boolean): string[] {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (["ul", "ol", "select", "table"].includes(tag) && lines.length > MAX_STARTING_LINES)
+    fail(`At most ${MAX_STARTING_LINES} lines can be added at once.`);
+  if (tag === "table") {
+    const rows = lines.map((line) => line.split("|").map((cell) => escapeText(cell.trim())));
+    const columns = Math.max(0, ...rows.map((row) => row.length));
+    if (columns > MAX_STARTING_COLUMNS) fail(`At most ${MAX_STARTING_COLUMNS} columns can be added at once.`);
+    if (!columns) return [`<table${attributes}></table>`];
+    const row = (cells: string[], cell: string) => ["    <tr>", ...Array.from({ length: columns }, (_, index) => `      <${cell}>${cells[index] ?? ""}</${cell}>`), "    </tr>"];
+    return [`<table${attributes}>`, "  <thead>", ...row(rows[0]!, "th"), "  </thead>",
+      ...(rows.length > 1 ? ["  <tbody>", ...rows.slice(1).flatMap((cells) => row(cells, "td")), "  </tbody>"] : []), "</table>"];
+  }
+  if (["ul", "ol", "select"].includes(tag) && lines.length) {
+    const item = tag === "select" ? "option" : "li";
+    return [`<${tag}${attributes}>`, ...lines.map((line) => `  <${item}>${escapeText(line)}</${item}>`), `</${tag}>`];
+  }
+  // React keeps the text of a textarea in a property.
+  if (tag === "textarea") return [`<textarea${attributes}${text && !/ defaultValue=/.test(attributes) ? ` defaultValue=${attrValue(text)}` : ""} />`];
+  // A box to tick says nothing without its words, and a label makes the words clickable.
+  if (checkable && text.trim()) return [`<label><input${attributes} /> ${escapeText(text.trim())}</label>`];
+  return [VOID.has(tag) ? `<${tag}${attributes} />` : `<${tag}${attributes}>${escapeText(text)}</${tag}>`];
+}
+const IMAGE_FILE = /\.(?:png|jpe?g|webp|gif|avif|svg)$/i;
+/** An import of a picture that gives this name, such as `import logo from "./logo.png"`. */
+function imageImport(sf: ts.SourceFile, name: string): ts.ImportDeclaration | undefined {
+  return sf.statements.filter(ts.isImportDeclaration).find((item) =>
+    item.importClause?.name?.text === name && ts.isStringLiteral(item.moduleSpecifier) && IMAGE_FILE.test(item.moduleSpecifier.text));
+}
+function identifiers(sf: ts.SourceFile): string[] {
+  const found: string[] = [];
+  const walk = (node: ts.Node) => { if (ts.isIdentifier(node)) found.push(node.text); ts.forEachChild(node, walk); };
+  walk(sf);
+  return found;
+}
+/** How source names a picture: by its address in the `public` folder of its app, and by an import anywhere else. */
+async function imageReference(root: string, report: AnalysisReport, sf: ts.SourceFile, file: string, image: string): Promise<{ value: string; declaration?: string }> {
+  if (typeof image !== "string") fail("Choose a picture from the project.");
+  await projectImage(root, image);
+  const open = /^((?:.*\/)?)public\/(.+)$/.exec(image);
+  if (open && file.startsWith(open[1]!) && await resolveProjectPath(root, `${open[1]}package.json`).then(() => true, () => false))
+    return { value: attrValue(`/${open[2]!.split("/").map(encodeURIComponent).join("/")}`) };
+  const specifier = importSpecifier(file, image);
+  // Next.js gives an object with the size of the picture, the others give its address.
+  const value = (name: string) => `{${name}${report.detected.framework === "nextjs" ? ".src" : ""}}`;
+  const present = sf.statements.filter(ts.isImportDeclaration).find((item) =>
+    item.importClause?.name && ts.isStringLiteral(item.moduleSpecifier) && item.moduleSpecifier.text === specifier);
+  if (present) return { value: value(present.importClause!.name!.text) };
+  const words = path.posix.basename(image).replace(/\.[^.]*$/, "").split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const camel = words.map((word, index) => (index ? word[0]!.toUpperCase() : word[0]!.toLowerCase()) + word.slice(1)).join("");
+  const base = /^[a-z]/.test(camel) ? (/image$/i.test(camel) ? camel : `${camel}Image`) : `image${camel}`;
+  const used = new Set(identifiers(sf));
+  let name = base;
+  for (let number = 2; used.has(name); number++) name = `${base}${number}`;
+  return { value: value(name), declaration: `import ${name} from ${JSON.stringify(specifier)};` };
+}
+/** Adds an import after the others, or after directives such as "use client". Returns the source, and where what was at `position` is now. */
+function addImport(file: string, source: string, declaration: string, position = 0): { source: string; position: number } {
+  const sf = parseSource(file, source), newline = source.includes("\r\n") ? "\r\n" : "\n";
+  const imports = sf.statements.filter(ts.isImportDeclaration);
+  const code = sf.statements.findIndex((item) => !ts.isExpressionStatement(item) || !ts.isStringLiteral(item.expression));
+  const last = imports.at(-1) ?? sf.statements[(code < 0 ? sf.statements.length : code) - 1];
+  const text = last ? `${newline}${declaration}` : `${declaration}${newline}`, offset = last?.end ?? sf.statements[0]?.getStart(sf) ?? 0;
+  return { source: applySpan(source, offset, offset, text), position: position + (offset <= position ? text.length : 0) };
+}
 function hasTopLevelBinding(sf: ts.SourceFile, name: string): boolean {
   const bindingContains = (binding: ts.BindingName): boolean => {
     if (ts.isIdentifier(binding)) return binding.text === name;
@@ -277,6 +346,7 @@ function validateNesting(parent: string, child: string): void {
   )
     fail("Interactive or unresolved project components cannot be nested in a button. Select a form or section instead.");
   if (parent === "a" && child === "a") fail("Links cannot be nested.");
+  if (parent === "label" && child === "label") fail("Labels cannot be nested.");
   if (parent === "form" && child === "form") fail("Forms cannot be nested.");
   if (["table", "thead", "tbody", "tr", "select"].includes(parent))
     fail("This structured container requires an explicit registry adapter.");
@@ -553,6 +623,30 @@ export async function createPatch(
       end,
       leading + escapeText(request.value) + trailing,
     );
+  } else if (request.operation === "prop" && request.image !== undefined) {
+    if (request.name !== "src" || element.tag !== "img") fail("Only the src of an img takes a picture from the project.");
+    const attrs = opening.attributes.properties.filter((item): item is ts.JsxAttribute => ts.isJsxAttribute(item) && item.name.getText(sf) === "src");
+    if (attrs.length > 1) fail("Duplicate JSX props require source editing.");
+    const initializer = attrs[0]?.initializer;
+    const expression = initializer && ts.isJsxExpression(initializer) ? initializer.expression : undefined;
+    const source = expression && ts.isPropertyAccessExpression(expression) && expression.name.text === "src" ? expression.expression : expression;
+    const previous = source && ts.isIdentifier(source) ? imageImport(sf, source.text) : undefined;
+    if (attrs[0] && !(initializer && ts.isStringLiteral(initializer)) && !(expression && ts.isStringLiteralLike(expression)) && !previous)
+      fail("Code chooses this picture. Change it in source.");
+    const reference = await imageReference(root, report, sf, request.file, request.image);
+    after = attrs[0]
+      ? applySpan(before, attrs[0].getStart(sf), attrs[0].end, `src=${reference.value}`)
+      : applySpan(before, opening.tagName.end, opening.tagName.end, ` src=${reference.value}`);
+    if (reference.declaration) after = addImport(request.file, after, reference.declaration).source;
+    if (previous && !previous.importClause!.namedBindings) {
+      // An import that nothing uses any more stops builds that check for it.
+      const next = parseSource(request.file, after), name = previous.importClause!.name!.text;
+      const unused = identifiers(next).filter((item) => item === name).length === 1 ? imageImport(next, name) : undefined;
+      if (unused) {
+        const start = unused.getStart(next), rest = /^[\t ]*(?:\r?\n)?/.exec(after.slice(unused.end))![0].length;
+        after = applySpan(after, start, unused.end + rest, "");
+      }
+    }
   } else if (request.operation === "prop") {
     const name = request.name ?? "";
     if (
@@ -758,28 +852,33 @@ export async function createPatch(
       if (missing.length)
         fail(`Component ${tag} is not supported for direct insertion: required ${missing.map((prop) => prop.name).join(", ")} must be configured first.`);
     }
-    const content = typeof request.value === "string" ? escapeText(request.value) : "";
-    let markup = requestedComponent
-      ? `<${tag}${attributes} />`
-      : VOID.has(tag)
-        ? `<${tag}${attributes} />`
-        : `<${tag}${attributes}>${content}</${tag}>`;
+    const image = request.image === undefined ? undefined
+      : requestedComponent || tag !== "img" ? fail("Only an img takes a picture from the project.")
+      : await imageReference(root, report, sf, request.file, request.image);
+    if (image) {
+      if (seenProps.has("src")) fail("Duplicate inserted properties are unsupported.");
+      attributes = ` src=${image.value}${attributes}`;
+    }
+    const checkable = tag === "input" && props.some((prop) => prop.name === "type" && ["checkbox", "radio"].includes(String(prop.value)));
+    const lines = requestedComponent ? [`<${tag}${attributes} />`]
+      : newElement(tag, attributes, typeof request.value === "string" ? request.value : "", checkable);
+    const outerTag = /^<([\w$.]+)/.exec(lines[0]!)![1]!;
+    const newline = before.includes("\r\n") ? "\r\n" : "\n";
+    const written = (indent: string) => lines.join(`${newline}${indent}`);
+    let markup: string;
+    let start: number;
     const position = request.position ?? "inside";
-    let parent: ts.Node = node;
     if (position === "inside") {
       if (!ts.isJsxElement(node))
         fail(
           "Insertion requires a JSX container with a closing tag.",
         );
-      validateNesting(opening.tagName.getText(sf), tag);
+      validateNesting(opening.tagName.getText(sf), outerTag);
       const parentTag = opening.tagName.getText(sf);
       if (/^(?:TabPane|Tabs|TabPanel)$/.test(parentTag))
         fail("Select the form inside the tab before adding a component; inserting directly into the tab container is not supported.");
       const wrapper = compoundWrapper(report, element, tag, indexedComponent);
-      if (wrapper) {
-        const wrapperTag = wrapper.slice(1).split(/[\s>]/, 1)[0];
-        markup = `${wrapper}${markup}</${wrapperTag}>`;
-      }
+      const wrapped = (text: string) => wrapper ? `${wrapper}${text}</${wrapper.slice(1).split(/[\s>]/, 1)[0]}>` : text;
       const offset = node.closingElement.getStart(sf);
       const lineStart = before.lastIndexOf("\n", offset - 1) + 1;
       const closingIndent = before.slice(lineStart, offset);
@@ -790,26 +889,32 @@ export async function createPatch(
         const observedIndent = childStart === undefined || childLine < 0 ? "" : before.slice(childLine, childStart);
         const indent = /^[\t ]+$/.test(observedIndent) && observedIndent.length > closingIndent.length
           ? observedIndent : `${closingIndent}  `;
-        const newline = before.includes("\r\n") ? "\r\n" : "\n";
-        after = applySpan(before, lineStart, lineStart, `${indent}${markup}${newline}`);
+        markup = written(indent);
+        start = lineStart + indent.length + (wrapper?.length ?? 0);
+        after = applySpan(before, lineStart, lineStart, `${indent}${wrapped(markup)}${newline}`);
       } else {
-        after = applySpan(before, offset, offset, markup);
+        markup = written(closingIndent.match(/^[\t ]*/)![0]);
+        start = offset + (wrapper?.length ?? 0);
+        after = applySpan(before, offset, offset, wrapped(markup));
       }
     } else {
-      parent = node.parent;
+      const parent = node.parent;
       // The new element goes right next to a written one, so what code adds elsewhere in the container stays as it is.
       if (!ts.isJsxElement(parent))
         fail("Sibling insertion requires a JSX container.");
-      validateNesting(parent.openingElement.tagName.getText(sf), tag);
-      const start = node.getStart(sf);
-      const lead = before.slice(before.lastIndexOf("\n", start - 1) + 1, start);
+      validateNesting(parent.openingElement.tagName.getText(sf), outerTag);
+      const beside = node.getStart(sf);
+      const lead = before.slice(before.lastIndexOf("\n", beside - 1) + 1, beside);
       // An element on its own line gets its new neighbour on a line of its own.
-      const separator = /^[\t ]*$/.test(lead) && before.lastIndexOf("\n", start - 1) >= 0
-        ? `${before.includes("\r\n") ? "\r\n" : "\n"}${lead}` : "";
+      const ownLine = /^[\t ]*$/.test(lead) && before.lastIndexOf("\n", beside - 1) >= 0;
+      const separator = ownLine ? `${newline}${lead}` : "";
+      markup = written(lead.match(/^[\t ]*/)![0]);
+      start = position === "before" ? beside : node.end + separator.length;
       after = position === "before"
-        ? applySpan(before, start, start, `${markup}${separator}`)
+        ? applySpan(before, beside, beside, `${markup}${separator}`)
         : applySpan(before, node.end, node.end, `${separator}${markup}`);
     }
+    let declaration = image?.declaration;
     if (
       requestedComponent &&
       requestedComponent.sourceFile !== request.file
@@ -821,23 +926,19 @@ export async function createPatch(
       if (sameBinding && sameBinding.resolved !== requestedComponent.sourceFile)
         fail(`The name ${requestedComponent.name} is already imported from another module.`);
       if (!sameBinding && !hasTopLevelBinding(sf, requestedComponent.name)) {
-        const imports = sf.statements.filter(ts.isImportDeclaration);
-        const offset = imports.length ? imports.at(-1)!.end : 0;
         const specifier = importSpecifier(
           request.file,
           requestedComponent.sourceFile,
         );
-        const declaration = requestedComponent.defaultExported
+        declaration = requestedComponent.defaultExported
           ? `import ${requestedComponent.name} from ${JSON.stringify(specifier)};`
           : `import { ${requestedComponent.name} } from ${JSON.stringify(specifier)};`;
-        after = applySpan(
-          after,
-          offset,
-          offset,
-          `${offset ? "\n" : ""}${declaration}\n`,
-        );
       }
     }
+    if (declaration) {
+      ({ source: after, position: start } = addImport(request.file, after, declaration, start));
+    }
+    created = [[start, start + markup.length]];
   } else if (request.operation === "duplicate") {
     const duplicate = request.duplicateProp;
     if (!duplicate) {

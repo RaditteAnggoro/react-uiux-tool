@@ -4,6 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { ProjectImage } from "./types.js";
 const sourceOverlay = new AsyncLocalStorage<{ root: string; files: ReadonlyMap<string, string> }>();
 export function withSourceOverlay<T>(root: string, files: ReadonlyMap<string, string>, fn: () => T): T {
   return sourceOverlay.run({ root, files }, fn);
@@ -30,6 +31,13 @@ const TREE_EXCLUDED = new Set([
 ]);
 const BROWSABLE_TEXT =
   /\.(?:[cm]?[jt]sx?|css|scss|sass|less|json|md|html?|svg|txt|ya?ml|php|xml)$/i;
+const IMAGE_TYPES: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", avif: "image/avif", svg: "image/svg+xml",
+};
+const imageType = (file: string) => IMAGE_TYPES[/\.([a-z]+)$/i.exec(file)?.[1]?.toLowerCase() ?? ""];
+const MAX_IMAGES = 500;
+const MAX_IMAGE_FOLDERS = 3000;
+const MAX_THUMBNAIL_BYTES = 4 * 1024 * 1024;
 export class InvalidUtf8Error extends Error {
   constructor(readonly file: string) {
     super(
@@ -194,4 +202,41 @@ export async function readProjectFile(
   const overlay = sourceOverlay.getStore();
   return overlay && (overlay.root === root || await realpath(root) === overlay.root)
     ? (overlay.files.get(file) ?? source) : source;
+}
+
+/** Checks that a path names a picture inside the project, and returns its size. */
+export async function projectImage(root: string, file: string): Promise<{ full: string; size: number; type: string }> {
+  const type = imageType(file);
+  if (!type) throw new Error("Choose a PNG, JPEG, WebP, GIF, AVIF or SVG picture.");
+  const full = await resolveProjectPath(root, file);
+  const info = await stat(full);
+  if (!info.isFile()) throw new Error("The picture is not a regular file.");
+  return { full, size: info.size, type };
+}
+/** The pictures of the project, those nearest to its root first. Follows no links and skips generated folders. */
+export async function listProjectImages(root: string): Promise<{ images: ProjectImage[]; truncated: boolean }> {
+  const base = await projectRoot(root);
+  const images: ProjectImage[] = [], folders = [""];
+  for (let at = 0; at < folders.length; at++) {
+    if (at >= MAX_IMAGE_FOLDERS) return { images, truncated: true };
+    const folder = folders[at]!;
+    // A folder can disappear or be closed to this user while the others are read.
+    const entries = await readdir(path.join(base, folder), { withFileTypes: true }).catch(() => []);
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) {
+      if (entry.isSymbolicLink() || TREE_EXCLUDED.has(entry.name) || entry.name.startsWith(".")) continue;
+      const relative = folder ? `${folder}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) folders.push(relative);
+      else if (entry.isFile() && imageType(entry.name)) {
+        if (images.length >= MAX_IMAGES) return { images, truncated: true };
+        const image = await projectImage(base, relative).catch(() => null);
+        if (image) images.push({ file: relative, size: image.size });
+      }
+    }
+  }
+  return { images, truncated: false };
+}
+/** A picture as a data address, or null when it is too large to show in a list. */
+export async function readProjectImage(root: string, file: string): Promise<string | null> {
+  const { full, size, type } = await projectImage(root, file);
+  return size > MAX_THUMBNAIL_BYTES ? null : `data:${type};base64,${(await readFile(full)).toString("base64")}`;
 }

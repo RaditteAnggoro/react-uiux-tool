@@ -144,6 +144,11 @@ export interface AnalysisReport {
     reason: string;
   };
 }
+/** A picture file of the project, with its size in bytes. */
+export interface ProjectImage {
+  file: string;
+  size: number;
+}
 export interface PatchRequest {
   file: string;
   elementId: string;
@@ -166,6 +171,8 @@ export interface PatchRequest {
   targetId?: string;
   position?: "before" | "after" | "inside";
   insertProps?: { name: string; value: string | number | boolean }[];
+  /** Project-relative picture file for a new `img`, or for the `src` of an existing one. */
+  image?: string;
   insertEvent?: { name: string; handler: string };
   insertComponent?: {
     name: string;
@@ -197,7 +204,7 @@ export interface SourcePatch {
   warnings: string[];
   operation: PatchRequest["operation"];
   object?: string;
-  /** Start and end of every copy in `after`. */
+  /** Start and end of every copy, or of the new element, in `after`. */
   created?: Array<[start: number, end: number]>;
   /** The same places in `before`, when undo takes the copies away again. */
   removed?: Array<[start: number, end: number]>;

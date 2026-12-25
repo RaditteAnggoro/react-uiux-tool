@@ -23,7 +23,7 @@ export function isWritablePropName(name: string): boolean {
 }
 
 /** Fixed values of the selected element, then any other property by name. */
-export function PropsEditor({ element, definition, analyzedAt, canEdit, busy, pending, request, tr, evidence, onEdit, onRequestDone }: {
+export function PropsEditor({ element, definition, analyzedAt, canEdit, busy, pending, request, tr, evidence, onEdit, onRequestDone, onPicture }: {
   element: JsxElement;
   definition: ComponentInfo | undefined;
   analyzedAt: string;
@@ -36,6 +36,8 @@ export function PropsEditor({ element, definition, analyzedAt, canEdit, busy, pe
   evidence: (value: string) => string;
   onEdit: Edit;
   onRequestDone: () => void;
+  /** Opens the pictures of the project for an `img`. */
+  onPicture: () => void;
 }) {
   const contracts = definition?.props.filter(prop => isWritablePropName(prop.name)) ?? [];
   const contractOf = (name: string) => contracts.find(prop => prop.name === name);
@@ -93,6 +95,7 @@ export function PropsEditor({ element, definition, analyzedAt, canEdit, busy, pe
 
   return <Section id="react-props" title={tr("props")}>
     {!rows.length && !others.length && <p className="ui-hint">{tr("noProps")}</p>}
+    {element.tag === "img" && <button type="button" className="ui-button" disabled={busy || !canEdit} onClick={onPicture}>{tr("chooseProjectPicture")}</button>}
     {rows.map(row)}
     {others.map(prop => <div className="prop-row" key={prop.name}>
       <code>{prop.name}</code><span>{prop.expression || String(prop.value)}</span>

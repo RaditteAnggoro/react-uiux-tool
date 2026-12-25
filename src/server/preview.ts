@@ -666,7 +666,7 @@ export function bridgeSource(parentOrigin: string): string {
       }
       if(event.type==='dblclick'&&tool!=='text'){
         const target=elementAt(event.clientX,event.clientY)?.closest('[data-uiux-id]');
-        if(target&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey)parent.postMessage({type:'uiux:edit-text',...sourcePosition(target)},parentOrigin);
+        if(target&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey)parent.postMessage({type:'uiux:edit-text',double:true,...sourcePosition(target)},parentOrigin);
       }
       if(event.type==='keydown'&&event.key===' '&&!event.repeat)holdPan(true);
       if(event.type==='keydown'&&event.key==='Escape'){
