@@ -19,5 +19,7 @@ export {
   readProjectFile,
   resolveProjectPath,
   listProjectDirectory,
+  listProjectImages,
+  readProjectImage,
   hashSource,
 } from "./safety.js";

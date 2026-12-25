@@ -31,6 +31,13 @@ authoritative history; entries describe user-visible behavior.
   pinch to zoom.
 - Show where a new React element will go before it is dropped: before, after or inside. Areas that
   code controls say so at the pointer. **Element with settings** offers the same places.
+- Add images, links, lists, labels, text areas, selects, checkboxes and tables to a React page from
+  **Add**. Lists, selects and tables start with a few items, and **Element with settings** takes one
+  item or table row for each line.
+- Choose a picture that is already in the React project from a list with previews, for a new image or to
+  replace one. The tool writes the address of a file in `public`, or the import of a file in `src`.
+- Select the new React element after it is added, also next to others of the same kind. Rows, items and
+  options of a list, select or table no longer take unrelated elements from the palette.
 - Double-click plain text on the React canvas or a `.yrf` caption to edit it in place.
 - Line up React objects with their container or the page as well as with each other.
 - Apply a key that follows a click at once to the object that was clicked. Delete or Ctrl+D could still

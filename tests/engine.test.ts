@@ -23,6 +23,8 @@ import {
   undoPatch,
   readProjectFile,
   hashSource,
+  listProjectImages,
+  readProjectImage,
   SourceDraft,
 } from "../src/engine/index.js";
 import { createCssTokenPatch } from "../src/engine/patches.js";
@@ -1523,4 +1525,156 @@ test("a wrap choice is recognised from the styles it wrote, and the next choice 
   assert.ok(!wrapStyles("front", () => undefined, null, true).some(([name]) => name === "position"));
   assert.equal(outlineUrl("/a.png"), 'url("/a.png")');
   for (const src of [undefined, 4, "data:image/png;base64,AA==", 'x") red', "a b.png", "javascript:alert(1)"]) assert.equal(outlineUrl(src), null, String(src));
+});
+
+const added = (patch: { after: string; created?: Array<[number, number]> }) => patch.created!.map(([start, end]) => patch.after.slice(start, end));
+const PAGE = 'import { useState } from "react";\n\nexport default function App() {\n  return (\n    <main>\n      <p>Keep</p>\n    </main>\n  );\n}\n';
+const PNG = "not checked, only its name and place are";
+
+test("lists, choices and tables are written with content of their own, readable in source", async () => {
+  const f = await fixture(PAGE);
+  try {
+    const main = (await analyzeProject(f.root)).elements.find((element) => element.tag === "main")!;
+    const insert = (name: string, value: string, extra: Partial<PatchRequest> = {}) => createPatch(f.root, { ...req(main, "insert", value, name), ...extra });
+    const list = await insert("ul", "One\n\n Two <b> {x} \n");
+    assert.equal(list.after, PAGE.replace("    </main>", "      <ul>\n        <li>One</li>\n        <li>Two &lt;b&gt; &#123;x&#125;</li>\n      </ul>\n    </main>"));
+    assert.deepEqual(added(list), ["<ul>\n        <li>One</li>\n        <li>Two &lt;b&gt; &#123;x&#125;</li>\n      </ul>"]);
+    assert.match((await insert("select", "A\r\nB")).after, /<select>\n {8}<option>A<\/option>\n {8}<option>B<\/option>\n {6}<\/select>/);
+    const table = (await insert("table", "Name | Amount\nRent|5|extra\nFood")).after;
+    assert.equal(table.match(/<th>/g)!.length, 3);
+    assert.deepEqual([...table.matchAll(/<td>(.*?)<\/td>/g)].map((match) => match[1]), ["Rent", "5", "extra", "Food", "", ""]);
+    assert.match(table, /<table>\n {8}<thead>\n {10}<tr>\n {12}<th>Name<\/th>/);
+    assert.match((await insert("table", "Only a header")).after, /<\/thead>\n {6}<\/table>/);
+    await assert.rejects(insert("table", Array(13).fill("x").join("|")), /12 columns/);
+    await assert.rejects(insert("ul", Array(51).fill("x").join("\n")), /50 lines/);
+
+    // The words of a box to tick are part of its label, and React wants the text of a textarea in a property.
+    const box = await insert("input", "I agree", { insertProps: [{ name: "type", value: "checkbox" }] });
+    assert.deepEqual(added(box), ['<label><input type="checkbox" /> I agree</label>']);
+    assert.deepEqual(added(await insert("textarea", 'Say "hi"', { insertProps: [{ name: "rows", value: 3 }] })), ['<textarea rows={3} defaultValue="Say &quot;hi&quot;" />']);
+    assert.deepEqual(added(await insert("input", "ignored")), ["<input />"]);
+
+    // Every new element is valid source, and can be found and edited afterwards.
+    await applyPatch(f.root, await insert("table", "Name|Amount\nRent|5"), true);
+    const row = (await analyzeProject(f.root)).elements.filter((element) => element.tag === "tr").at(-1)!;
+    const second = await createPatch(f.root, req(row, "duplicate"));
+    assert.equal(second.after.match(/<td>Rent<\/td>/g)!.length, 2);
+    const table2 = (await analyzeProject(f.root)).elements.find((element) => element.tag === "table")!;
+    await assert.rejects(createPatch(f.root, req(table2, "insert", "New", "button")), /structured container/);
+  } finally { await f.cleanup(); }
+});
+
+test("an element added on a line with others adds no line breaks around it", async () => {
+  const source = "export default function App(){return <main><p>A</p></main>}";
+  const f = await fixture(source);
+  try {
+    const elements = (await analyzeProject(f.root)).elements;
+    const inside = await createPatch(f.root, req(elements.find((element) => element.tag === "main")!, "insert", "One\nTwo", "ol"));
+    assert.equal(inside.after, source.replace("</main>", "<ol>\n  <li>One</li>\n  <li>Two</li>\n</ol></main>"));
+    const paragraph = elements.find((element) => element.tag === "p")!;
+    const before = await createPatch(f.root, { ...req(paragraph, "insert", "Yes", "input"), position: "before", insertProps: [{ name: "type", value: "radio" }] });
+    assert.equal(before.after, source.replace("<p>", '<label><input type="radio" /> Yes</label><p>'));
+    assert.deepEqual(added(before), ['<label><input type="radio" /> Yes</label>']);
+    await assert.rejects(createPatch(f.root, req(paragraph, "insert", "x", "table")), /Invalid HTML nesting/);
+  } finally { await f.cleanup(); }
+});
+
+test("a picture from public is used by its address, and any other one by an import", async () => {
+  const f = await fixture(PAGE, { "public/brand/logo kecil.png": PNG, "src/assets/hero-image.svg": PNG, "src/assets/2026.webp": PNG, "src/public/x.png": PNG });
+  try {
+    const main = (await analyzeProject(f.root)).elements.find((element) => element.tag === "main")!;
+    const insert = (image: string) => createPatch(f.root, { ...req(main, "insert", undefined, "img"), image, insertProps: [{ name: "alt", value: "Logo" }] });
+    const open = await insert("public/brand/logo kecil.png");
+    assert.equal(open.after, PAGE.replace("    </main>", '      <img src="/brand/logo%20kecil.png" alt="Logo" />\n    </main>'));
+    const own = await insert("src/assets/hero-image.svg");
+    assert.equal(own.after, PAGE.replace('"react";\n', '"react";\nimport heroImage from "./assets/hero-image.svg";\n').replace("    </main>", '      <img src={heroImage} alt="Logo" />\n    </main>'));
+    assert.deepEqual(added(own), ['<img src={heroImage} alt="Logo" />']);
+    assert.deepEqual(added(await insert("src/assets/2026.webp")), ['<img src={image2026} alt="Logo" />']);
+    assert.match((await insert("src/public/x.png")).after, /import xImage from "\.\/public\/x\.png"/, "only the public folder next to package.json is served");
+
+    await assert.rejects(insert("src/App.tsx"), /PNG, JPEG/);
+    await assert.rejects(insert("../logo.png"), /Invalid project-relative path/);
+    await assert.rejects(insert("public/missing.png"), /ENOENT/);
+    await assert.rejects(insert(5 as never), /Choose a picture/);
+    await assert.rejects(createPatch(f.root, { ...req(main, "insert", "x", "p"), image: "public/brand/logo kecil.png" }), /Only an img/);
+    if (process.platform !== "win32") {
+      await symlink(path.join(f.root, "public/brand/logo kecil.png"), path.join(f.root, "public/link.png"));
+      await assert.rejects(insert("public/link.png"), /Symlink/);
+    }
+  } finally { await f.cleanup(); }
+});
+
+test("another picture replaces the first one, and its unused import goes away", async () => {
+  const source = '"use client";\r\nimport first from "./first.png";\r\nimport { pick } from "./pick";\r\nexport default function App(){return <main><img src={first} alt="A" /><img alt="B" /><img src={pick()} alt="C" /></main>}\r\n';
+  const f = await fixture(source, { "src/first.png": PNG, "src/second.png": PNG, "public/open.png": PNG, "src/pick.ts": "export const pick = () => '';" });
+  try {
+    const picture = async (alt: string) => (await analyzeProject(f.root)).elements.find((element) => element.props.some((prop) => prop.name === "alt" && prop.value === alt))!;
+    const change = async (alt: string, image: string) => createPatch(f.root, { ...req(await picture(alt), "prop", undefined, "src"), image });
+    assert.equal((await change("A", "public/open.png")).after, source.replace('import first from "./first.png";\r\n', "").replace("{first}", '"/open.png"'));
+    const imported = await change("A", "src/second.png");
+    assert.equal(imported.after, source.replace('import first from "./first.png";\r\n', "").replace('"./pick";', '"./pick";\r\nimport secondImage from "./second.png";').replace("{first}", "{secondImage}"));
+    // The same picture again shares the import that is there.
+    await applyPatch(f.root, await change("B", "src/first.png"), true);
+    assert.match(await readFile(path.join(f.root, "src/App.tsx"), "utf8"), /<img src=\{first\} alt="B" \/>/);
+    assert.match((await change("A", "public/open.png")).after, /import first from/, "the other picture still needs it");
+    await assert.rejects(change("C", "public/open.png"), /Code chooses this picture/);
+  } finally { await f.cleanup(); }
+});
+
+test("a picture is not mistaken for another value with the name of its import", async () => {
+  const source = `import logo from "./logo.png";
+export const Other = () => <img src={logo} alt="O" />;
+export function Card({ logo }: { logo: string }){return <img src={logo} alt="C" />}
+export default function App(){const logo = "/other.png"; return <main><img src={logo} alt="A" /></main>}
+`;
+  const f = await fixture(source, { "src/logo.png": PNG, "src/second.png": PNG });
+  try {
+    const find = async (tag: string, alt?: string) => (await analyzeProject(f.root)).elements.find((element) =>
+      element.tag === tag && (!alt || element.props.some((prop) => prop.name === "alt" && prop.value === alt)))!;
+    const add = async () => createPatch(f.root, { ...req(await find("main"), "insert", undefined, "img"), image: "src/logo.png" });
+    const first = await add();
+    assert.equal(first.after, source.replace('"./logo.png";', '"./logo.png";\nimport logoImage from "./logo.png";').replace("</main>", "<img src={logoImage} /></main>"));
+    await applyPatch(f.root, first, true);
+    const second = await add();
+    assert.equal(second.after.match(/import /g)!.length, 2, "the second name is shared");
+    assert.equal(second.after.match(/src=\{logoImage\}/g)!.length, 2);
+
+    const change = async (alt: string) => createPatch(f.root, { ...req(await find("img", alt), "prop", undefined, "src"), image: "src/second.png", ...(alt === "A" ? {} : { scope: "shared", confirmScope: true }) });
+    assert.match((await change("O")).after, /<img src=\{secondImage\} alt="O" \/>/);
+    for (const alt of ["A", "C"]) await assert.rejects(change(alt), /Code chooses this picture/, alt);
+  } finally { await f.cleanup(); }
+});
+
+test("a box to tick with its words stays out of a button, like any other field", async () => {
+  const source = "export default function App(){return <main><button>Go</button><button><span>A</span></button></main>}";
+  const f = await fixture(source);
+  try {
+    const elements = (await analyzeProject(f.root)).elements;
+    const box = (element: JsxElement, extra: Partial<PatchRequest> = {}) =>
+      createPatch(f.root, { ...req(element, "insert", "Yes", "input"), insertProps: [{ name: "type", value: "checkbox" }], ...extra });
+    await assert.rejects(box(elements.find((element) => element.tag === "button")!), /cannot be nested in a button/);
+    await assert.rejects(box(elements.find((element) => element.tag === "span")!, { position: "after" }), /cannot be nested in a button/);
+    assert.match((await box(elements.find((element) => element.tag === "main")!)).after, /<label><input type="checkbox" \/> Yes<\/label><\/main>/);
+  } finally { await f.cleanup(); }
+});
+
+test("the first import of a file goes after its directives, and Next.js pictures give their address", async () => {
+  const source = '"use client";\nexport default function Page(){return <main></main>}\n';
+  const f = await fixture("export default function App(){return <p/>}", { "app/page.tsx": source, "app/logo.png": PNG });
+  try {
+    await writeFile(path.join(f.root, "package.json"), JSON.stringify({ name: "next-fixture", dependencies: { react: "19.0.0", next: "16.0.0" } }));
+    const main = (await analyzeProject(f.root)).elements.find((element) => element.tag === "main")!;
+    const patch = await createPatch(f.root, { ...req(main, "insert", undefined, "img"), image: "app/logo.png" });
+    assert.equal(patch.after, source.replace('client";\n', 'client";\nimport logoImage from "./logo.png";\n').replace("</main>", "<img src={logoImage.src} /></main>"));
+  } finally { await f.cleanup(); }
+});
+
+test("the picture list skips generated folders, hidden files and links", async () => {
+  const f = await fixture(PAGE, { "public/a.png": PNG, "src/deep/er/b.SVG": PNG, "node_modules/x/c.png": PNG, "dist/d.png": PNG, ".hidden/e.png": PNG, "src/notes.txt": PNG });
+  try {
+    if (process.platform !== "win32") await symlink(os.tmpdir(), path.join(f.root, "src/outside"));
+    assert.deepEqual(await listProjectImages(f.root), { images: [{ file: "public/a.png", size: PNG.length }, { file: "src/deep/er/b.SVG", size: PNG.length }], truncated: false });
+    assert.equal(await readProjectImage(f.root, "public/a.png"), `data:image/png;base64,${Buffer.from(PNG).toString("base64")}`);
+    await assert.rejects(readProjectImage(f.root, "src/notes.txt"), /PNG, JPEG/);
+  } finally { await f.cleanup(); }
 });

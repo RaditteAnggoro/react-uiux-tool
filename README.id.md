@@ -105,7 +105,8 @@ flowchart LR
 - **Yang terlihat itu yang disimpan.** Menggeser atau meratakan objek menerapkan margin asli di
   halaman yang terbuka. Component yang mengabaikan posisinya kembali ke tempat semula disertai
   peringatan.
-- **Tambah objek.** **Tambah** berisi elemen dasar dan component reusable dari project-mu.
+- **Tambah objek.** **Tambah** berisi elemen dasar, isian formulir, tabel, gambar yang sudah ada di
+  project, dan component reusable-nya.
 - **Pakai warna project.** **Swatch** menampilkan variabel CSS project, dan objek menyimpan
   referensinya, misalnya `var(--brand)`.
 - **Buka beberapa tampilan.** Hingga tiga halaman atau component terbuka di tab, dengan lebar

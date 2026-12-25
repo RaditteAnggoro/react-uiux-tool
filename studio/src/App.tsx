@@ -43,11 +43,13 @@ import { canvasAction, isTyping, type CanvasAction } from "./ui/shortcuts";
 import { wheelZoom } from "./ui/canvas";
 import type { AlignTo, ArrangeAction } from "./ui/arrange";
 import type { AlignMode, Box, Handle } from "./canvas/geometry";
+import ImagePicker, { type ChosenPicture } from "./features/react-studio/ImagePicker";
 import InsertElement from "./features/react-studio/InsertElement";
+import { NEW_ELEMENTS, newElement, takesNew, usualClass } from "./features/react-studio/new-elements";
 import { EventEditor, PropsEditor } from "./features/react-studio/PropsEditor";
 const ReportStudio = lazy(() => import("./features/report-studio/ReportStudio"));
 type Screen = "home" | "wizard" | "open" | "analysis" | "studio" | "report";
-type ModalName = "language" | "preview" | "about" | "guide" | "review" | "leave-project" | "close-tab" | "history" | null;
+type ModalName = "language" | "preview" | "about" | "guide" | "review" | "leave-project" | "close-tab" | "history" | "picture" | null;
 type InspectorTab = "design" | "props" | "info";
 type LeftTab = "layers" | "add" | "files";
 /** A change from the side panel. It waits while another change is being written. */
@@ -109,18 +111,6 @@ type Preview = {
   warnings?: string[];
   stylesIncomplete?: boolean;
 };
-const PRIMITIVE_PALETTE: ReadonlyArray<{
-  tag: string;
-  label: Key;
-  icon: string;
-}> = [
-  { tag: "div", label: "visualContainer", icon: "container" },
-  { tag: "button", label: "visualButton", icon: "button-control" },
-  { tag: "p", label: "visualParagraph", icon: "paragraph" },
-  { tag: "h2", label: "visualHeading", icon: "heading" },
-  { tag: "section", label: "visualSection", icon: "section" },
-  { tag: "input", label: "visualTextInput", icon: "text-input" },
-];
 /** Conditional JSX is one place in the source, so a usage there can be selected and edited like any other. */
 const isEditablePlace = (element: JsxElement) => !element.dynamic || element.conditional === true;
 const isEditable = (element: JsxElement) => !["READ_ONLY", "UNRESOLVED", "ERROR"].includes(element.editability);
@@ -345,7 +335,11 @@ export default function App() {
   const reportLauncher = useRef<HTMLButtonElement>(null);
   const [session, setSession] = useState<any>(null),
     [screen, setScreen] = useState<Screen>("home"),
-    [modal, setModal] = useState<ModalName>(null);
+    [openModal, setModal] = useState<ModalName>(null);
+  /** Where the picture goes that is being chosen. Without a position it replaces the one of this element. */
+  const [picturePlace, setPicturePlace] = useState<{ element: JsxElement; position: InsertPosition | null } | null>(null);
+  // The keys of the canvas wait for the list of pictures as they do for any other dialog.
+  const modal: ModalName = picturePlace ? "picture" : openModal;
   const [report, setReport] = useState<AnalysisReport | null>(null),
     [preview, setPreview] = useState<Preview | null>(null),
     [previewState, setPreviewState] = useState<
@@ -1136,7 +1130,7 @@ export default function App() {
           if (data.type === "uiux:drop") {
             // The container under the pointer, or the nearest one around it that accepts new content.
             let container: JsxElement | undefined = target;
-            while (container && !container.operations.includes("insert"))
+            while (container && !takesNew(container))
               container = report?.elements.find((element) => element.id === container!.parentId);
             if (!container) {
               setSelectionWarning(t("dropNoContainer"));
@@ -1221,7 +1215,9 @@ export default function App() {
             return;
           }
           if (data.type === "uiux:edit-text") {
-            editTextOnCanvas(target);
+            // The text tool looks for text only. A double click opens what the object has.
+            if (data.double && target.tag === "img" && target.operations.includes("prop")) setPicturePlace({ element: target, position: null });
+            else editTextOnCanvas(target);
             return;
           }
           if (data.type === "uiux:delete") {
@@ -1747,21 +1743,13 @@ export default function App() {
           setInspectorTab("props");
         }
       } else if (operation === "insert" && typeof extra.name === "string") {
-        const before = value.patch.before;
-        const after = value.patch.after;
-        let start = 0;
-        while (start < before.length && before[start] === after[start]) start++;
-        const insertedLength = after.length - before.length;
-        if (insertedLength > 0 && after.slice(start + insertedLength) === before.slice(start)) {
-          const matches = value.analysis.elements.filter((candidate) =>
-            candidate.source.file === element.source.file && candidate.tag === extra.name &&
-            candidate.source.start < start + insertedLength && candidate.source.end > start);
-          if (matches.length === 1) {
-            setSelectedId(matches[0]!.id);
-            setSelectedIds([matches[0]!.id]);
-            previewSelections.current.clear();
-            setInspectorTab("design");
-          }
+        const at = value.patch.created?.[0]?.[0];
+        const inserted = value.analysis.elements.find((candidate) => candidate.source.file === element.source.file && candidate.source.start === at);
+        if (inserted) {
+          setSelectedId(inserted.id);
+          setSelectedIds([inserted.id]);
+          previewSelections.current.clear();
+          setInspectorTab("design");
         }
       }
       setDraftOpen(true);
@@ -2197,18 +2185,27 @@ export default function App() {
       requestCodeSource(file, anchor ?? (first ? { line: first.source.line, hash: first.hash } : null));
     }
   };
-  function stageDroppedElement(element: JsxElement, tag: string, position: InsertPosition = "inside") {
+  function stageDroppedElement(element: JsxElement, id: string, position: InsertPosition = "inside") {
+    const item = newElement(id);
+    if (!item) return;
     setSelectedId(element.id);
-    setPendingInsert(tag);
-    const classNames = new Set((report?.elements ?? [])
-      .filter((usage) => usage.tag === tag && usage.source.file === element.source.file && !usage.dynamic)
-      .flatMap((usage) => usage.props.filter((prop) => prop.name === "className" && prop.kind === "string" && typeof prop.value === "string").map((prop) => prop.value as string)));
+    if (item.tag === "img") return setPicturePlace({ element, position });
+    setPendingInsert(t(item.label));
+    const className = usualClass(report?.elements ?? [], element.source.file, item);
     void editElement(element, "insert", {
-      name: tag,
-      value: tag === "button" ? "New button" : tag === "p" ? "New paragraph" : "",
+      name: item.tag,
+      value: item.text ?? "",
       position,
-      insertProps: classNames.size === 1 ? [{ name: "className", value: [...classNames][0] }] : undefined,
+      insertProps: [...(item.props ?? []), ...(className === undefined ? [] : [{ name: "className", value: className }])],
     }).finally(() => setPendingInsert(""));
+  }
+  function usePicture({ file, alt, width }: ChosenPicture) {
+    if (!picturePlace) return;
+    const { element, position } = picturePlace;
+    setPicturePlace(null);
+    void (position
+      ? editElement(element, "insert", { name: "img", image: file, position, insertProps: [{ name: "alt", value: alt }, ...(width ? [{ name: "width", value: width }] : [])] })
+      : editElement(element, "prop", { name: "src", image: file }));
   }
   function stageDroppedComponent(
     element: JsxElement,
@@ -2431,7 +2428,7 @@ export default function App() {
   /** Whether a new element can be written right before or after this one. */
   const takesNeighbour = (element: JsxElement) => {
     const container = element.parentId ? elementById.get(element.parentId) : undefined;
-    return !element.dynamic && !!container && container.ownerComponent === element.ownerComponent && container.operations.includes("insert");
+    return !element.dynamic && !!container && container.ownerComponent === element.ownerComponent && takesNew(container);
   };
   /** Tells the canvas where source can take new content, so it can show the place before the drop. */
   function sendDropRules() {
@@ -2439,7 +2436,7 @@ export default function App() {
     const ids = (elements: JsxElement[]) => elements.map((element) => ({ [sourceVersion(element.hash)]: element.id, ...renderedIds.current.toRendered(element.id) }));
     postToCanvas({
       type: "uiux:drop-rules",
-      inside: ids(report.elements.filter((element) => (singleUsage(element) ?? element).operations.includes("insert") || element.operations.includes("insert"))),
+      inside: ids(report.elements.filter((element) => takesNew(singleUsage(element) ?? element) || takesNew(element))),
       beside: ids(report.elements.filter((element) => takesNeighbour(element.parentId ? element : singleUsage(element) ?? element))),
       words: { before: t("dropBefore"), after: t("dropAfter"), inside: t("dropInside"), refused: t("dropRefusedByCode") },
     });
@@ -2604,7 +2601,7 @@ export default function App() {
       return;
     }
     const target = selected;
-    if (!target?.operations.includes("insert")) {
+    if (!takesNew(target)) {
       if (previewState === "error") setError(t("previewFailedDrop"));
       else setSelectionWarning(t("simpleDropError"));
       return;
@@ -2626,7 +2623,7 @@ export default function App() {
     event.dataTransfer.effectAllowed = "copy";
   }
   function addToSelection(add: (target: JsxElement) => void) {
-    if (selected?.operations.includes("insert")) add(selected);
+    if (takesNew(selected)) add(selected);
     else if (previewState === "error") setError(t("previewFailedDrop"));
     else setSelectionWarning(t("simpleDropError"));
   }
@@ -2711,7 +2708,7 @@ export default function App() {
             setCanvasMenu({ x: event.clientX || row.left + 24, y: event.clientY || row.bottom });
           }}
           onDragOver={(event) => {
-            if (element.operations.includes("insert")) event.preventDefault();
+            if (takesNew(element)) event.preventDefault();
           }}
           onDrop={(event) => {
             event.preventDefault();
@@ -3383,7 +3380,7 @@ export default function App() {
     const editor = { element, definition: selectedDefinition, analyzedAt: report!.analyzedAt, canEdit, busy, tr: t };
     return <>
       {selectedDefinition?.props.some((prop) => prop.name === "value") && !element.props.some((prop) => prop.name === "value") && <p className="ui-hint panel-note" role="status">{t("unboundComponentData")}</p>}
-      <PropsEditor {...editor} pending={pendingValues} evidence={evidence} request={propRequest} onRequestDone={() => setPropRequest(null)} onEdit={commitEdit} />
+      <PropsEditor {...editor} pending={pendingValues} evidence={evidence} request={propRequest} onRequestDone={() => setPropRequest(null)} onEdit={commitEdit} onPicture={() => setPicturePlace({ element, position: null })} />
       <EventEditor {...editor} callables={ownerDefinition?.callables ?? []} onEdit={(operation, extra) => void stage(operation, extra)} />
       <Section id="advanced" title={t("advanced")} open={false}>
         <PropertyRow label={t("cssProperty")}><input list="style-keys" value={styleName} placeholder={t("stylePlaceholder")} disabled={!canStyle} onChange={(event) => setStyleName(event.target.value)} /></PropertyRow>
@@ -4068,7 +4065,7 @@ export default function App() {
                   <div className="ui-tree-tools">
                     <input type="search" aria-label={t("search")} placeholder={t("search")} value={componentSearch} onChange={(event) => setComponentSearch(event.target.value)} />
                     <div
-                      className={`component-drop-target ${selected?.operations.includes("insert") ? "ready" : ""}`}
+                      className={`component-drop-target ${takesNew(selected) ? "ready" : ""}`}
                       onDragOver={(event) => event.preventDefault()}
                       onDrop={(event) => {
                         event.preventDefault();
@@ -4079,22 +4076,22 @@ export default function App() {
                       }}
                     >
                       {pendingInsert ? `${t("addingComponent")} ${pendingInsert}…`
-                        : selected?.operations.includes("insert") ? <>{t("addInside")} <code>{selected.tag}</code> <span title={`${selected.source.file}:${selected.source.line}`}>{selected.source.file.split("/").at(-1)}:{selected.source.line}</span></>
+                        : takesNew(selected) ? <>{t("addInside")} <code>{selected.tag}</code> <span title={`${selected.source.file}:${selected.source.line}`}>{selected.source.file.split("/").at(-1)}:{selected.source.line}</span></>
                         : t(selected ? "unsupportedInsertTarget" : "chooseInsertTarget")}
                     </div>
                   </div>
-                  {!normalizedComponentSearch && <Section id="react-basic" title={t("primitives")}>
+                  {!normalizedComponentSearch && NEW_ELEMENTS.map((group) => <Section key={group.id} id={group.id} title={t(group.title)}>
                     <div className="ui-palette primitive-grid">
-                      {PRIMITIVE_PALETTE.map((item) => (
-                        <button key={item.tag} type="button" draggable title={`${t(item.label)} · ${t("dragWritesDirectly")}`}
-                          onDragStart={(event) => startPaletteDrag(event, "uiux/tag", item.tag)}
+                      {group.items.map((item) => (
+                        <button key={item.id} type="button" draggable title={`${t(item.label)} · ${t("dragWritesDirectly")}`}
+                          onDragStart={(event) => startPaletteDrag(event, "uiux/tag", item.id)}
                           onDragEnd={() => setDraggingPalette(false)}
-                          onClick={() => addToSelection((target) => stageDroppedElement(target, item.tag))}>
+                          onClick={() => addToSelection((target) => stageDroppedElement(target, item.id))}>
                           <Icon name={item.icon} size={16} /><span>{t(item.label)}</span>
                         </button>
                       ))}
                     </div>
-                  </Section>}
+                  </Section>)}
                   <Section id="react-components" title={t("projectComponents")}>
                     {!projectCatalog.length && <p className="ui-hint">{t("noProjectComponents")}</p>}
                     <div className="ui-palette project-component-list">
@@ -4108,7 +4105,7 @@ export default function App() {
                       ))}
                     </div>
                   </Section>
-                  <InsertElement busy={busy} inside={!!selected?.operations.includes("insert")} beside={!!selected && takesNeighbour(selected)} tr={t} onInsert={(extra) => void stage("insert", extra)} />
+                  <InsertElement busy={busy} inside={takesNew(selected)} beside={!!selected && takesNeighbour(selected)} tr={t} onInsert={(extra) => void stage("insert", extra)} />
                 </>}
                 {leftTab === "files" && <>
                   <div className="ui-tree-tools">
@@ -4554,6 +4551,9 @@ export default function App() {
         </>
       )}
       {menu && screen === "studio" && <ContextMenu menu={menu} label={t("canvasMenu")} onClose={() => setCanvasMenu(null)} />}
+      {modal === "picture" && picturePlace && report && <Modal closeLabel={t("close")} title={t("choosePicture")} onClose={() => setPicturePlace(null)} wide>
+        <ImagePicker project={report.projectRoot} withText={!!picturePlace.position} tr={t} onChoose={usePicture} onClose={() => setPicturePlace(null)} />
+      </Modal>}
       {modal === "leave-project" && (
         <Modal
           closeLabel={t("close")}

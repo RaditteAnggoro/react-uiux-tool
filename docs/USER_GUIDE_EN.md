@@ -336,17 +336,40 @@ target card. A project component adds its JSX and relative import directly. Wrap
 is selected so its props and callback events can be configured immediately. Clicking
 an item is the keyboard alternative to dragging.
 
-Basic element cards use recognizable icons and names such as **Container**, **Button**,
-**Paragraph**, **Heading**, **Section**, and **Text input**; users do not need to
-remember HTML tags. Project component icons distinguish common dates, combos, forms,
-tables, inputs, files, alerts, and layout components.
+Basic elements have an icon and a name, so you do not need to remember HTML tags:
+
+- **Basic elements:** Container, Section, Heading, Paragraph, Link, List and Image.
+- **Form and table:** Button, Label, Text input, Text area, Select, Checkbox and Table.
+
+A list, select or table starts with a few items. Double-click a list item or table cell to change its text,
+and press Ctrl/Command+D to copy a selected item. For a table row, select its `tr` in **Layers** first.
+A new element takes the class that all elements of its kind in that file share. Values of a form are not connected to your code: add the
+state and events yourself.
+
+Icons of project components tell common dates, combos, forms, tables, inputs, files, alerts and
+layouts apart.
+
+### Pictures from the project
+
+**Image** opens a list of the PNG, JPEG, WebP, GIF, AVIF and SVG files that are already in the
+project. Search by name or folder, choose one, write its description (`alt`) and press
+**Use picture**. Nothing is copied or uploaded. Closing the list changes nothing.
+
+- A file in `public` is written as its address, such as `/logo.png`.
+- Another file gets an import, such as `import logoImage from "./assets/logo.png"`.
+- A new picture gets its own width, at most 320 pixels. Change it under **Props & events**.
+
+To replace a picture, double-click it on the canvas or press **Choose from project** in
+**Props & events**. An import that nothing uses any more is removed.
 
 Select an existing JSX subtree and open **Structure** in the **Style** tab to choose a
 literal `id`, `name`, `fromName`, `toName`, or `*Id` inside it, then supply the new
 value and choose **Duplicate**. The subtree is copied beside the original with that identity changed.
 
 **Element with settings** in the Add tab adds an element together with checked fixed values and
-a safe event that references an existing in-scope function. Supported actions go to the draft.
+a safe event that references an existing in-scope function. For a list or select, write one item on
+each line. For a table, write one row on each line with `|` between the cells; the first line is the
+header. Supported actions go to the draft.
 Drag a selected object directly to reposition it. Arrow keys move 1 px and
 Ctrl/Command+Arrow moves 8 px. Ctrl/Command-click selects multiple objects; dragging
 one selected object moves the group. **Transform** aligns them with

@@ -162,6 +162,25 @@ const icons: Record<string, ReactNode> = {
       <path d="M8 9v6M11 9v6M8 12h3" />
     </>
   ),
+  "text-area": (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M7 9h10M7 13h6M18 17l-3 0M18 17v-3" />
+    </>
+  ),
+  label: (
+    <>
+      <path d="M4 6v5l9 9 7-7-9-9H6a2 2 0 0 0-2 2Z" />
+      <path d="M8.500 8.500h.01" />
+    </>
+  ),
+  link: <path d="M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500" />,
+  checkbox: (
+    <>
+      <rect x="4" y="4" width="16" height="16" rx="2" />
+      <path d="m8 12 3 3 5-6" />
+    </>
+  ),
   calendar: (
     <>
       <rect x="3" y="5" width="18" height="16" rx="2" />

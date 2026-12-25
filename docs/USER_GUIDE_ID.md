@@ -342,17 +342,40 @@ Component project langsung menambahkan JSX dan relative import. Default export p
 `memo(forwardRef(...))` dikenali. Component baru dipilih otomatis agar prop dan
 callback event dapat diatur. Klik item menjadi alternatif keyboard.
 
-Kartu elemen dasar memakai ikon dan nama yang mudah dikenali seperti **Wadah**,
-**Tombol**, **Paragraf**, **Judul**, **Bagian**, dan **Input teks**. Pengguna tidak
-perlu mengingat tag HTML. Ikon component project juga membedakan tanggal, combo,
-form, tabel, input, file, alert, dan layout yang umum.
+Elemen dasar punya ikon dan nama, jadi kamu tidak perlu mengingat tag HTML:
+
+- **Elemen dasar:** Wadah, Bagian, Judul, Paragraf, Tautan, Daftar, dan Gambar.
+- **Formulir dan tabel:** Tombol, Label, Input teks, Area teks, Pilihan, Kotak centang, dan Tabel.
+
+Daftar, pilihan, dan tabel langsung berisi beberapa item. Klik dua kali item daftar atau sel tabel untuk
+mengubah teksnya, dan tekan Ctrl/Command+D untuk menyalin item yang dipilih. Untuk baris tabel, pilih
+dulu `tr`-nya di **Layer**. Elemen baru memakai class yang sama-sama dipakai semua elemen sejenis di
+file itu. Nilai formulir belum
+terhubung ke kodemu: tambahkan state dan event-nya sendiri.
+
+Ikon component project membedakan tanggal, combo, form, tabel, input, file, alert, dan layout yang umum.
+
+### Gambar dari project
+
+**Gambar** membuka daftar file PNG, JPEG, WebP, GIF, AVIF, dan SVG yang sudah ada di project.
+Cari nama atau foldernya, pilih satu, tulis deskripsinya (`alt`), lalu tekan **Pakai gambar**.
+Tidak ada yang disalin atau diunggah. Menutup daftar tidak mengubah apa pun.
+
+- File di `public` ditulis sebagai alamatnya, misalnya `/logo.png`.
+- File lain diberi import, misalnya `import logoImage from "./assets/logo.png"`.
+- Gambar baru memakai lebar aslinya, paling besar 320 piksel. Ubah di **Props & event**.
+
+Untuk mengganti gambar, klik dua kali gambarnya di canvas atau tekan **Pilih dari project** di
+**Props & event**. Import yang tidak dipakai lagi ikut dihapus.
 
 Pilih subtree JSX yang sudah ada lalu buka **Struktur** di tab **Gaya**. Pilih
 property literal `id`, `name`, `fromName`, `toName`, atau `*Id` di dalam subtree dan
 isi nilai baru, kemudian pilih **Duplikasi**. Salinan dibuat di samping original dengan identity tersebut diganti.
 
 **Elemen dengan pengaturan** di tab Tambah menambahkan elemen beserta nilai tetap yang diperiksa
-dan event aman yang mereferensikan function dalam scope. Aksi yang didukung masuk ke draft.
+dan event aman yang mereferensikan function dalam scope. Untuk daftar atau pilihan, tulis satu item
+di tiap baris. Untuk tabel, tulis satu baris tabel di tiap baris dengan `|` di antara selnya; baris
+pertama jadi kepala tabel. Aksi yang didukung masuk ke draft.
 Drag objek yang dipilih untuk memindahkannya. Tombol panah bergerak 1 px dan
 Ctrl/Command+panah bergerak 8 px. Ctrl/Command+klik memilih beberapa objek; drag salah
 satu objek untuk memindahkan kelompok. **Transform** meratakannya terhadap
