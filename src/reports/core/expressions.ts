@@ -12,7 +12,8 @@ import {
   toDecimalString,
   type Decimal,
 } from "./decimal.js";
-import { tableCellText } from "./table.js";
+import { DATE_STYLES, formatReportDate, tableCellText } from "./table.js";
+import { terbilang } from "./terbilang.js";
 
 export type ExpressionValue = Decimal | string | boolean | null;
 
@@ -23,6 +24,8 @@ export interface EvalContext {
   page?: number;
   totalPages?: number;
   locale?: string;
+  /** The moment that TODAY() stands for. */
+  now?: Date;
 }
 
 export type EvalResult =
@@ -464,20 +467,23 @@ function evaluateCall(name: string, args: Ast[], context: EvalContext): Expressi
       if (args.length < 1 || args.length > 2) {
         throw new ExpressionError("FORMAT_DATE expects 1 or 2 arguments");
       }
-      const [value] = values();
+      const [value, style] = values();
       if (value === null || value === undefined) return "";
-      const text = typeof value === "string" ? value : String(value);
-      const date = new Date(text);
-      if (Number.isNaN(date.getTime())) return text;
-      try {
-        return new Intl.DateTimeFormat(context.locale ?? "id-ID", {
-          day: "2-digit",
-          month: "2-digit",
-          year: "numeric",
-        }).format(date);
-      } catch {
-        return text;
-      }
+      return formatReportDate(value, context.locale ?? "id-ID", DATE_STYLES.find((name) => name === style));
+    }
+    case "TODAY": {
+      if (args.length) throw new ExpressionError("TODAY expects no arguments");
+      const now = context.now ?? new Date();
+      // The calendar day on this computer, which can differ from the day in UTC.
+      return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+    }
+    case "TERBILANG": {
+      if (args.length < 1 || args.length > 2) throw new ExpressionError("TERBILANG expects 1 or 2 arguments");
+      const [amount, unit] = values();
+      // A field prints the first row of a list, so the words are those of the same number.
+      const value = Array.isArray(amount) ? (amount as ExpressionValue[])[0] : amount;
+      if (value === null || value === undefined) return null;
+      return terbilang(requireDecimal(value, "TERBILANG"), typeof unit === "string" ? unit : "");
     }
     default:
       throw new ExpressionError(`Unknown function "${name}"`);

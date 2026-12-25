@@ -689,6 +689,43 @@ WebP and PNG kinds that a PDF cannot print are converted. A CMYK JPEG still show
 A report holds at most 5 MiB with all its pictures. XLSX/DOCX do not export images. The image is
 stored in the report source, so do not put sensitive images into documents you plan to share.
 
+#### A signature or logo that differs per branch
+
+1. Click **Picture from data**. The frame shows the name of its field.
+2. In the right panel, type the field, such as `branch.signature`.
+3. Click **Choose sample picture** to see a picture in Design. It goes into the sample data, not into
+   the report file.
+
+In your own data the field holds a PNG, JPEG or WebP picture as base64, with or without
+`data:image/png;base64,` in front. Without a picture nothing is printed there, and the export tells
+you how many places stay empty. A PDF cannot print WebP from the data, so use PNG or JPEG there. Empty the field to use one fixed picture again.
+
+#### Watermark
+
+Click **Watermark** to put DRAFT on every page. Click an empty part of the page and open **Watermark** in
+the right panel to change the text, direction or color. An empty text removes it. The watermark is in
+Preview, HTML and PDF. CSV, XLSX and DOCX leave it out with a warning.
+
+#### Print date and amount in words
+
+- **Print date** prints the day of the export. Choose a short, long or full date with **Date format**.
+- **Amount in words** writes an amount in Indonesian, such as "Satu juta lima ratus ribu rupiah".
+  Enter the field in **Amount**, such as `invoice.total`, or a formula such as `SUM(lines.amount)`, and
+  the word after the number in **Currency word**. A field of a list takes its first row, like any
+  other field. For the total of the rows, use `SUM`.
+
+Both are fields with a formula, so you can also type `FORMAT_DATE(TODAY(), "long")` or
+`TERBILANG(invoice.total, "rupiah")` in **Expression**.
+
+#### Charts
+
+Click **Chart** and choose **Bars**, **Lines** or **Pie**. With **Typed values** you fill in the categories
+and values yourself. To use your data, choose a list under **Data**, then the columns for **Category** and
+**Value**. The lists come from **Sample data**, so load that first.
+
+A chart prints up to 40 rows. A pie names up to eight parts and puts the smallest ones together as
+"Other". The values on the axis follow the language of the report.
+
 **Page number** goes to the selected page header or footer. With another band selected it goes to the
 page footer, which is added when the report has none, so the number prints on every page. Drag it to
 put it somewhere else.
@@ -813,7 +850,7 @@ Open **Report Studio** from Home. Use **Report guide** in either the native or Y
    relative path. Search and Refresh are local; scanning never writes files.
 3. The workspace has **Design**, **Code** and **Preview**. Design supports move, eight
    resize handles, 1 mm snapping (toggle or hold Alt), drag/click from **Add** for text, field,
-   table, form, image, box, line, page number and signatures, plus properties, parameters and repeat bands.
+   table, form, image, box, line, chart, barcode, watermark, print date, amount in words, page number and signatures, plus properties, parameters and repeat bands.
 4. Open **Code** with an object selected to jump to its JSON entry. The native
    editor preserves the last valid draft when JSON fails validation.
    Save is explicit and refuses while a Code draft is not applied.

@@ -199,8 +199,16 @@ External processes may still edit source or build inputs.
   or touch it. Justified text beside an object is left-aligned. An object cannot sit inside a line of
   text or keep its place on the page while its section moves. Earlier versions of Studio ignore the
   setting and draw the text behind the object.
-- The expression evaluator is available as a library and covered by unit tests, but
-  the canvas inspector does not expose expression editing yet.
+- A field takes one expression, typed in the right panel. Design shows the result of a print date and
+  of an amount in words; other expressions show their formula there and their result in Preview.
+- The print date is the date of the computer that makes the preview or export, so it changes with
+  every new export. Amounts in words are available in Indonesian only.
+- A picture from the data has to be in the data as base64. A web address or file path is not loaded.
+  The sample picture belongs to the sample data and is not saved in the report file.
+- The watermark is one line of text per report, up to 40 characters. CSV, XLSX, DOCX and `.yrf` do
+  not contain it, and the export says so.
+- A chart prints up to 40 categories and 8 series. A pie shows its eight largest parts, or seven and
+  one part for the rest. Charts with several series are edited in the Code tab.
 - The design canvas renders bands in a single column; preview and exports use
   bounded pagination with fixture-tested page numbering and grouped totals.
 - Native objects can lock their position and size in Design. A selection or

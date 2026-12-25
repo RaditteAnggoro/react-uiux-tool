@@ -140,6 +140,8 @@ lain. Pilihannya terpisah di Home dan bekerja di folder yang kamu pilih.
 
 - Letakkan teks, field, tabel, chart, gambar, garis, barcode Code 128, dan QR code dengan ukuran
   milimeter. Jatuhkan atau tempel gambar di halaman, lalu tambahkan nomor halaman dan kolom tanda tangan.
+- Cetak tanda tangan atau logo dari data, watermark DRAFT atau COPY, tanggal cetak, dan jumlah uang
+  dalam huruf (terbilang). Grafik memakai nilai yang diketik atau baris data kamu.
 - Muat CSV, TSV, atau XLSX sebagai data contoh, lalu periksa hasilnya di **Pratinjau**. Data contoh
   tetap di tab browser.
 - Sisipkan halaman PDF sebagai gambar, atau ambil teks sederhana dari PDF sebagai objek yang bisa

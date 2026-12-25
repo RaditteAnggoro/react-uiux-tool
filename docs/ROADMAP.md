@@ -99,7 +99,7 @@ sedang dipakai, jadi ukur ulang sebelum mulai.
 | Thumbnail template | Dirender dari template asli |
 | Sort dan filter dataset | Sebelum grouping |
 | Grup bertingkat dengan subtotal | Sekarang satu tingkat; setelah F2 |
-| Fungsi terbilang dan format Rupiah | Uji nol, negatif, desimal, dan triliunan |
+| ~~Fungsi terbilang dan format Rupiah~~ (selesai: tombol **Terbilang**, `TERBILANG()`) | Uji nol, negatif, desimal, dan triliunan |
 
 **Selesai jika** kolom jumlah di Excel bisa di-SUM, total tiap tingkat grup cocok dengan
 perhitungan terpisah, dan report lama tetap terbuka tanpa perubahan.

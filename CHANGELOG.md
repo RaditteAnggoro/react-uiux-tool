@@ -5,6 +5,21 @@ authoritative history; entries describe user-visible behavior.
 
 ## Unreleased
 
+- Print a picture from the data, such as the signature or logo of a branch. **Picture from data** names
+  the field, and a sample picture stays in the sample data, outside the report file. An export says
+  how many places stay empty.
+- Put a watermark such as DRAFT or COPY on every page of a native report, slanted or horizontal.
+  Text under it stays readable in Preview and PDF.
+- Add a print date and an amount in Indonesian words (terbilang) with a button. Design shows the
+  result, and formulas can use `TODAY()` and `TERBILANG(value, "rupiah")`.
+- Add a chart with a button: bars, lines or a pie, from typed values or from rows of the data. Design
+  shows the chart itself instead of a frame with its title.
+- Draw charts the same way in Design, HTML and PDF: round axis steps in the report language, a legend
+  for several series, and names with percentages beside a pie. The colors of pies and of several
+  series changed so that they stay apart for color-blind readers. A chart with a data field no longer
+  prints its typed values when that data is missing.
+- Use the rows of the group for charts, crosstabs and barcodes in a PDF group section, as HTML does.
+- Print a date without a time on that day in every time zone. It could move by one day.
 - Let text go around images, boxes, charts and barcodes in native reports: square, top and bottom,
   tight, through, in front or behind, with a side and distances. The outline has points to drag and
   can follow the visible part of an image. Design, HTML and PDF use the same lines.
